@@ -1695,7 +1695,11 @@ jobs:
           if-no-files-found: error
 
   # Replaces the `dev` prerelease with this commit's builds, so the latest main
-  # is one download away on any device. Only after every check has passed.
+  # is one download away on any device. Only after every check has passed:
+  # `needs` is `changes` plus every job tools/ci_gate.py lists in MUST_SUCCEED,
+  # the same list `release` waits on. ci-gate runs after the publish jobs, so a
+  # job missing from here could be red while a build was already public.
+  # tools/test_ci_gate.py fails if the two lists drift apart.
   #
   # It attests them exactly as `release` does (see there), so every push to
   # main exercises the signing path a tag depends on, and a dev build can be
@@ -1703,7 +1707,7 @@ jobs:
   dev-release:
     name: dev release
     if: ${{ success() && needs.changes.outputs.relevant == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [changes, version, determinism, solvability, lint, art, playable, android, windows-arm64, sbom]
+    needs: [changes, platforms, sim, sim-android, determinism, version, solvability, lint, art, gpu-check, hygiene, coverage, miri, fuzz-build, deny, playable, android, windows-arm64, sbom]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1767,7 +1771,7 @@ jobs:
   release:
     name: release
     if: ${{ success() && needs.changes.outputs.relevant == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    needs: [changes, version, determinism, solvability, lint, art, deny, playable, android, windows-arm64, sbom]
+    needs: [changes, platforms, sim, sim-android, determinism, version, solvability, lint, art, gpu-check, hygiene, coverage, miri, fuzz-build, deny, playable, android, windows-arm64, sbom]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

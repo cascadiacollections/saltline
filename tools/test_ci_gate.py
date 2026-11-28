@@ -129,6 +129,19 @@ class GateTests(unittest.TestCase):
         self.assertTrue(any("determinism" in problem for problem in problems))
         self.assertFalse(any("dev-release" in problem for problem in problems))
 
+    def test_publish_skip_after_any_required_job_fails_is_not_a_second_fault(self):
+        # The publish jobs wait on every required job, so each of them
+        # failing explains the skip.
+        for job_id in ci_gate.MUST_SUCCEED:
+            with self.subTest(job_id=job_id):
+                needs = _needs(apple="true")
+                needs[job_id]["result"] = "failure"
+                needs["dev-release"]["result"] = "skipped"
+                needs["release"]["result"] = "skipped"
+                problems = ci_gate.evaluate(needs, "push", "refs/heads/main")
+                self.assertTrue(any(problem.startswith(f"{job_id} ") for problem in problems))
+                self.assertFalse(any("dev-release" in problem for problem in problems))
+
     def test_dev_release_skip_on_a_pull_request_passes(self):
         self.assertEqual(
             ci_gate.evaluate(_pull_request(), "pull_request", "refs/pull/1/merge", "cascadiacollections/saltline", "cascadiacollections/saltline"),
@@ -237,6 +250,21 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("NOTES.md", jobs)
         self.assertIn("addons/xdg_portals/THIRD_PARTY_NOTICES.md", jobs)
         self.assertIn("!site/assets/readme/**", jobs)
+
+
+    def test_publish_jobs_wait_on_every_required_job(self):
+        # ci-gate runs after the publish jobs. A required job that a publish
+        # job does not wait on can be red while a build is already public.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        expected = ["changes", *ci_gate.MUST_SUCCEED]
+        for job_id in ("dev-release", "release"):
+            with self.subTest(job_id=job_id):
+                body = text.split(f"\n  {job_id}:\n", 1)[1].split("\n    steps:", 1)[0]
+                needs_lines = [line for line in body.splitlines() if line.startswith("    needs: [")]
+                self.assertEqual(len(needs_lines), 1, body)
+                listed = needs_lines[0].removeprefix("    needs: [").removesuffix("]").split(", ")
+                self.assertEqual(listed, expected)
+                self.assertIn("    if: ${{ success() && ", body)
 
 
 if __name__ == "__main__":

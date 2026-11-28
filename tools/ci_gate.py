@@ -44,6 +44,8 @@ JOBS = (
 
 # These run on every relevant change. A skip here means the job did not run
 # when it was needed.
+# The publish jobs (dev-release, release) wait on exactly this list, so nothing
+# is published while one of these is red.
 MUST_SUCCEED = (
     "platforms",
     "sim",
@@ -165,13 +167,10 @@ def _publish(job_id, needs, required):
         return [_line(job_id, result)]
     if not required:
         return []
-    # A failed or skipped upstream already fails the gate, and the publish job
-    # is defined to wait for those. Only a skip with every upstream green means
-    # the publish itself did not run.
-    upstream = {
-        "dev-release": ("version", "determinism", "solvability", "lint", "art", "playable", "android", "windows-arm64", "sbom"),
-        "release": ("version", "determinism", "solvability", "lint", "art", "deny", "playable", "android", "windows-arm64", "sbom"),
-    }[job_id]
+    # A failed or skipped upstream already fails the gate, and both publish
+    # jobs wait for every job in MUST_SUCCEED (their `needs` in ci.yml). Only a
+    # skip with every one of those green means the publish itself did not run.
+    upstream = MUST_SUCCEED
     if any(_info(needs, name)["result"] != "success" for name in upstream):
         return []
     return [_line(job_id, "skipped") + " on a ref that publishes"]
