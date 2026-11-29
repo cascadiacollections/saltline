@@ -1406,6 +1406,53 @@ fn a_resumed_match_keeps_its_width_on_a_wider_screen() {
     assert_eq!(g.display.buffer_w, device);
 }
 
+/// The menus follow the window between runs (DESIGN §5: the width floats
+/// with the device's aspect), whether or not a run has been played this
+/// session. A run kept for CONTINUE, or just ended, used to pin the title
+/// and the result screen to the width it was played at, letterboxed, until
+/// the next run began. The run itself still keeps its width: CONTINUE
+/// shows it at that width.
+#[test]
+fn the_menus_follow_the_window_after_a_run_but_continue_keeps_the_runs_width() {
+    let wide = |i: Intents| Intents {
+        window: (1600, 720),
+        ..i
+    };
+    let frame = |g: &mut Game, i: Intents| {
+        g.tick(FRAME, &i);
+    };
+    let mut g = Game::new(false, Save::default());
+    g.fit_display(WINDOW, (0, 0));
+    frame(&mut g, keys(&[Key::Enter]));
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(g.play.run.as_ref().unwrap().width, 320);
+    // Quit to the title, the run kept for CONTINUE, then widen the window.
+    frame(&mut g, keys(&[Key::Escape]));
+    frame(&mut g, keys(&[Key::R]));
+    assert_eq!(g.mode, Mode::Title);
+    assert!(g.run_file.resumable.is_some());
+    frame(&mut g, wide(idle()));
+    assert_eq!(g.display.buffer_w, 400, "the title takes the new width");
+    // CONTINUE: the run at the width it was played at, letterboxed.
+    frame(&mut g, wide(keys(&[Key::Enter])));
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(g.display.buffer_w, 320);
+    assert!(g.display.kept_width);
+
+    // A run that ends: its result screen and the title after it follow
+    // the window too.
+    g.finish_run();
+    assert_eq!(g.mode, Mode::GameOver);
+    frame(&mut g, idle());
+    assert_eq!(g.display.buffer_w, 320, "back to this window's width");
+    frame(&mut g, wide(idle()));
+    assert_eq!(g.display.buffer_w, 400, "the result screen");
+    frame(&mut g, wide(keys(&[Key::Enter])));
+    assert_eq!(g.mode, Mode::Title);
+    frame(&mut g, idle());
+    assert_eq!(g.display.buffer_w, 320, "the title");
+}
+
 /// A suspended match through a whole idle demo cycle, a duel included: no
 /// file changes, no disk effect is asked for, the offer is untouched, and
 /// RESUME MATCH afterwards is the match as played.
