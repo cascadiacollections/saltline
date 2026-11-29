@@ -1163,14 +1163,15 @@ impl Game {
     /// somebody is watching the phone, and not for ever if nobody touches it.
     ///
     /// * **Live play** ([`Game::live_play`]: `Playing`, the draft included,
-    ///   or a versus match not paused, its pass-the-phone plate and results
-    ///   too), until [`AWAKE_QUIET_LIMIT`] passes without input.
+    ///   a versus match not paused, its pass-the-phone plate and results
+    ///   too, or a Drone Trial while its clock runs), until
+    ///   [`AWAKE_QUIET_LIMIT`] passes without input.
     /// * **A demo chosen from the menu**, to be watched, until
     ///   [`DEMO_AWAKE_LIMIT`]. A demo that started by itself may have nobody
     ///   watching, so it lets the screen sleep.
     ///
     /// Everything else lets it sleep: the title and the menus, a paused run
-    /// or match, the run's result, the error screen, and any mode while the
+    /// or match, a run's or a trial's result, the error screen, and any mode while the
     /// window or app is out of focus (the platform ignores a backgrounded
     /// app's hold anyway; this keeps desktop from inhibiting the
     /// screensaver behind another window). The quiet limits do not apply to
@@ -1202,13 +1203,18 @@ impl Game {
         !self.spectating() && !self.crash.broken && self.live_play()
     }
 
-    /// A run or a versus match on screen and running: `Playing`, or
-    /// `Versus` not paused. What holds the screen on and asks for desktop
-    /// GameMode (the adapter's `is_active_play`).
+    /// A run, a versus match or a Drone Trial on screen and running:
+    /// `Playing`, `Versus` not paused, or a trial neither paused nor
+    /// finished. What holds the screen on and asks for desktop GameMode
+    /// (the adapter's `is_active_play`).
     pub fn live_play(&self) -> bool {
         match self.mode {
             Mode::Playing => true,
-            Mode::Trial => self.trial.as_ref().is_some_and(|t| !t.paused),
+            // A finished trial is its result, as `GameOver` is a run's.
+            Mode::Trial => self
+                .trial
+                .as_ref()
+                .is_some_and(|t| !t.paused && !t.simulation.finished()),
             Mode::Versus => self.versus.live.as_ref().is_some_and(|vs| !vs.paused),
             Mode::Title
             | Mode::Credits

@@ -233,6 +233,38 @@ fn menus_let_the_screen_sleep_and_a_run_holds_it_only_while_live() {
     assert_eq!(p.sent, 4);
 }
 
+/// A Drone Trial is live while its clock runs. Its result is a result, as
+/// a run's is: nothing on it moves, so it lets the screen sleep, gives up
+/// GameMode and runs at the idle frame rate. It used to count as live play
+/// for as long as it stayed up.
+#[test]
+fn a_drone_trial_holds_the_screen_while_it_runs_and_lets_go_at_its_result() {
+    let mut p = Phone::new();
+    p.press(Key::T);
+    assert_eq!(p.g.mode, Mode::Trial);
+    assert!(p.held(), "the round running");
+    assert!(p.g.active_play() && !p.g.idle());
+    p.press(Key::Escape);
+    assert!(!p.held(), "paused");
+    p.press(Key::Enter);
+    assert!(p.held(), "resumed");
+
+    let finished = |g: &Game| g.trial.as_ref().unwrap().simulation.finished();
+    p.until(40.0, finished);
+    p.tick(idle());
+    assert_eq!(p.g.mode, Mode::Trial, "the result stays up");
+    assert!(!p.held(), "the result");
+    assert!(!p.g.live_play() && !p.g.active_play());
+    assert!(p.g.idle(), "a still result runs at the idle frame rate");
+
+    // REPLAY starts the clock again, and the screen is held again.
+    p.press(Key::Enter);
+    assert!(!finished(&p.g));
+    assert!(p.held(), "the next round");
+    // Run, pause, resume, result, replay: one effect each.
+    assert_eq!(p.sent, 5);
+}
+
 #[test]
 fn quitting_a_paused_run_to_the_title_stays_let_go() {
     let mut p = Phone::new();
