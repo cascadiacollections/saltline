@@ -976,6 +976,12 @@ impl Editor {
         true
     }
 
+    /// The run of grouped edits being kept as one undo step is over (the
+    /// editing screen was left): the next press starts a step of its own.
+    pub fn end_run(&mut self) {
+        self.group = None;
+    }
+
     /// Choose a tool. Ends any stroke and any run of grouped edits.
     pub fn set_tool(&mut self, tool: Tool) {
         self.end_stroke();

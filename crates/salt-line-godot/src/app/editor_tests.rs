@@ -455,6 +455,49 @@ fn wind_name_and_test_fire() {
     assert_eq!(layout(&g), &before, "the craters were the test's alone");
 }
 
+/// A run of WIND presses, or a NAME, is one undo step (§13.11), but only
+/// the presses in a row: two runs with another page between them (TEST
+/// FIRE, the menu) are two steps, so UNDO takes back the last one only.
+#[test]
+fn a_run_of_edits_ends_when_the_editing_screen_is_left() {
+    let (mut g, mut node) = blank();
+    node.ed(&mut g, Ed::Tool(Tool::Wind));
+    node.ed(&mut g, Ed::WindMode(crate::editor::WindMode::Fixed));
+    node.ed(&mut g, Ed::WindDown);
+    assert_eq!(layout(&g).wind, WindSpec::Fixed(2400));
+    // Try it, and come back for another press.
+    node.ed(&mut g, Ed::Test);
+    node.ed(&mut g, Ed::Back);
+    assert_eq!(g.editor.page, Page::Edit);
+    node.ed(&mut g, Ed::WindDown);
+    assert_eq!(layout(&g).wind, WindSpec::Fixed(2300));
+    node.ed(&mut g, Ed::Undo);
+    assert_eq!(
+        layout(&g).wind,
+        WindSpec::Fixed(2400),
+        "UNDO takes back the press after the test, not the run before it"
+    );
+
+    // Named, then renamed: UNDO brings back the first name.
+    let enter = Intents {
+        events: vec![Event::Key {
+            key: Some(Key::Enter),
+            typed: Some(Typed::Enter),
+        }],
+        ..node.idle()
+    };
+    for name in ["HILL", "PEAK"] {
+        node.ed(&mut g, Ed::Menu);
+        node.row(&mut g, RowAct::Name);
+        g.editor.text.clear();
+        node.typed(&mut g, name);
+        node.tick(&mut g, enter.clone());
+        assert_eq!(layout(&g).name.as_str(), name);
+    }
+    node.ed(&mut g, Ed::Undo);
+    assert_eq!(layout(&g).name.as_str(), "HILL");
+}
+
 // ----------------------------------------------------------------- slots
 
 #[test]

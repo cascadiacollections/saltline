@@ -999,9 +999,14 @@ impl Game {
         }
     }
 
+    /// Change page. A run of WIND presses, nudges or a NAME ends here: one
+    /// after the player comes back is an undo step of its own.
     fn goto(&mut self, page: Page) {
         self.editor.page = page;
         self.editor.focus = 0;
+        if let Some(ed) = self.editor.ed.as_mut() {
+            ed.end_run();
+        }
     }
 
     fn editor_row(&mut self, act: RowAct) {
