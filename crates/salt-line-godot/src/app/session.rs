@@ -95,13 +95,15 @@ impl Game {
             // A resumed run's width is done with: back to the device's.
             self.set_run_width(None);
             self.apply_buffer_size();
-        } else if self.play.run.is_none()
+        } else if !matches!(self.mode, Mode::Playing | Mode::Paused | Mode::Editor)
             && self.versus.live.is_none()
-            && self.mode != Mode::Editor
             && want_w != self.display.buffer_w
         {
-            // Not under a versus match either: its screen was generated
-            // for the width it has.
+            // Not under a run on screen (playing or paused), the editor or
+            // a versus match: each one's screen was generated for the width
+            // it has. A run kept for CONTINUE, or just ended, is not on
+            // screen, so the title and the result screen still follow the
+            // window; CONTINUE puts the run back at its own width.
             self.display.buffer_w = want_w;
             self.apply_buffer_size();
         } else if self.letterbox_now() != self.display.letterbox {

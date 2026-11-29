@@ -22,6 +22,11 @@ second. See RELEASING.md for the release steps.
   now d-pad left.
 - On a controller, the third draft card could not be taken. It was bound to
   B, which pauses, and pause is read first. The third card is now Y.
+- Once a run had been played, the title and the result screen stopped
+  following the window: made wider or narrower, they stayed at the run's
+  width with bars at the sides until the next run began. They now follow
+  the window again; a run resumed with CONTINUE still keeps the width it
+  was played at.
 - On a controller, A during a Drone Trial did not fire. Confirm is also A,
   and it was read first, so the press was spent resuming a round that was
   already going. A fires while the round is live, and resumes or restarts
