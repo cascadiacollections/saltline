@@ -309,13 +309,15 @@ impl Game {
                         self.new_preview();
                         self.note(format!("{}  NEXT CHALLENGE", next.name));
                     } else {
-                        self.play.run.as_mut().map(|r| r.resolve_clear());
+                        // Left cleared, not resolved: see the custom case.
                         self.finish_run();
                     }
                 } else if self.play.custom_challenge.is_some() {
-                    if let Some(run) = self.play.run.as_mut() {
-                        run.resolve_clear();
-                    }
+                    // The course ends on its cleared screen. Resolving the
+                    // clear would pay a run's refund on top of the shells
+                    // the best was kept from, and walk on into a generated
+                    // screen that, with no shell left, ends the run as if
+                    // it had failed.
                     self.finish_run();
                 } else {
                     let advanced = self.play.run.as_mut().map(|r| r.resolve_clear()) == Some(true);
@@ -457,6 +459,12 @@ impl Game {
         }
     }
 
+    /// Whether a challenge ended out of shells rather than cleared: what
+    /// its result screen and its note say, and what RETRY replays.
+    pub(crate) fn challenge_failed(&self) -> bool {
+        self.play.run.as_ref().is_some_and(|r| r.is_over())
+    }
+
     pub(crate) fn finish_run(&mut self) {
         // A demo run that ends is not scored, and its result screen is not
         // shown: the demo moves on to its next leg (`demo_step`).
@@ -466,7 +474,10 @@ impl Game {
         if self.play.challenge.is_some() || self.play.custom_challenge.is_some() {
             self.run_file.run_persist = false;
             self.mode = Mode::GameOver;
-            self.note(if self.play.custom_challenge.is_some() {
+            // Out of shells, the note agrees with the heading over it.
+            self.note(if self.challenge_failed() {
+                "CHALLENGE FAILED".into()
+            } else if self.play.custom_challenge.is_some() {
                 "CHALLENGE COMPLETE".into()
             } else {
                 "CHALLENGE COURSE COMPLETE".into()

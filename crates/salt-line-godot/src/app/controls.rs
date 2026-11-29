@@ -398,7 +398,7 @@ impl Game {
                 } else if challenge && self.action_pressed(Action::Replay) {
                     // A failed course tries the same one again; a finished
                     // one starts over.
-                    let failed = self.play.run.as_ref().is_some_and(|r| r.is_over());
+                    let failed = self.challenge_failed();
                     if let Some(layout) = self.play.custom_challenge.clone() {
                         self.start_custom_challenge(layout);
                     } else {

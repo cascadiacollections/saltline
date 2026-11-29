@@ -20,6 +20,12 @@ second. See RELEASING.md for the release steps.
 - On a controller, d-pad up on the title started the challenge course and
   REPLAYS could not be reached, because both were bound to it. CHALLENGES is
   now d-pad left.
+- A custom challenge's result screen counted a run's clear refund into its
+  shells left, so it could read 4 SHELLS LEFT BEST 1 for the same clear.
+  Clearing the last course or a custom challenge with the last shell, after
+  four or more shots, said CHALLENGE FAILED, and a failed course said
+  CHALLENGE COURSE COMPLETE under that heading. Both now report the clear,
+  or the failure, as it happened.
 - On a controller, the third draft card could not be taken. It was bound to
   B, which pauses, and pause is read first. The third card is now Y.
 - On a controller, A during a Drone Trial did not fire. Confirm is also A,
