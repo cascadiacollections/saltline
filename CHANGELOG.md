@@ -33,6 +33,10 @@ second. See RELEASING.md for the release steps.
   picture was painted again from scratch each time. It is now painted once
   per screen; on a Lenovo Tab (MediaTek MT8755) frame time halves and play
   holds the display's 90 Hz.
+- A finished Drone Trial still counted as play for as long as its result
+  stayed up: the screen was kept on until four minutes passed without
+  input, desktop GameMode stayed requested, and the still result ran at
+  the play frame rate. The result now counts as a result, as a run's does.
 
 ## [0.2.0] - 2026-10-09
 
