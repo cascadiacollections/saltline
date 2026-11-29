@@ -356,7 +356,7 @@ fn custom_challenge_finishes_without_a_run_score_or_replay() {
     g.play.run.as_mut().unwrap().phase = Phase::Over(salt_line_sim::run::RunOver::OutOfShells);
     g.finish_run();
     assert_eq!(g.mode, Mode::GameOver);
-    assert_eq!(g.status, "CHALLENGE COMPLETE");
+    assert_eq!(g.status, "CHALLENGE FAILED");
     assert!(!g.run_file.run_persist);
     assert!(g.history.last_run.is_none());
     assert!(!g
@@ -403,6 +403,68 @@ fn a_challenge_copies_its_layout_code() {
     assert_eq!(g.mode, Mode::GameOver);
 }
 
+/// The result screen of a cleared custom challenge shows the shells left
+/// on the cleared screen, the number its BEST is kept from, and calls it
+/// complete: the refund a run would collect for the clear is not added.
+#[test]
+fn a_cleared_custom_challenge_shows_the_shells_its_best_keeps() {
+    let layout = salt_line_sim::challenge::layout(salt_line_sim::challenge::get(0).unwrap());
+    let digest = layout.digest();
+    let mut g = game();
+    g.start_custom_challenge(layout);
+    g.dev.auto = true;
+    run_until(&mut g, 5000, |g| g.mode == Mode::GameOver);
+    let left = g.play.run.as_ref().unwrap().shells;
+    assert_eq!(
+        g.save.custom_challenge_best(digest),
+        Some(left as u8),
+        "SHELLS LEFT and BEST read the same clear"
+    );
+    assert!(!g.challenge_failed());
+    assert_eq!(g.status, "CHALLENGE COMPLETE");
+}
+
+/// Clearing the last course with the last shell, after four or more shots
+/// on it (so no refund), is a completed course, not a failed one.
+#[test]
+fn the_last_course_cleared_with_the_last_shell_is_complete() {
+    let last = salt_line_sim::challenge::ALL.len() - 1;
+    let mut g = game();
+    g.start_challenge(last);
+    g.dev.auto = true;
+    let mut spent = false;
+    for _ in 0..10_000 {
+        if g.mode == Mode::GameOver {
+            break;
+        }
+        // Before the shot that brings down the last target: as if every
+        // other shell had been spent missing on this course.
+        let ready = g.mode == Mode::Playing && g.play.anim.is_none();
+        if let Some(run) = g.play.run.as_mut().filter(|_| ready && !spent) {
+            let standing = run
+                .screen
+                .structures
+                .iter()
+                .filter(|s| !s.is_down())
+                .count();
+            if run.phase == Phase::Firing && standing == 1 {
+                run.shells = 1;
+                run.shots_on_screen = run.shots_on_screen.max(4);
+                spent = true;
+            }
+        }
+        tick(&mut g, idle());
+    }
+    assert!(spent && g.mode == Mode::GameOver);
+    assert_eq!(g.play.challenge, Some(last));
+    assert_eq!(g.play.run.as_ref().unwrap().shells, 0);
+    assert!(!g.challenge_failed(), "the course was cleared");
+    assert_eq!(g.status, "CHALLENGE COURSE COMPLETE");
+    // PLAY AGAIN starts the course over, as after any completed course.
+    tick(&mut g, keys(&[Key::R]));
+    assert_eq!(g.play.challenge, Some(0));
+}
+
 #[test]
 fn a_failed_challenge_retries_itself_not_a_seeded_run() {
     let mut g = game();
@@ -411,6 +473,8 @@ fn a_failed_challenge_retries_itself_not_a_seeded_run() {
         salt_line_sim::run::Phase::Over(salt_line_sim::run::RunOver::OutOfShells);
     g.finish_run();
     assert_eq!(g.mode, Mode::GameOver);
+    assert!(g.challenge_failed());
+    assert_eq!(g.status, "CHALLENGE FAILED", "not COURSE COMPLETE");
     tick(&mut g, keys(&[Key::R]));
     assert_eq!(g.mode, Mode::Playing);
     assert_eq!(g.play.challenge, Some(1));

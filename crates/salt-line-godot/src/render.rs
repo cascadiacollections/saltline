@@ -900,8 +900,7 @@ impl Painter<'_> {
             Mode::GameOver => {
                 let is_challenge =
                     self.g.play.challenge.is_some() || self.g.play.custom_challenge.is_some();
-                let challenge_over =
-                    is_challenge && self.g.play.run.as_ref().is_some_and(|r| r.is_over());
+                let challenge_over = is_challenge && self.g.challenge_failed();
                 let heading = if is_challenge {
                     if challenge_over {
                         "CHALLENGE FAILED"
