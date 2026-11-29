@@ -253,6 +253,47 @@ fn watching_a_match_replays_it_and_goes_back_to_its_plate() {
     assert!(g.versus.live.as_ref().unwrap().kept);
 }
 
+/// A watch keeps the width the run or match was played at, letterboxed on
+/// a wider window, however the window changes (DESIGN §9.2); the result
+/// screen it goes back to follows the window again.
+#[test]
+fn a_watch_keeps_its_width_on_a_wider_window_and_the_result_screen_follows_it() {
+    let wide = |i: Intents| Intents {
+        window: (1600, 720),
+        ..i
+    };
+    let (mut g, run, _) = finished(9);
+    press(&mut g, Key::W);
+    assert!(g.watching());
+    while !ended(&g) {
+        g.tick(FRAME, &wide(idle()));
+        assert_eq!(g.mode, Mode::Playing);
+        assert_eq!(g.display.buffer_w as usize, run.width, "the run's width");
+        assert!(g.play.run.as_ref().unwrap().log.len() <= run.log.len());
+    }
+    g.tick(FRAME, &wide(keys(&[Key::Escape])));
+    assert!(!g.watching());
+    assert_eq!(g.mode, Mode::GameOver);
+    g.tick(FRAME, &wide(idle()));
+    assert_eq!(
+        g.display.buffer_w, 400,
+        "the result screen follows the window"
+    );
+
+    let (mut g, _, duel) = on_won_plate();
+    press(&mut g, Key::W);
+    assert!(g.watching());
+    while !ended(&g) {
+        g.tick(FRAME, &wide(idle()));
+        assert_eq!(g.mode, Mode::Versus);
+        assert_eq!(
+            g.display.buffer_w as usize,
+            duel.width(),
+            "the match's width"
+        );
+    }
+}
+
 fn rules_hash(g: &Game) -> u64 {
     crate::match_log::state_hash(&g.versus.live.as_ref().unwrap().duel)
 }

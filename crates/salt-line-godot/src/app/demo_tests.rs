@@ -289,6 +289,50 @@ fn the_demo_alternates_a_run_and_a_duel() {
     assert_eq!(seen, [run(0), "duel".into(), run(1), "duel".into()]);
 }
 
+/// A window that changes size during the demo resizes none of it: each leg
+/// was generated for the width it has (DESIGN §5.1), so the buffer stays at
+/// the run's or the duel's width on every frame, and the title the demo
+/// stands in for is never shown under it. Over a run kept for CONTINUE, as
+/// that is the run object the menus used to be held by.
+#[test]
+fn the_demo_keeps_each_legs_width_while_the_window_changes() {
+    let mut g = title_over_a_suspended_run();
+    g.start_demo(DemoStarted::Menu);
+    let mut modes = Vec::new();
+    let mut frames = 0;
+    // A run leg, then a duel leg, then into the next run leg.
+    while leg_index(&g) < 2 {
+        let window = if (frames / 37) % 2 == 0 {
+            (1600, 720)
+        } else {
+            WINDOW
+        };
+        g.tick(FRAME, &Intents { window, ..idle() });
+        frames += 1;
+        assert!(g.in_demo(), "frame {frames}");
+        assert!(
+            frames as f64 * FRAME < DEMO_RUN_TIME + DEMO_DUEL_TIME + 30.0,
+            "the legs did not end"
+        );
+        let width = match g.mode {
+            Mode::Playing => g.play.run.as_ref().expect("a run leg has a run").width,
+            Mode::Versus => g
+                .versus
+                .live
+                .as_ref()
+                .expect("a duel leg has a match")
+                .duel
+                .width(),
+            other => panic!("the demo on {other:?} at frame {frames}"),
+        };
+        assert_eq!(g.display.buffer_w as usize, width, "frame {frames}");
+        if modes.last() != Some(&g.mode) {
+            modes.push(g.mode);
+        }
+    }
+    assert_eq!(modes, [Mode::Playing, Mode::Versus, Mode::Playing]);
+}
+
 #[test]
 fn every_run_leg_clears_its_screens_with_near_misses_and_moves_on() {
     for cycle in 0..DEMO_RUNS.len() as u64 {
