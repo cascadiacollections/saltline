@@ -319,9 +319,14 @@ bindings and resets them with R/Y. For practical custom remapping, add lines
 using `bind ACTION KEY PAD`, for example `bind fire F X`. Supported actions are
 `left`, `right`, `up`, `down`, `fire`, `fuse_down`, `fuse_up`,
 `reposition_left`, `reposition_right`, `draft_1`, `draft_2`, `draft_3`,
-`confirm`, `back`, `copy`, `replay`, `controls`, `mute`, `last_arc`, `seed`,
-`new_run`, `versus`, `demo`, `watch` and `star`. The displayed
-default token names are accepted; unknown or malformed lines are ignored.
+`confirm`, `back`, `copy`, `replay`, `controls`, `mute`, `last_arc`,
+`seasonal`, `seed`, `new_run`, `versus`, `demo`, `watch` and `star`. The displayed
+default token names are accepted, and so is any letter but E, I, K, P, X, Y
+and Z, which the map editor and REPLAYS read for themselves. A letter that is
+already another action's key on some screen (D is DEMO, S is SEED and STAR,
+W is WATCH) goes to whichever that screen asks first, so move that action
+too. A key or button name the game does not know leaves that action on its
+default key or button; malformed lines and unknown actions are ignored.
 
 ### Local versus
 

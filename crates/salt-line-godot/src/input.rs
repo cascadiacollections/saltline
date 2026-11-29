@@ -83,6 +83,15 @@ pub enum Key {
     /// KEEP a pasted replay (DESIGN §9.7). Read as a key, like the
     /// editor's, so not bindable.
     K,
+    /// The letters no screen reads by default. They are there to be bound
+    /// (`bind fire F X`).
+    A,
+    B,
+    F,
+    G,
+    J,
+    O,
+    Q,
     /// The debug overlay. Not bindable.
     F1,
     /// Held for coarse aim steps. Not bindable.
@@ -90,7 +99,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 36] = [
+    pub const ALL: [Key; 43] = [
         Self::Left,
         Self::Right,
         Self::Up,
@@ -125,12 +134,20 @@ impl Key {
         Self::X,
         Self::P,
         Self::K,
+        Self::A,
+        Self::B,
+        Self::F,
+        Self::G,
+        Self::J,
+        Self::O,
+        Self::Q,
         Self::F1,
         Self::Shift,
     ];
 
-    /// The key a `bind` line names. `None` for anything unknown, which binds
-    /// nothing.
+    /// The key a `bind` line names. `None` for anything unknown or kept by
+    /// a screen for itself; the action then keeps its default key
+    /// (`Game::binding`).
     pub fn from_token(token: &str) -> Option<Key> {
         Some(match token {
             "LEFT" => Self::Left,
@@ -159,10 +176,18 @@ impl Key {
             "H" => Self::H,
             "T" => Self::T,
             "W" => Self::W,
-            // The map editor's keys (E T Z Y I X P) and the replays' K are
+            "A" => Self::A,
+            "B" => Self::B,
+            "F" => Self::F,
+            "G" => Self::G,
+            "J" => Self::J,
+            "O" => Self::O,
+            "Q" => Self::Q,
+            // The map editor's keys (E Z Y I X P) and the replays' K are
             // read as keys, not through bindings, so no `bind` line may put
             // an action on them, where those screens would take their
-            // presses first.
+            // presses first. (T is the editor's too, but it was the title's
+            // Drone Trial key first, and stays bindable.)
             _ => return None,
         })
     }
@@ -738,6 +763,26 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The README's example is `bind fire F X`, and F was not a key.
+    #[test]
+    fn every_letter_binds_unless_a_screen_keeps_it() {
+        for c in 'A'..='Z' {
+            let kept = "EZYIXPK".contains(c);
+            assert_eq!(
+                Key::from_token(&c.to_string()).is_none(),
+                kept,
+                "{c}: bindable, or kept by the editor or REPLAYS, not neither"
+            );
+        }
+        for key in Key::ALL {
+            assert_eq!(
+                Key::ALL.iter().filter(|k| **k == key).count(),
+                1,
+                "{key:?} is listed once"
+            );
+        }
+    }
 
     #[test]
     fn every_default_binding_names_a_real_key_and_button() {

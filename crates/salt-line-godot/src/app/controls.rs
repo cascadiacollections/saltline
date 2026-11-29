@@ -22,18 +22,33 @@ use super::*;
 impl Game {
     /// The key and pad tokens a `bind` line in the save gives `action`, or
     /// the defaults passed in when there is none.
+    ///
+    /// A token that names no key or button the game reads (a typo, a key
+    /// this build does not know, one a screen keeps for itself) leaves that
+    /// device on its default. Taken as written it bound the action to
+    /// nothing: the old key stopped working, none replaced it, and the
+    /// prompts named a key that did nothing. The line stays in the save as
+    /// written, for a build that does read it.
     pub(super) fn binding(
         &self,
         action: Action,
         default_key: &str,
         default_pad: &str,
     ) -> (String, String) {
-        self.save
+        let bound = self
+            .save
             .bindings
             .iter()
-            .find(|(a, _, _)| action.token() == Some(a.as_str()))
-            .map(|(_, k, p)| (k.clone(), p.clone()))
-            .unwrap_or_else(|| (default_key.into(), default_pad.into()))
+            .find(|(a, _, _)| action.token() == Some(a.as_str()));
+        let key = bound
+            .map(|(_, k, _)| k.as_str())
+            .filter(|k| Key::from_token(k).is_some())
+            .unwrap_or(default_key);
+        let pad = bound
+            .map(|(_, _, p)| p.as_str())
+            .filter(|p| Pad::from_token(p).is_some())
+            .unwrap_or(default_pad);
+        (key.into(), pad.into())
     }
 
     /// The key and pad tokens bound to an action.

@@ -12,6 +12,11 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- A `bind` line in `salt_line.txt` could leave an action with no key at
+  all, and the README's own example did: `bind fire F X` took FIRE off
+  Space and put it on F, which the game did not read. F, A, B, G, J, O and
+  Q can now be bound, and a key or button name the game does not know
+  leaves that action on its default instead of on nothing.
 - Drone Trial spent most of each frame resampling its still coastline. The
   picture is scaled once per buffer size and copied after that.
 - On a controller, d-pad up on the title started the challenge course and
