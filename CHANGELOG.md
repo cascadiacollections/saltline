@@ -33,6 +33,11 @@ second. See RELEASING.md for the release steps.
   width with bars at the sides until the next run began. They now follow
   the window again; a run resumed with CONTINUE still keeps the width it
   was played at.
+- In the map editor, UNDO could take back more than the last change. WIND
+  presses, key nudges at one spot or a NAME made after leaving the editing
+  screen and coming back (TEST FIRE, the menu, SAVE) joined the run before
+  it as one step, so renaming a map twice and pressing UNDO lost both
+  names. A run of edits now ends when the editing screen is left.
 - On a controller, A during a Drone Trial did not fire. Confirm is also A,
   and it was read first, so the press was spent resuming a round that was
   already going. A fires while the round is live, and resumes or restarts
