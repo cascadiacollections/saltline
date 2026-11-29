@@ -40,9 +40,13 @@ jobs:
   #
   # All 16 every week would be ~20 runner-hours for a report that changes
   # little from one week to the next, so the shards rotate: each week runs
-  # the four of rotation (ISO week % 4), shards 4r..4r+3, and every mutant
-  # is tested once every four weeks for about a quarter of the cost. A
-  # manual run can pick a rotation or run all 16.
+  # the four of rotation r, shards 4r..4r+3, and every mutant is tested
+  # once every four weeks for about a quarter of the cost. r is whole weeks
+  # since Monday 2026-01-19 (ISO 2026-W04), mod 4, which is ISO week % 4
+  # through 2026. Not the ISO week itself: in a 53-week year (2026, 2032)
+  # W53 and the next W01 would both run rotation 1, and the other three
+  # would each wait five weeks. A manual run can pick a rotation or run
+  # all 16.
   mutants-plan:
     name: mutants (pick shards)
     runs-on: ubuntu-latest
@@ -57,7 +61,8 @@ jobs:
           set -eu
           case "$ROTATION" in
             all) echo 'shards=[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]' >> "$GITHUB_OUTPUT"; exit 0 ;;
-            auto) r=$(( 10#$(date -u +%V) % 4 )) ;;
+            # 1768780800 is Monday 2026-01-19 00:00 UTC; 604800 s a week.
+            auto) r=$(( ($(date -u +%s) - 1768780800) / 604800 % 4 )) ;;
             [0-3]) r=$ROTATION ;;
             *) echo "unknown rotation: $ROTATION" >&2; exit 1 ;;
           esac
