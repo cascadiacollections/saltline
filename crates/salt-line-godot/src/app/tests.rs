@@ -1691,6 +1691,42 @@ fn bind_lines_in_an_existing_save_still_bind() {
     assert_eq!(g.mode, Mode::Paused, "C is back");
 }
 
+/// The README's own example. F was not a key the game read, so the line
+/// took Space away from FIRE and gave it nothing.
+#[test]
+fn the_readme_bind_example_fires_on_f() {
+    let mut g = Game::new(false, Save::parse("version 2\nbind fire F X\n"));
+    g.fit_display(WINDOW, (0, 0));
+    assert_eq!(g.action_binding(Action::Fire), ("F".into(), "X".into()));
+    tick(&mut g, keys(&[Key::Enter]));
+    assert_eq!(g.mode, Mode::Playing);
+    tick(&mut g, keys(&[Key::Space]));
+    assert!(g.play.anim.is_none(), "Space was bound away");
+    tick(&mut g, keys(&[Key::F]));
+    assert!(g.play.anim.is_some(), "F fires");
+}
+
+/// A was not a key either. In play nothing else reads these four; on other
+/// screens D, S and W have default actions of their own.
+#[test]
+fn the_aim_can_be_moved_to_wasd_in_play() {
+    let mut g = Game::new(
+        false,
+        Save::parse(
+            "version 2\nbind left A DPAD_LEFT\nbind right D DPAD_RIGHT\n\
+             bind up W DPAD_UP\nbind down S DPAD_DOWN\n",
+        ),
+    );
+    g.fit_display(WINDOW, (0, 0));
+    tick(&mut g, keys(&[Key::Enter]));
+    assert_eq!(g.mode, Mode::Playing);
+    let before = (g.play.angle_ticks, g.play.power_ticks);
+    tick(&mut g, keys(&[Key::A]));
+    assert_ne!(g.play.angle_ticks, before.0, "A turns the barrel");
+    tick(&mut g, keys(&[Key::W]));
+    assert_ne!(g.play.power_ticks, before.1, "W changes the power");
+}
+
 #[test]
 fn rebinding_moves_an_action_and_reset_restores_it() {
     let mut g = playing(1);

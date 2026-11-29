@@ -12,6 +12,9 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- The README's example of a custom binding, `bind fire F X`, named a key
+  the game could not read: Space stopped firing and F did not fire. F, A,
+  B, G, J, O and Q can now be bound.
 - Drone Trial spent most of each frame resampling its still coastline. The
   picture is scaled once per buffer size and copied after that.
 - On a controller, d-pad up on the title started the challenge course and

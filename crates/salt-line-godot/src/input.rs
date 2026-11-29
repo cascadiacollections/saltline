@@ -83,6 +83,15 @@ pub enum Key {
     /// KEEP a pasted replay (DESIGN §9.7). Read as a key, like the
     /// editor's, so not bindable.
     K,
+    /// The letters no screen reads by default. They are there to be bound
+    /// (`bind fire F X`).
+    A,
+    B,
+    F,
+    G,
+    J,
+    O,
+    Q,
     /// The debug overlay. Not bindable.
     F1,
     /// Held for coarse aim steps. Not bindable.
@@ -90,7 +99,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 36] = [
+    pub const ALL: [Key; 43] = [
         Self::Left,
         Self::Right,
         Self::Up,
@@ -125,6 +134,13 @@ impl Key {
         Self::X,
         Self::P,
         Self::K,
+        Self::A,
+        Self::B,
+        Self::F,
+        Self::G,
+        Self::J,
+        Self::O,
+        Self::Q,
         Self::F1,
         Self::Shift,
     ];
@@ -159,10 +175,19 @@ impl Key {
             "H" => Self::H,
             "T" => Self::T,
             "W" => Self::W,
-            // The map editor's keys (E T Z Y I X P) and the replays' K are
-            // read as keys, not through bindings, so no `bind` line may put
-            // an action on them, where those screens would take their
-            // presses first.
+            "A" => Self::A,
+            "B" => Self::B,
+            "F" => Self::F,
+            "G" => Self::G,
+            "J" => Self::J,
+            "O" => Self::O,
+            "Q" => Self::Q,
+            // The map editor's keys E, Z, Y, I, X and P and the replays' K
+            // are read as keys, not through bindings, so no `bind` line may
+            // put an action on them, where those screens would take their
+            // presses first. The editor reads T and C as keys too, and
+            // those two are bindable all the same: they are the default
+            // keys of the title's Drone Trial and of COPY.
             _ => return None,
         })
     }
@@ -738,6 +763,32 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The README's example is `bind fire F X`, and F was not a key.
+    #[test]
+    fn every_letter_can_be_bound_unless_a_screen_keeps_it() {
+        for c in 'A'..='Z' {
+            let kept = "EZYIXPK".contains(c);
+            assert_eq!(
+                Key::from_token(&c.to_string()).is_none(),
+                kept,
+                "{c}: bindable, or kept by the editor or REPLAYS, not neither"
+            );
+        }
+    }
+
+    /// `Key::ALL` is the variants in the order they are declared, each
+    /// once: entry `i` is variant `i`. The node's key table is checked
+    /// against this list (`game::tests`), so a key left out of it would be
+    /// a key the game never hears. Not caught here: a variant declared
+    /// after the last one listed and left out of the list.
+    #[test]
+    fn the_key_list_is_every_key_in_declared_order() {
+        for (i, key) in Key::ALL.into_iter().enumerate() {
+            assert_eq!(key as usize, i, "{key:?}");
+        }
+        assert_eq!(Key::ALL.last(), Some(&Key::Shift), "the last one declared");
+    }
 
     #[test]
     fn every_default_binding_names_a_real_key_and_button() {

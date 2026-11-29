@@ -1883,7 +1883,7 @@ fn title_volume_db(master: f32) -> f32 {
 }
 
 /// The keys the core reads, and the engine's names for them.
-const KEYS: [(input::Key, Key); 36] = [
+const KEYS: [(input::Key, Key); input::Key::ALL.len()] = [
     (input::Key::Left, Key::LEFT),
     (input::Key::Right, Key::RIGHT),
     (input::Key::Up, Key::UP),
@@ -1918,6 +1918,13 @@ const KEYS: [(input::Key, Key); 36] = [
     (input::Key::X, Key::X),
     (input::Key::P, Key::P),
     (input::Key::K, Key::K),
+    (input::Key::A, Key::A),
+    (input::Key::B, Key::B),
+    (input::Key::F, Key::F),
+    (input::Key::G, Key::G),
+    (input::Key::J, Key::J),
+    (input::Key::O, Key::O),
+    (input::Key::Q, Key::Q),
     (input::Key::F1, Key::F1),
     (input::Key::Shift, Key::SHIFT),
 ];
@@ -2083,5 +2090,30 @@ impl Layer {
     fn rows(frame: &[u8], w: i32, y0: i32, y1: i32) -> &[u8] {
         let stride = w as usize * 4;
         &frame[y0 as usize * stride..y1 as usize * stride]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every key the core knows is in the engine's table once, under an
+    /// engine key of its own. A key missing here is never pressed or held,
+    /// whatever is bound to it. Only the table is read: no engine runs.
+    #[test]
+    fn the_key_table_names_every_core_key_once() {
+        for key in input::Key::ALL {
+            assert_eq!(
+                KEYS.iter().filter(|(core, _)| *core == key).count(),
+                1,
+                "{key:?}"
+            );
+        }
+        for (i, (core, engine)) in KEYS.iter().enumerate() {
+            assert!(
+                KEYS[..i].iter().all(|(_, other)| other != engine),
+                "{core:?} shares its engine key with an earlier row"
+            );
+        }
     }
 }
