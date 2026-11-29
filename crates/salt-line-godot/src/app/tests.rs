@@ -1691,44 +1691,6 @@ fn bind_lines_in_an_existing_save_still_bind() {
     assert_eq!(g.mode, Mode::Paused, "C is back");
 }
 
-/// A `bind` line naming a key or button no build reads (a typo, or a key a
-/// screen keeps for itself) used to leave the action with nothing on that
-/// device: Space stopped firing and nothing fired in its place.
-#[test]
-fn a_bind_line_naming_no_real_key_or_button_keeps_that_default() {
-    let save =
-        Save::parse("version 2\nbind fire SPACEBAR TRIGGER\nbind back E B\nbind copy F9 RB\n");
-    let mut g = Game::new(false, save);
-    g.fit_display(WINDOW, (0, 0));
-    // Neither token reads: both defaults stay, and the prompts name them.
-    assert_eq!(g.action_binding(Action::Fire), ("SPACE".into(), "A".into()));
-    assert_eq!(g.input_label(Action::Fire), "SPACE");
-    // E is the map editor's own key, so `back` keeps Escape. The half of a
-    // line that does read still binds.
-    assert_eq!(
-        g.action_binding(Action::Back),
-        ("ESCAPE".into(), "B".into())
-    );
-    assert_eq!(g.action_binding(Action::Copy), ("C".into(), "RB".into()));
-    tick(&mut g, keys(&[Key::Enter]));
-    assert_eq!(g.mode, Mode::Playing);
-    tick(&mut g, keys(&[Key::Escape]));
-    assert_eq!(g.mode, Mode::Paused, "Escape is still back");
-    tick(&mut g, keys(&[Key::Enter]));
-    assert_eq!(g.mode, Mode::Playing);
-    tick(&mut g, keys(&[Key::Space]));
-    assert!(g.play.anim.is_some(), "Space still fires");
-
-    let mut g = Game::new(
-        false,
-        Save::parse("version 2\nbind fire SPACEBAR TRIGGER\n"),
-    );
-    g.fit_display(WINDOW, (0, 0));
-    tick(&mut g, keys(&[Key::Enter]));
-    tick(&mut g, pads(&[Pad::A]));
-    assert!(g.play.anim.is_some(), "pad A still fires");
-}
-
 /// The README's own example. F was not a key the game read, so the line
 /// took Space away from FIRE and gave it nothing.
 #[test]

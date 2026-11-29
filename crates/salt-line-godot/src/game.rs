@@ -2092,3 +2092,28 @@ impl Layer {
         &frame[y0 as usize * stride..y1 as usize * stride]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every key the core knows is in the engine's table once, under an
+    /// engine key of its own. A key missing here is never pressed or held,
+    /// whatever is bound to it. Only the table is read: no engine runs.
+    #[test]
+    fn the_key_table_names_every_core_key_once() {
+        for key in input::Key::ALL {
+            assert_eq!(
+                KEYS.iter().filter(|(core, _)| *core == key).count(),
+                1,
+                "{key:?}"
+            );
+        }
+        for (i, (core, engine)) in KEYS.iter().enumerate() {
+            assert!(
+                KEYS[..i].iter().all(|(_, other)| other != engine),
+                "{core:?} shares its engine key with an earlier row"
+            );
+        }
+    }
+}

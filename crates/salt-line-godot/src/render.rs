@@ -2442,7 +2442,7 @@ mod tests {
                 true,
                 &[
                     ("replay", "T", "LB"),
-                    ("copy", "F", "RB"),
+                    ("copy", "K", "RB"),
                     ("confirm", "SPACE", "B"),
                 ][..],
             ),
