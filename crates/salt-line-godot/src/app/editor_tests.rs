@@ -1181,3 +1181,25 @@ fn the_start_page_and_menu_offer_what_they_should() {
     node.pad(&mut g, Pad::A);
     assert_eq!(g.editor.page, Page::Slots(Purpose::Save), "SAVE");
 }
+
+/// The shareware build has no editor and hides MAKE MAP OF THIS ROUND, so
+/// its key (pad X, E) on a paused match does nothing: the match stays on
+/// screen, and no draft is made or written.
+#[test]
+fn shareware_make_map_on_a_paused_match_keeps_the_match() {
+    let (mut g, mut node) = setup(WINDOW);
+    g.tier = crate::tier::Tier::Shareware;
+    node.tap(&mut g, Action::Confirm);
+    assert_eq!(g.mode, Mode::Versus);
+    g.input.touch_active = false;
+    node.frames(&mut g, 20);
+    node.key(&mut g, Key::Escape);
+    assert!(g.versus.live.as_ref().unwrap().paused);
+    node.pad(&mut g, Pad::X);
+    node.key(&mut g, Key::E);
+    assert_eq!(g.mode, Mode::Versus, "the match is still on screen");
+    assert!(g.versus.live.is_some());
+    assert!(g.saved_match.is_none(), "nor suspended");
+    assert!(g.editor.ed.is_none(), "no draft in a build with no editor");
+    assert!(node.draft.is_none(), "nor its file");
+}

@@ -735,7 +735,10 @@ impl Game {
     /// layout width, `editor::crop_live`) into the editor. An unfinished
     /// match is suspended, not lost: RESUME MATCH is offered on the title.
     pub(crate) fn fork_this_round(&mut self) {
-        if self.spectating() {
+        // The shareware edition has no editor and does not show the row,
+        // so its key leaves the match as it is: `open_editor` refusing
+        // further down would come after the match was taken off screen.
+        if self.spectating() || self.tier.is_shareware() {
             return;
         }
         let Some(vs) = self.versus.live.as_ref() else {
