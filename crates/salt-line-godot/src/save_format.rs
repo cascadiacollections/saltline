@@ -9,14 +9,21 @@
 //! version 2
 //! volume 75
 //! muted 0
+//! title_music 1
 //! learned 0
+//! challenge <index> <shells_left>
+//! custom_challenge <layout_digest> <shells_left>
+//! seasonal <token>
 //! bind fire SPACE A
 //! run <seed> <screens> <shells> <shots> <daily>
 //! ```
 //!
-//! Optional lines (`touch_aim`, `arc_hint`, `last_arc`, `idle_demo`, `controller`) appear
-//! only once the player has chosen a value; there is one `bind` line per overridden action and
-//! one `run` line per board entry, best first.
+//! `version`, `volume`, `muted`, `title_music` and `learned` are always written. Optional
+//! settings (`touch_aim`, `arc_hint`, `last_arc`, `idle_demo`, `controller`, `seasonal`) appear
+//! only once the player has chosen a value. There is one `challenge` line per bundled challenge
+//! cleared and one `custom_challenge` line per custom layout cleared (each keeping the most
+//! shells left over), one `bind` line per overridden action, and one `run` line per board
+//! entry, best first. Lines are written in the order shown.
 //!
 //! # A line-based format with forward-compatible versioning
 //!
