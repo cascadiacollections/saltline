@@ -27,7 +27,18 @@ Standard library only and Python 3.9+, like release_version.py.
         or missing, this prints a warning and exits 0 with no files, so the
         export falls back to the official templates; --require makes that
         fail too, and also fails a lock that names no Android engine (CI
-        passes it on release tags).
+        passes it on release tags). The Android job's verify-android step
+        then rejects that fallback unless STRIPPED_ENGINE=off.
+
+    godot_template.py verify-android APK --engine ENGINE_SO
+        Read lib/arm64-v8a/libgodot_android.so out of an exported APK and
+        require its GNU build-id to match ENGINE_SO, the locked stripped
+        template fetch downloaded. Also require the custom_build version
+        string a source build carries (an official template says official).
+        Prints both build-ids and the packaged library's size, and appends
+        the same lines to GITHUB_STEP_SUMMARY when that file is set. This
+        is not part of the build key: a guard change must not force a new
+        engine build.
 
     godot_template.py package-android ENGINE_SO [--official APK] [--out APK]
         Make an Android release template: the official android_release.apk
@@ -522,7 +533,181 @@ def fetch(out: Path, require: bool) -> None:
             print(f"{out / n}  sha256 {digest}  (matches the lock)")
 
 
+def _u16(data: bytes, off: int) -> int:
+    return int.from_bytes(data[off : off + 2], "little")
+
+
+def _u32(data: bytes, off: int) -> int:
+    return int.from_bytes(data[off : off + 4], "little")
+
+
+def _u64(data: bytes, off: int) -> int:
+    return int.from_bytes(data[off : off + 8], "little")
+
+
+def _note_align(align: int) -> int:
+    # GNU build-id notes are padded to 4 bytes. ELF64 core notes use 8.
+    return align if align in (4, 8) else 4
+
+
+def _padded(size: int, align: int) -> int:
+    return (size + align - 1) & ~(align - 1)
+
+
+def _gnu_ids_in_notes(blob: bytes, align: int) -> list[str]:
+    """Build-ids (lowercase hex) of NT_GNU_BUILD_ID notes in one note blob."""
+    align = _note_align(align)
+    found: list[str] = []
+    i = 0
+    while i + 12 <= len(blob):
+        namesz, descsz, ntype = _u32(blob, i), _u32(blob, i + 4), _u32(blob, i + 8)
+        # A broken header would otherwise walk off into the file.
+        if namesz > 256 or descsz > 1024:
+            break
+        name_off = i + 12
+        desc_off = name_off + _padded(namesz, align)
+        next_off = desc_off + _padded(descsz, align)
+        if next_off <= i or desc_off + descsz > len(blob) or next_off > len(blob):
+            break
+        name = blob[name_off : name_off + namesz].split(b"\0", 1)[0]
+        if name == b"GNU" and ntype == 3 and descsz:
+            found.append(blob[desc_off : desc_off + descsz].hex())
+        i = next_off
+    return found
+
+
+def _note_ranges(data: bytes) -> list[tuple[int, int, int]]:
+    """(offset, size, align) of SHT_NOTE sections, or PT_NOTE segments when
+    the section headers are gone. A stripped Android library keeps both."""
+    ranges: list[tuple[int, int, int]] = []
+    if len(data) < 64:
+        return ranges
+    shoff, shentsize, shnum = _u64(data, 0x28), _u16(data, 0x3A), _u16(data, 0x3C)
+    if shoff and shnum and shentsize >= 64:
+        for i in range(shnum):
+            base = shoff + i * shentsize
+            if base + 64 > len(data):
+                break
+            if _u32(data, base + 4) != 7:  # SHT_NOTE
+                continue
+            off, size, align = _u64(data, base + 24), _u64(data, base + 32), _u64(data, base + 48)
+            if size and off + size <= len(data):
+                ranges.append((off, size, align))
+        if ranges:
+            return ranges
+    phoff, phentsize, phnum = _u64(data, 0x20), _u16(data, 0x36), _u16(data, 0x38)
+    if not (phoff and phnum and phentsize >= 56):
+        return ranges
+    for i in range(phnum):
+        base = phoff + i * phentsize
+        if base + 56 > len(data):
+            break
+        if _u32(data, base) != 4:  # PT_NOTE
+            continue
+        off, size, align = _u64(data, base + 8), _u64(data, base + 32), _u64(data, base + 48)
+        if size and off + size <= len(data):
+            ranges.append((off, size, align))
+    return ranges
+
+
+def gnu_build_id(data: bytes) -> str:
+    """The GNU build-id of an ELF64 little-endian file, lowercase hex.
+
+    Raises ValueError when the file is not that ELF class or has no
+    NT_GNU_BUILD_ID note. Section headers win; program headers cover a
+    library whose section headers were removed."""
+    if len(data) < 64 or data[:6] != b"\x7fELF\x02\x01":
+        raise ValueError("not a 64-bit little-endian ELF file")
+    found: list[str] = []
+    for off, size, align in _note_ranges(data):
+        for build_id in _gnu_ids_in_notes(data[off : off + size], align):
+            if build_id not in found:
+                found.append(build_id)
+    if not found:
+        raise ValueError("ELF file has no GNU build-id note")
+    if len(found) > 1:
+        raise ValueError(f"ELF file has more than one GNU build-id: {', '.join(found)}")
+    return found[0]
+
+
+def _zip_method(info: zipfile.ZipInfo) -> str:
+    names = {zipfile.ZIP_STORED: "stored", zipfile.ZIP_DEFLATED: "deflated"}
+    return names.get(info.compress_type, f"method {info.compress_type}")
+
+
+def _step_summary(text: str) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(text)
+        if not text.endswith("\n"):
+            handle.write("\n")
+
+
+def verify_android(apk: Path, engine: Path) -> None:
+    """Fail unless the APK's arm64 engine is the locked stripped template.
+
+    Compares GNU build-ids and requires the custom_build version string
+    Godot stamps on a source build. Prints both ids and the packaged
+    library's size before failing, so the job log shows the mismatch.
+    """
+    lib = f"lib/{ANDROID_ABI}/libgodot_android.so"
+    if not apk.is_file():
+        fail(f"APK not found at {apk}")
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            info = archive.getinfo(lib)
+            data = archive.read(info)
+    except zipfile.BadZipFile:
+        fail(f"{apk} is not a zip APK")
+    except KeyError:
+        fail(f"{apk} has no {lib}")
+
+    problems: list[str] = []
+    try:
+        got = gnu_build_id(data)
+    except ValueError as exc:
+        got = ""
+        problems.append(str(exc))
+    custom = b"custom_build" in data
+    want = ""
+    if not engine.is_file():
+        problems.append(f"locked template not found at {engine}")
+    else:
+        try:
+            want = gnu_build_id(engine.read_bytes())
+        except ValueError as exc:
+            problems.append(f"template: {exc}")
+    if want and got and got != want:
+        problems.append(f"build-id {got} does not match the locked template {want}")
+    if not custom:
+        problems.append("no custom_build version string; this is not a source-built engine")
+
+    got_text = got or "MISSING"
+    want_text = want or "MISSING"
+    custom_text = "present" if custom else "MISSING"
+    method = _zip_method(info)
+    print(f"apk: {apk}", flush=True)
+    print(f"{lib}: {info.file_size} bytes ({method})", flush=True)
+    print(f"build-id: {got_text}", flush=True)
+    print(f"template: {engine}", flush=True)
+    print(f"template build-id: {want_text}", flush=True)
+    print(f"custom_build: {custom_text}", flush=True)
+    _step_summary(
+        "### Stripped engine\n\n"
+        f"`{lib}` in `{apk.name}`: {info.file_size:,} bytes ({method})\n\n"
+        f"- APK build-id: `{got_text}`\n"
+        f"- Template build-id: `{want_text}`\n"
+        f"- custom_build: {custom_text}\n"
+    )
+    if problems:
+        fail(f"{apk.name}: " + "; ".join(problems))
+
+
 # What `key` hashes the source of. Defined after them; read at call time.
+# verify_android and gnu_build_id are not here: a change to the post-export
+# guard must not move the key or force a new engine build.
 RECIPE = (output_name, scons_args, fetch_source, check_profile, build, elf_comment, check_compiler, package_android)
 
 
@@ -545,6 +730,9 @@ def main() -> None:
     p.add_argument("engine", type=Path)
     p.add_argument("--official", type=Path, default=None)
     p.add_argument("--out", type=Path, default=DEFAULT_OUT / "android_release.apk")
+    v = sub.add_parser("verify-android")
+    v.add_argument("apk", type=Path)
+    v.add_argument("--engine", type=Path, required=True)
     u = sub.add_parser("use")
     u.add_argument("preset")
     u.add_argument("template")
@@ -564,6 +752,8 @@ def main() -> None:
         fetch(args.out.resolve(), args.require)
     elif args.cmd == "package-android":
         package_android(args.engine, args.official or official_templates() / "android_release.apk", args.out)
+    elif args.cmd == "verify-android":
+        verify_android(args.apk, args.engine)
     elif args.cmd == "use":
         if not os.path.isabs(args.template):
             fail("the template path must be absolute: Godot resolves it from its own working directory")

@@ -54,6 +54,15 @@ second. See RELEASING.md for the release steps.
   input, desktop GameMode stayed requested, and the still result ran at
   the play frame rate. The result now counts as a result, as a run's does.
 
+### Changed
+
+- For developers: the Android CI job now fails when the exported APK's
+  engine is not the pinned stripped build. It compares the GNU build-id of
+  `libgodot_android.so` with the locked template and requires the
+  `custom_build` version string. `STRIPPED_ENGINE=off` still exports the
+  official template and skips that check. The iOS job records the Xcode
+  and iPhoneOS SDK versions.
+
 ## [0.2.0] - 2026-10-09
 
 A development preview: no monetization, and the desktop and Android builds are

@@ -90,9 +90,10 @@ step that no amount of CI will cover.
       GUI-subsystem and returns 0 the instant it is started
 - [ ] The `android` job exported on the stripped engine: its "stripped
       engine template" step printed the sha256 matching the lock, with no
-      "exporting with the official Godot templates" warning (a tag fails
-      instead, but a dev build may have fallen back; see
-      `docs/godot-templates.md`)
+      "exporting with the official Godot templates" warning, and "stripped
+      engine in the APK" printed the same GNU build-id for the packaged
+      `libgodot_android.so` and the locked template, with `custom_build`
+      present (`docs/godot-templates.md`)
 - [ ] Each desktop zip, unpacked into an empty directory, holds everything
       the export wrote (the Linux `.so` files and the Windows
       `salt_line_godot.dll` beside the binary; the macOS dylib inside the

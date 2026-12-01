@@ -529,6 +529,8 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_android_profile_run.py -v
       - name: test the Godot 4.8 trial driver
         run: python3 -m unittest discover -s tools -p test_godot_4_8_trial.py -v
+      - name: test the stripped-engine APK guard
+        run: python3 -m unittest discover -s tools -p test_godot_template.py -v
       - name: test the marketing-page promo window
         run: python3 -m unittest discover -s tools -p test_site_promo.py -v
       # ty's version comes from uv.lock and Dependabot bumps it in its own
@@ -1391,8 +1393,10 @@ jobs:
       # godot-templates release that tools/godot_templates.lock.json pins and
       # checked against its sha256. A lock written for other build inputs
       # falls back to the official template with a warning, except on a tag,
-      # which fails. The repository variable STRIPPED_ENGINE=off is the off
-      # switch (RELEASING.md): official template everywhere, tags included.
+      # which fails. The post-export step below then rejects that fallback.
+      # The repository variable STRIPPED_ENGINE=off is the off switch
+      # (RELEASING.md): official template everywhere, tags included, and the
+      # post-export check is skipped.
       - name: stripped engine template
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1450,6 +1454,24 @@ jobs:
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$tools/apksigner" verify --print-certs dist/SaltLine-android-arm64.apk
           "$tools/aapt2" dump badging dist/SaltLine-android-arm64.apk | head -1
+      # fetch only warns when the lock's key drifted, and the export can
+      # ignore the template and still exit 0. Read the engine back out of
+      # the APK that will be uploaded: GNU build-id must match the locked
+      # .so, and the library must carry the custom_build version string.
+      - name: stripped engine in the APK
+        env:
+          STRIPPED_ENGINE: ${{ vars.STRIPPED_ENGINE }}
+        run: |
+          set -eu
+          if [ "$STRIPPED_ENGINE" = "off" ]; then
+            echo "::warning::vars.STRIPPED_ENGINE is off: not checking the stripped engine inside the APK"
+            exit 0
+          fi
+          engine="$RUNNER_TEMP/godot-templates/libgodot.android.template_release.arm64.so"
+          python3 tools/godot_template.py verify-android dist/SaltLine-android-arm64.apk --engine "$engine"
+          if [ -f dist/SaltLine-shareware-android-arm64.apk ]; then
+            python3 tools/godot_template.py verify-android dist/SaltLine-shareware-android-arm64.apk --engine "$engine"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-android
@@ -1506,6 +1528,21 @@ jobs:
           sed -i '' '/^#pragma once$/d' build/ios/SaltLine/dummy.h
           # A missing extension library is skipped silently, so check it was wrapped.
           find build/ios -name 'libsalt_line_godot.framework' | grep -q .
+      # xcodebuild -quiet below prints no version. Record it before the build
+      # so a failure still shows which Xcode and iPhoneOS SDK compiled the app.
+      - name: Xcode version
+        run: |
+          set -eu
+          xcode=$(xcodebuild -version)
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf '%s\niphoneos SDK %s\n' "$xcode" "$sdk"
+          {
+            echo "### Xcode"
+            echo
+            echo '```'
+            printf '%s\niphoneos SDK %s\n' "$xcode" "$sdk"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: build the app, unsigned
         run: |
           set -eu
