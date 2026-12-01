@@ -86,7 +86,6 @@ impl Game {
         self.play.last_seed = run.run_seed;
         self.play.run = Some(run);
         self.run_file.run_persist = false;
-        self.run_file.resumable = None;
         self.retire_last_crash();
         self.new_preview();
         self.mode = Mode::Playing;
@@ -127,7 +126,6 @@ impl Game {
         self.play.last_seed = run.run_seed;
         self.play.run = Some(run);
         self.run_file.run_persist = false;
-        self.run_file.resumable = None;
         self.retire_last_crash();
         self.new_preview();
         self.mode = Mode::Playing;

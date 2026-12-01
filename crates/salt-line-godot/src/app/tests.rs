@@ -466,6 +466,40 @@ fn the_last_course_cleared_with_the_last_shell_is_complete() {
 }
 
 #[test]
+fn a_challenge_leaves_the_run_kept_for_continue() {
+    // A run quit to the title is offered as CONTINUE.
+    let mut g = playing(77);
+    g.mode = Mode::Paused;
+    tick(&mut g, keys(&[Key::R]));
+    assert_eq!(g.mode, Mode::Title);
+    let kept = g.run_file.resumable.clone().expect("CONTINUE is offered");
+    tick(&mut g, idle());
+
+    // A challenge from the title, quit back to it, and a custom one.
+    tick(&mut g, keys(&[Key::H]));
+    assert_eq!(g.play.challenge, Some(0));
+    tick(&mut g, idle());
+    g.mode = Mode::Paused;
+    tick(&mut g, keys(&[Key::R]));
+    assert_eq!(g.mode, Mode::Title);
+    let layout = salt_line_sim::challenge::layout(salt_line_sim::challenge::get(0).unwrap());
+    g.start_custom_challenge(layout);
+    g.mode = Mode::Title;
+    tick(&mut g, idle());
+    g.take_effects();
+
+    assert_eq!(
+        g.run_file.resumable.as_ref(),
+        Some(&kept),
+        "CONTINUE is still offered"
+    );
+    // So a new run still asks before it replaces the kept one on disk.
+    let fx = tick(&mut g, keys(&[Key::N]));
+    assert_eq!(g.mode, Mode::Title, "the first press only asks");
+    assert!(!fx.iter().any(is_run_write), "nothing overwrote it: {fx:?}");
+}
+
+#[test]
 fn a_failed_challenge_retries_itself_not_a_seeded_run() {
     let mut g = game();
     g.start_challenge(1);
