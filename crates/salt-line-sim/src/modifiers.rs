@@ -821,13 +821,14 @@ impl Loadout {
     /// Rounds to the nearest multiple of the quantum, halves upward. Meant for
     /// non-negative input: integer division truncates toward zero, so
     /// negative ticks do not round symmetrically. [`Shot::quantized`] clamps
-    /// the result.
+    /// the result. Saturates rather than overflows, so an absurd angle from a
+    /// damaged replay or trial file reads as straight up, not a panic.
     ///
     /// [`Shot::quantized`]: crate::ballistics::Shot::quantized
     #[inline]
     pub fn quantize_angle(&self, ticks: i32) -> i32 {
         let q = self.angle_quantum_ticks.max(1);
-        let n = (ticks + q / 2) / q;
+        let n = ticks.saturating_add(q / 2) / q;
         n * q
     }
 }
@@ -904,6 +905,16 @@ mod tests {
         v.take(Modifier::Vernier);
         assert_eq!(v.angle_quantum_ticks, 1);
         assert_eq!(v.quantize_angle(907), 907);
+    }
+
+    #[test]
+    fn quantize_angle_saturates_at_the_top_of_i32() {
+        let l = Loadout::new();
+        // 2147483643 + 5 overflowed: a debug build panicked, a release build
+        // wrapped negative and the clamp in Shot::quantized read it as flat.
+        let top = l.quantize_angle(i32::MAX - 4);
+        assert!(top >= crate::dmath::MAX_ANGLE_TICKS, "{top}");
+        assert_eq!(l.quantize_angle(i32::MAX), top);
     }
 
     #[test]
