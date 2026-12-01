@@ -80,6 +80,7 @@ pub mod keypad;
 pub mod layouts_file;
 pub mod match_log;
 pub mod opponent;
+pub mod overlay_palette;
 pub mod pads;
 pub mod palette;
 pub mod perf;

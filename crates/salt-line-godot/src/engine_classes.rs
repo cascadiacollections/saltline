@@ -44,6 +44,8 @@ pub const REQUIRED: &[&str] = &[
     "ProjectSettings",
     "RenderingServer",
     "ResourceLoader",
+    "Shader",
+    "ShaderMaterial",
     "Texture2D",
     "Time",
     "Window",

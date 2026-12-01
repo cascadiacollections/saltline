@@ -321,7 +321,8 @@ impl Canvas {
 
     /// Alpha-blended write, for the one translucent mark (the last arc).
     /// `alpha` is 0 (nothing) to 255 (opaque); the result is always opaque,
-    /// and its colour is off the palette unless `alpha` is 255.
+    /// and snapped to the nearest `overlay_palette` colour, so the overlay
+    /// it lands in keeps to that palette (and the flat frame agrees).
     ///
     /// A pixel this canvas has not painted (transparent) is blended with
     /// `under(px, py)`, in display pixels (`put_detail`'s coordinates, the
@@ -366,6 +367,8 @@ impl Canvas {
                     *dst = ((*src as u32 * a + *dst as u32 * (255 - a)) / 255) as u8;
                 }
                 self.px[i + 3] = 255;
+                let blended = [self.px[i], self.px[i + 1], self.px[i + 2], 255];
+                self.px[i..i + 4].copy_from_slice(&crate::overlay_palette::snap(blended));
             }
         }
     }
@@ -1429,11 +1432,14 @@ mod tests {
             c.put_detail(x, 0, [x as u8 * 40, 0, 0, 255]);
         }
         c.put_blend_on(0, 0, [200, 0, 0, 255], 128, |_, _| [80, 0, 0, 255]);
-        assert_eq!(c.bytes()[0], 100);
-        assert_eq!(c.bytes()[12], 160);
+        // (200 * 128 + under * 127) / 255, then snapped to the overlay
+        // palette.
+        let snapped = |r: u8| crate::overlay_palette::snap([r, 0, 0, 255]);
+        assert_eq!(c.bytes()[0..4], snapped(100));
+        assert_eq!(c.bytes()[12..16], snapped(160));
         assert_eq!(
-            c.bytes()[16],
-            140,
+            c.bytes()[16..20],
+            snapped(140),
             "transparent pixels blend against the supplied backing"
         );
         assert!(c.bytes().as_chunks::<4>().0.iter().all(|p| p[3] == 255));

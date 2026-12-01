@@ -37,15 +37,20 @@
 //!    ([`Backdrop::outline`]), a texture drawn once and shown or not. It is
 //!    one pixel wide but touches every row, so drawn into the frame it would
 //!    send the whole frame up every time it blinked.
-//! 4. **Overlay**: everything else, drawn by the CPU into the frame's canvas
+//! 4. **Edges**: the edge patches (see below), the buffer's two edge columns
+//!    only, a texture redrawn when the camera or the ground moves.
+//! 5. **Overlay**: everything else, drawn by the CPU into the frame's canvas
 //!    as before, but over transparent pixels instead of over the sky. It is
 //!    still uploaded in strips (`strips`), and most of it is transparent, so
-//!    fewer strips change.
+//!    fewer strips change. It holds only `overlay_palette` colours (sprites
+//!    are snapped to it when they load, the arc's blend when it is drawn),
+//!    and goes up as their indices, one byte a pixel instead of four.
 //!
 //! The layers only move by whole pixels and the GPU only copies them (nearest
 //! filtering, no scaling; Godot's viewport stretch scales the finished
-//! viewport as before). The GPU draws no shader of its own: every pixel of
-//! every layer is drawn by the same Rust code that drew the single canvas.
+//! viewport as before). Every pixel of every layer is drawn by the same Rust
+//! code that drew the single canvas; the one shader, on the overlay, looks
+//! each index up in the palette exactly (`game.rs`, `OVERLAY_SHADER`).
 //!
 //! # Why the result is pixel-exact
 //!
@@ -54,6 +59,9 @@
 //! ground, then everything else), so the three layers composite to the flat
 //! frame provided
 //!
+//! * the overlay's colours are each an `overlay_palette` entry exactly, so
+//!   its indices colour back to the same bytes (the tests below check every
+//!   overlay they draw);
 //! * the overlay's pixels are each either transparent (alpha 0, the layers
 //!   beneath show) or opaque (alpha 255, it hides them). Blending is then
 //!   exact on any GPU: `src * 1 + dst * 0` or `src * 0 + dst * 1`. Every
@@ -67,7 +75,11 @@
 //!   just off either edge is not drawn and spills nothing in; drawn for the
 //!   whole world, it does. So the two edge columns are worked out per view
 //!   as well, by drawing a two-column view at each edge, and any pixel that
-//!   differs is painted into the overlay (see `edge_patches`);
+//!   differs is painted into the edge layer (see `edge_patches`), which
+//!   goes on top of the ground and the outline, under the overlay: where
+//!   the patches were painted, before anything else in the overlay. They
+//!   carry the soil's and sky's own colours, which the overlay's palette
+//!   does not have;
 //! * the stars, drawn in the flat frame before the ground hides them, are in
 //!   the overlay, and drawn only where no ground is in front of them
 //!   (`sky::draw_stars`);
@@ -148,6 +160,10 @@ use crate::sky;
 /// shows that pixel. Drawn per view it is there, so it must be in the layer.
 pub const GROUND_PAD: i32 = 1;
 
+/// What edge patches depend on: the ground layer's version, the camera
+/// column and the buffer's size and scale (`Backdrop::patch_key`).
+type PatchKey = (u64, i32, i32, i32, i32);
+
 /// The layers kept from frame to frame, and what this frame shows of them.
 pub struct Backdrop {
     /// Draw frames in layers. Off (the default) draws the flat frame.
@@ -158,9 +174,15 @@ pub struct Backdrop {
     flat_sky: Kept<(SkyKey, i32, i32, i32)>,
     ground: Kept<GroundKey>,
     outline: Kept<(i32, i32, Rgba)>,
-    /// The overlay pixels that put the ground's edge columns right. See
+    /// The pixels that put the ground's edge columns right. See
     /// `edge_patches`.
     patches: Vec<Patch>,
+    /// The patches as a layer of their own, two buffer columns wide: the
+    /// left edge column, then the right one (`paint_edges`). It goes
+    /// between the outline and the overlay, so the overlay holds only
+    /// colours of `overlay_palette` and the patches keep the ground's and
+    /// sky's own; keyed on `patch_key` and the sky's version.
+    edges: Kept<(Option<PatchKey>, u64)>,
     /// Scratch canvas for `edge_patches`.
     narrow: Canvas,
     /// Scratch canvas for `redraw_ground_columns`.
@@ -172,7 +194,7 @@ pub struct Backdrop {
     /// What `patches` were found for: the ground layer's version, the
     /// camera column and the buffer's size and scale. They depend on nothing
     /// else, so most frames (a still camera) keep them.
-    patch_key: Option<(u64, i32, i32, i32, i32)>,
+    patch_key: Option<PatchKey>,
     /// Per column of the ground layer, its first display row with anything
     /// on it (the layer's display height where none), found when the layer
     /// is drawn. See [`Band`].
@@ -191,6 +213,7 @@ impl Default for Backdrop {
             ground: Kept::default(),
             outline: Kept::default(),
             patches: Vec::new(),
+            edges: Kept::default(),
             narrow: Canvas::new(2, 1),
             scratch: Canvas::new(1, 1),
             ground_chunks: Vec::new(),
@@ -401,6 +424,8 @@ pub struct Shown {
     pub w: i32,
     /// What the node draws of the sky and ground, column band by band.
     pub bands: [Band; BANDS],
+    /// The edge-patch layer has anything on it ([`Backdrop::edges_layer`]).
+    pub edges: bool,
 }
 
 /// The ground layer's columns per chunk: the node keeps one texture per
@@ -495,6 +520,31 @@ impl Backdrop {
         (&self.outline.canvas, self.outline.version)
     }
 
+    /// The edge-patch layer (two buffer columns: the left edge column, then
+    /// the right), and how many times it has been drawn. Drawn when
+    /// [`Shown::edges`].
+    pub fn edges_layer(&self) -> (&Canvas, u64) {
+        (&self.edges.canvas, self.edges.version)
+    }
+
+    /// Paint `patches` into the edge layer, at `like`'s scale, for a
+    /// buffer `w` by `h`. Where a patch has no ground the sky shows, so the
+    /// layer shows the sky's pixel, over the ground layer's stray one.
+    fn paint_edges(&mut self, like: &Canvas, w: i32, h: i32) {
+        self.edges.match_scale(like);
+        let layer = &mut self.edges.canvas;
+        layer.resize(2, h);
+        layer.clear();
+        let s = layer.scale();
+        for p in &self.patches {
+            let c = p
+                .ground
+                .unwrap_or_else(|| self.sky.canvas.get_detail(p.x, p.y));
+            layer.put_detail(edge_column(p.x, w, s), p.y, c);
+        }
+        self.edges.version += 1;
+    }
+
     /// Paint the one-pixel `colour` outline just inside the buffer's edge,
     /// as `Canvas::rect_outline(1, 1, w - 2, h - 2, colour)` would. Flat, or
     /// with no backdrop this frame, that is what it does. Layered, the
@@ -566,6 +616,7 @@ impl Backdrop {
             outline: false,
             w: view.w,
             bands,
+            edges: false,
         });
         let key = (
             self.ground.version,
@@ -578,13 +629,13 @@ impl Backdrop {
             self.edge_patches(view, screen, guns, pal);
             self.patch_key = Some(key);
         }
-        for p in &self.patches {
-            // No ground here per view: the sky shows, so the overlay must
-            // show it too, over the ground layer's stray pixel.
-            let c = p
-                .ground
-                .unwrap_or_else(|| self.sky.canvas.get_detail(p.x, p.y));
-            canvas.put_detail(p.x, p.y, c);
+        let edges_key = (self.patch_key, self.sky.version);
+        if self.edges.key != Some(edges_key) {
+            self.paint_edges(canvas, view.w, view.h);
+            self.edges.key = Some(edges_key);
+        }
+        if let Some(shown) = self.shown.as_mut() {
+            shown.edges = !self.patches.is_empty();
         }
         sky::draw_stars(canvas, view, pal, phase, seed, time, |x, y| {
             self.ground_at(x, y).is_none()
@@ -896,6 +947,19 @@ impl Backdrop {
                 }
             }
         }
+        if shown.edges {
+            let layer = &self.edges.canvas;
+            for y in 0..h.min(layer.pixel_h()) {
+                for ex in 0..layer.pixel_w() {
+                    let c = layer.get_detail(ex, y);
+                    let x = if ex < s { ex } else { ex + (shown.w - 2) * s };
+                    if c[3] != 0 && x < w {
+                        let at = y as usize * stride + x as usize * 4;
+                        out[at..at + 4].copy_from_slice(&c);
+                    }
+                }
+            }
+        }
         for (dst, src) in out
             .as_chunks_mut::<4>()
             .0
@@ -907,6 +971,17 @@ impl Backdrop {
             }
         }
         out
+    }
+}
+
+/// Where display column `x` of a `w`-column buffer at scale `s`, one of
+/// its two edge columns, lies in the edge-patch layer: the left edge
+/// column first, then the right.
+fn edge_column(x: i32, w: i32, s: i32) -> i32 {
+    if x < s {
+        x
+    } else {
+        x - (w - 2).max(0) * s
     }
 }
 

@@ -76,7 +76,7 @@ use godot::classes::{
     window::ContentScaleAspect, AudioStream, AudioStreamPlayer, DisplayServer, Engine, INode2D,
     Image, ImageTexture, Input, InputEvent, InputEventJoypadButton, InputEventJoypadMotion,
     InputEventKey, InputEventMouseMotion, InputEventScreenDrag, InputEventScreenTouch, Node2D, Os,
-    RenderingServer, ResourceLoader, Time,
+    RenderingServer, ResourceLoader, Shader, ShaderMaterial, Time,
 };
 use godot::global::{JoyAxis, JoyButton, Key};
 use godot::prelude::*;
@@ -150,7 +150,16 @@ pub struct SaltLine {
     /// with the chunk version it holds (`Backdrop::ground_chunks`).
     ground: Vec<(Option<Backing>, u64)>,
     outline: Option<Backing>,
+    /// The edge-patch layer (`Backdrop::edges_layer`) and its version.
+    edges: Option<Backing>,
+    edges_version: u64,
     backdrop_versions: (u64, u64, u64),
+    /// The overlay's own canvas item, a child of the node's, and the
+    /// material that colours it when its textures hold `overlay_palette`
+    /// indices (the layered frame). The sky, ground, outline and edges are
+    /// drawn on the node's item, under it.
+    overlay_item: Option<Rid>,
+    overlay_material: Option<Gd<ShaderMaterial>>,
     /// What `draw` last drew under the overlay, to know when to draw again.
     backdrop_drawn: Option<Shown>,
     /// The overlay tiles `draw` last drew (`overlay_spans`), likewise.
@@ -252,6 +261,10 @@ impl INode2D for SaltLine {
             sky: None,
             ground: Vec::new(),
             outline: None,
+            edges: None,
+            edges_version: 0,
+            overlay_item: None,
+            overlay_material: None,
             backdrop_versions: (0, 0, 0),
             backdrop_drawn: None,
             spans_drawn: [0; STRIPS],
@@ -296,6 +309,7 @@ impl INode2D for SaltLine {
     }
 
     fn ready(&mut self) {
+        self.make_overlay_item();
         // Imported PNG files become textures in exports. Resolve the icon as a
         // resource too, rather than relying on the engine's raw-image loader.
         // The Linux window/task switcher then uses the same art as the bundles.
@@ -652,6 +666,21 @@ impl INode2D for SaltLine {
                     );
                 }
             }
+            // The edge patches: the layer's left column at the buffer's left
+            // edge, its right column at the right edge (`Backdrop::edges`).
+            if let Some(edges) = self.edges.as_ref().filter(|_| shown.edges) {
+                let tex = edges.texture.clone();
+                let h = edges.h as f32;
+                let columns = [(0.0, 0.0), ((shown.w - 1) as f32, s)];
+                let n = if shown.w >= 2 { 2 } else { 1 };
+                for &(dst_x, src_x) in &columns[..n] {
+                    self.base_mut().draw_texture_rect_region(
+                        &tex,
+                        Rect2::new(Vector2::new(dst_x, 0.0), Vector2::new(1.0, h / s)),
+                        Rect2::new(Vector2::new(src_x, 0.0), Vector2::new(s, h)),
+                    );
+                }
+            }
         }
         // Strip by strip, each from one texture only: its own if shown
         // (`Layers`), else the whole-frame texture. The frame may be
@@ -661,6 +690,19 @@ impl INode2D for SaltLine {
         // is fill the GPU pays for, and a transparent one changes nothing.
         let spans = self.overlay_spans();
         let s = self.canvas.scale() as f32;
+        let Some(item) = self.overlay_item else {
+            return;
+        };
+        let mut rs = RenderingServer::singleton();
+        rs.canvas_item_clear(item);
+        // Indexed layers are coloured by the material; RGBA ones (a flat
+        // frame) are drawn as they are.
+        let indexed = self.whole.as_ref().is_some_and(|l| l.indexed);
+        let material = match (&self.overlay_material, indexed) {
+            (Some(m), true) => m.get_rid(),
+            _ => Rid::Invalid,
+        };
+        rs.canvas_item_set_material(item, material);
         let whole = self.whole.as_ref().map(|l| (l.texture.clone(), l.h));
         let strips: Vec<_> = self
             .strips
@@ -691,9 +733,10 @@ impl INode2D for SaltLine {
                     strips::tile_columns(frame_w, t1 - 1).1,
                 );
                 let (x0, w) = (x0 as f32, (x1 - x0) as f32);
-                self.base_mut().draw_texture_rect_region(
-                    &tex,
+                rs.canvas_item_add_texture_rect_region(
+                    item,
                     Rect2::new(Vector2::new(x0 / s, y / s), Vector2::new(w / s, h / s)),
+                    tex.get_rid(),
                     Rect2::new(Vector2::new(x0, src_y as f32), Vector2::new(w, h)),
                 );
             }
@@ -797,6 +840,11 @@ impl INode2D for SaltLine {
 
     fn on_notification(&mut self, what: CanvasItemNotification) {
         match what {
+            CanvasItemNotification::PREDELETE => {
+                if let Some(item) = self.overlay_item.take() {
+                    RenderingServer::singleton().free_rid(item);
+                }
+            }
             CanvasItemNotification::WM_GO_BACK_REQUEST => {
                 self.events.push(Event::Back);
                 self.redraw.mark();
@@ -1652,6 +1700,35 @@ impl SaltLine {
     }
 
     /// Hand the changed parts of the buffer to the GPU without allocating.
+    /// The overlay's canvas item, a child of the node's so it draws over the
+    /// backdrop, and the material that colours its indexed textures: the
+    /// `overlay_palette` as a 256x1 texture, looked up by `OVERLAY_SHADER`.
+    fn make_overlay_item(&mut self) {
+        let mut rs = RenderingServer::singleton();
+        let item = rs.canvas_item_create();
+        rs.canvas_item_set_parent(item, self.base().get_canvas_item());
+        self.overlay_item = Some(item);
+        let bytes: Vec<u8> = crate::overlay_palette::colours().flatten().collect();
+        let Some(image) =
+            Image::create_from_data(256, 1, false, Layer::RGBA, &PackedByteArray::from(bytes))
+        else {
+            godot_warn!("salt: could not make the overlay palette; drawing frames flat");
+            self.cache.backdrop.layered = false;
+            return;
+        };
+        let Some(palette) = ImageTexture::create_from_image(&image) else {
+            godot_warn!("salt: could not make the overlay palette; drawing frames flat");
+            self.cache.backdrop.layered = false;
+            return;
+        };
+        let mut shader = Shader::new_gd();
+        shader.set_code(OVERLAY_SHADER);
+        let mut material = ShaderMaterial::new_gd();
+        material.set_shader(&shader);
+        material.set_shader_parameter("palette", &palette.to_variant());
+        self.overlay_material = Some(material);
+    }
+
     /// The strips whose rows differ from the screen are uploaded, or, when
     /// more than `strips::WHOLE_ABOVE` do, the whole frame is (`Layers`).
     /// Each upload copies the rows into whichever of the layer's two buffers
@@ -1681,12 +1758,18 @@ impl SaltLine {
                 .all(|p| p[3] == 0 || p[3] == 255),
             "a frame pixel is neither transparent nor opaque"
         );
-        if !self.shadow.fits(w, h) || self.whole.is_none() || self.strips.len() != STRIPS {
-            self.whole = Layer::new(bytes, w, 0, h);
+        // Layered, the overlay keeps to `overlay_palette` and goes up as its
+        // indices; a flat frame (the title, menus, replays) goes up as RGBA.
+        let indexed = self.cache.backdrop.shown().is_some();
+        if !self.shadow.fits(w, h)
+            || self.whole.as_ref().is_none_or(|l| l.indexed != indexed)
+            || self.strips.len() != STRIPS
+        {
+            self.whole = Layer::new(bytes, w, 0, h, indexed);
             self.strips = (0..STRIPS)
                 .map(|i| {
                     let (y0, y1) = strips::rows(h, i);
-                    Layer::new(bytes, w, y0, y1)
+                    Layer::new(bytes, w, y0, y1, indexed)
                 })
                 .collect::<Option<Vec<_>>>()
                 .unwrap_or_default();
@@ -1722,12 +1805,12 @@ impl SaltLine {
             Plan::Nothing => {}
             Plan::Whole => {
                 if let Some(whole) = self.whole.as_mut() {
-                    whole.update(bytes, w);
+                    whole.update(bytes, w, |y| self.canvas.written(y));
                 }
             }
             Plan::Strips(up) => {
                 for (strip, _) in self.strips.iter_mut().zip(up).filter(|(_, u)| *u) {
-                    strip.update(bytes, w);
+                    strip.update(bytes, w, |y| self.canvas.written(y));
                 }
             }
         }
@@ -1791,6 +1874,9 @@ impl SaltLine {
                     &mut self.backdrop_versions.2,
                     b.outline_layer(),
                 );
+            }
+            if shown.edges {
+                keep(&mut self.edges, &mut self.edges_version, b.edges_layer());
             }
             // The ground chunk by chunk: a landing sends up only the chunks
             // it changed, not the whole world's layer.
@@ -1990,7 +2076,7 @@ impl Backing {
     /// `w` by `h` RGBA8 `bytes` as an image; dropped by the caller once the
     /// texture has it.
     fn image(bytes: &[u8], w: i32, h: i32) -> Option<Gd<Image>> {
-        Image::create_from_data(w, h, false, Layer::FORMAT, &PackedByteArray::from(bytes))
+        Image::create_from_data(w, h, false, Layer::RGBA, &PackedByteArray::from(bytes))
     }
 
     /// Make `layer` hold all of `canvas`, in display pixels: updated in
@@ -2056,16 +2142,25 @@ struct Layer {
     bufs: [PackedByteArray; 2],
     /// The buffer the image is not holding, filled by the next update.
     flip: usize,
+    /// The texture holds `overlay_palette` indices, one byte a pixel, for
+    /// the overlay's material to colour; else RGBA.
+    indexed: bool,
 }
 
 impl Layer {
-    const FORMAT: godot::classes::image::Format = godot::classes::image::Format::RGBA8;
+    const RGBA: godot::classes::image::Format = godot::classes::image::Format::RGBA8;
+    const INDICES: godot::classes::image::Format = godot::classes::image::Format::R8;
 
-    /// Rows `y0..y1` of a frame `w` pixels wide, uploaded from `frame`.
-    fn new(frame: &[u8], w: i32, y0: i32, y1: i32) -> Option<Self> {
+    /// Rows `y0..y1` of a frame `w` pixels wide, uploaded from `frame`, as
+    /// indices if `indexed`.
+    fn new(frame: &[u8], w: i32, y0: i32, y1: i32, indexed: bool) -> Option<Self> {
         let rows = Self::rows(frame, w, y0, y1);
-        let bufs = [PackedByteArray::from(rows), PackedByteArray::from(rows)];
-        let image = Image::create_from_data(w, y1 - y0, false, Self::FORMAT, &bufs[0])?;
+        let mut first = PackedByteArray::new();
+        first.resize(if indexed { rows.len() / 4 } else { rows.len() });
+        Self::fill(first.as_mut_slice(), rows, indexed);
+        let bufs = [first.clone(), first];
+        let format = if indexed { Self::INDICES } else { Self::RGBA };
+        let image = Image::create_from_data(w, y1 - y0, false, format, &bufs[0])?;
         let texture = ImageTexture::create_from_image(&image)?;
         Some(Self {
             y: y0,
@@ -2074,15 +2169,53 @@ impl Layer {
             texture,
             bufs,
             flip: 1,
+            indexed,
         })
     }
 
-    /// Send this layer's rows of `frame` to its texture.
-    fn update(&mut self, frame: &[u8], w: i32) {
-        let buf = &mut self.bufs[self.flip];
-        buf.as_mut_slice()
-            .copy_from_slice(Self::rows(frame, w, self.y, self.y + self.h));
-        self.image.set_data(w, self.h, false, Self::FORMAT, buf);
+    /// `rows` into `buf`: copied, or as their palette indices.
+    fn fill(buf: &mut [u8], rows: &[u8], indexed: bool) {
+        if indexed {
+            crate::overlay_palette::indices_into(rows, buf);
+        } else {
+            buf.copy_from_slice(rows);
+        }
+    }
+
+    /// Send this layer's rows of `frame` to its texture. `written(y)` is
+    /// the frame's `Canvas::written`: indexed, only those columns of a row
+    /// are looked up, the rest are transparent (index 0) by the canvas's
+    /// own account, which is most of an overlay row.
+    fn update(&mut self, frame: &[u8], w: i32, written: impl Fn(i32) -> (i32, i32)) {
+        let buf = self.bufs[self.flip].as_mut_slice();
+        let rows = Self::rows(frame, w, self.y, self.y + self.h);
+        if self.indexed {
+            let wu = w as usize;
+            for (r, (out, src)) in buf
+                .chunks_exact_mut(wu)
+                .zip(rows.chunks_exact(wu * 4))
+                .enumerate()
+            {
+                let (x0, x1) = written(self.y + r as i32);
+                let (x0, x1) = (x0.clamp(0, w) as usize, x1.clamp(0, w) as usize);
+                if x1 <= x0 {
+                    out.fill(0);
+                    continue;
+                }
+                out[..x0].fill(0);
+                crate::overlay_palette::indices_into(&src[x0 * 4..x1 * 4], &mut out[x0..x1]);
+                out[x1..].fill(0);
+            }
+        } else {
+            buf.copy_from_slice(rows);
+        }
+        let buf = &self.bufs[self.flip];
+        let format = if self.indexed {
+            Self::INDICES
+        } else {
+            Self::RGBA
+        };
+        self.image.set_data(w, self.h, false, format, buf);
         self.flip ^= 1;
         self.texture.update(&self.image);
     }
@@ -2092,6 +2225,23 @@ impl Layer {
         &frame[y0 as usize * stride..y1 as usize * stride]
     }
 }
+
+/// Colours the layered overlay: its textures hold `overlay_palette`
+/// indices, one byte a pixel (a quarter of RGBA's upload), and `palette` is
+/// the 256 colours, entry 0 transparent. `texelFetch` reads an entry
+/// exactly, so the colour drawn is the byte-for-byte colour the CPU frame
+/// holds (the profiling build's GPU check compares them).
+const OVERLAY_SHADER: &str = r#"
+shader_type canvas_item;
+render_mode unshaded;
+
+uniform sampler2D palette : filter_nearest;
+
+void fragment() {
+	int i = int(texture(TEXTURE, UV).r * 255.0 + 0.5);
+	COLOR = texelFetch(palette, ivec2(i, 0), 0);
+}
+"#;
 
 #[cfg(test)]
 mod tests {

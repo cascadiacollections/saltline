@@ -123,8 +123,15 @@ fn load_native(path: &str, missing: &mut Vec<String>) -> Option<Sprite> {
     })
 }
 
-fn load(path: &str, missing: &mut Vec<String>) -> Option<Sprite> {
+/// Load `path` and its 4x companion. With `snap`, every pixel is snapped
+/// to the layered overlay's palette (`overlay_palette`): sprites, which
+/// the overlay carries. Full-frame art (the title) is drawn only in flat
+/// frames and keeps its colours.
+fn load(path: &str, missing: &mut Vec<String>, snap: bool) -> Option<Sprite> {
     let mut sprite = load_native(path, missing)?;
+    if snap {
+        crate::overlay_palette::snap_all(&mut sprite.px);
+    }
     let name = path.rsplit('/').next()?;
     let detail_name = if name == "title_background_320x180.png" {
         "title.png"
@@ -135,6 +142,10 @@ fn load(path: &str, missing: &mut Vec<String>) -> Option<Sprite> {
     if godot::classes::ResourceLoader::singleton().exists(&detail_path) {
         if let Some(detail) = load_native(&detail_path, missing) {
             if detail.w == sprite.w * 4 && detail.h == sprite.h * 4 {
+                let mut detail = detail;
+                if snap {
+                    crate::overlay_palette::snap_all(&mut detail.px);
+                }
                 sprite.detail = Some(Box::new(detail));
             } else {
                 missing.push(format!("{detail_path}: wrong logical bounds"));
@@ -150,7 +161,7 @@ impl Sprites {
     /// resource path and RGBA conversion as the sprite collection.
     pub fn load_one(path: &str) -> Option<Sprite> {
         let mut missing = Vec::new();
-        let sprite = load(path, &mut missing);
+        let sprite = load(path, &mut missing, false);
         if sprite.is_none() {
             godot_warn!("salt-line: missing image: {path}");
         }
@@ -163,34 +174,34 @@ impl Sprites {
         let mut missing = Vec::new();
         let p = |name: &str| format!("{dir}/{name}.png");
         let s = Sprites {
-            tank_base: load(&p("tank_base"), &mut missing),
-            tank_ballast: load(&p("tank_ballast"), &mut missing),
-            tank_forced: load(&p("tank_forced_march"), &mut missing),
-            barrel_base: load(&p("barrel_strip_5deg"), &mut missing),
-            barrel_ballast: load(&p("barrel_strip_ballast"), &mut missing),
-            barrel_forced: load(&p("barrel_strip_forced_march"), &mut missing),
-            barrel_sabot: load(&p("barrel_strip_sabot"), &mut missing),
-            barrel_cluster: load(&p("barrel_strip_cluster"), &mut missing),
-            barrel_auger: load(&p("barrel_strip_auger"), &mut missing),
-            tower_intact: load(&p("tower_intact"), &mut missing),
-            tower_leaning: load(&p("tower_leaning"), &mut missing),
-            tower_collapsed: load(&p("tower_collapsed"), &mut missing),
+            tank_base: load(&p("tank_base"), &mut missing, true),
+            tank_ballast: load(&p("tank_ballast"), &mut missing, true),
+            tank_forced: load(&p("tank_forced_march"), &mut missing, true),
+            barrel_base: load(&p("barrel_strip_5deg"), &mut missing, true),
+            barrel_ballast: load(&p("barrel_strip_ballast"), &mut missing, true),
+            barrel_forced: load(&p("barrel_strip_forced_march"), &mut missing, true),
+            barrel_sabot: load(&p("barrel_strip_sabot"), &mut missing, true),
+            barrel_cluster: load(&p("barrel_strip_cluster"), &mut missing, true),
+            barrel_auger: load(&p("barrel_strip_auger"), &mut missing, true),
+            tower_intact: load(&p("tower_intact"), &mut missing, true),
+            tower_leaning: load(&p("tower_leaning"), &mut missing, true),
+            tower_collapsed: load(&p("tower_collapsed"), &mut missing, true),
             seasonal_towers: ["halloween", "thanksgiving", "christmas"].map(|season| {
                 ["intact", "leaning", "collapsed"]
-                    .map(|state| load(&p(&format!("tower_{season}_{state}")), &mut missing))
+                    .map(|state| load(&p(&format!("tower_{season}_{state}")), &mut missing, true))
             }),
-            derrick: load(&p("derrick"), &mut missing),
-            derrick_leaning: load(&p("derrick_leaning"), &mut missing),
-            derrick_collapsed: load(&p("derrick_collapsed"), &mut missing),
-            radio_mast: load(&p("radio_mast"), &mut missing),
-            radio_mast_leaning: load(&p("radio_mast_leaning"), &mut missing),
-            radio_mast_collapsed: load(&p("radio_mast_collapsed"), &mut missing),
-            silo: load(&p("silo"), &mut missing),
-            silo_leaning: load(&p("silo_leaning"), &mut missing),
-            silo_collapsed: load(&p("silo_collapsed"), &mut missing),
-            pylon: load(&p("pylon"), &mut missing),
-            pylon_leaning: load(&p("pylon_leaning"), &mut missing),
-            pylon_collapsed: load(&p("pylon_collapsed"), &mut missing),
+            derrick: load(&p("derrick"), &mut missing, true),
+            derrick_leaning: load(&p("derrick_leaning"), &mut missing, true),
+            derrick_collapsed: load(&p("derrick_collapsed"), &mut missing, true),
+            radio_mast: load(&p("radio_mast"), &mut missing, true),
+            radio_mast_leaning: load(&p("radio_mast_leaning"), &mut missing, true),
+            radio_mast_collapsed: load(&p("radio_mast_collapsed"), &mut missing, true),
+            silo: load(&p("silo"), &mut missing, true),
+            silo_leaning: load(&p("silo_leaning"), &mut missing, true),
+            silo_collapsed: load(&p("silo_collapsed"), &mut missing, true),
+            pylon: load(&p("pylon"), &mut missing, true),
+            pylon_leaning: load(&p("pylon_leaning"), &mut missing, true),
+            pylon_collapsed: load(&p("pylon_collapsed"), &mut missing, true),
             missing,
         };
         if !s.missing.is_empty() {

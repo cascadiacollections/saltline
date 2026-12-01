@@ -71,6 +71,12 @@ impl Both {
                     .all(|p| p[3] == 0 || p[3] == 255),
                 "{what} at scale {scale}: the overlay has a pixel neither transparent nor opaque"
             );
+            if backdrop.shown().is_some() {
+                assert_indexable(
+                    lc,
+                    &format!("{what} at scale {scale}, frame {}", self.frames),
+                );
+            }
             let got = backdrop.composite(lc);
             if got != fc.bytes() {
                 let pw = fc.pixel_w();
@@ -96,6 +102,21 @@ impl Both {
         self.frames += 1;
         self.shown += usize::from(shown.is_some());
         self.outlined += usize::from(shown.is_some_and(|s| s.outline));
+    }
+}
+
+/// A layered overlay goes up as `overlay_palette` indices, so every colour
+/// it holds must be an entry exactly, or the GPU would show another.
+fn assert_indexable(overlay: &Canvas, what: &str) {
+    use crate::overlay_palette::{colour, index};
+    if let Some(p) = overlay
+        .bytes()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .find(|p| p[3] != 0 && colour(index(**p)) != **p)
+    {
+        panic!("{what}: the overlay holds {p:?}, which is not an overlay_palette colour");
     }
 }
 
@@ -451,6 +472,7 @@ fn every_camera_over_every_ground_is_the_same_layered() {
                     "{name} at width {w}, scale {}, cam_x {cam_x}",
                     overlay.scale()
                 );
+                assert_indexable(&overlay, &format!("{name} at width {w}, cam_x {cam_x}"));
             }
         }
     }
