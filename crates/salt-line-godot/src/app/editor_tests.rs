@@ -1203,3 +1203,38 @@ fn shareware_make_map_on_a_paused_match_keeps_the_match() {
     assert!(g.editor.ed.is_none(), "no draft in a build with no editor");
     assert!(node.draft.is_none(), "nor its file");
 }
+
+/// A map saved to a slot stays that slot's map through UNDO and REDO of
+/// edits made before the save, so SAVE goes on offering its slot rather
+/// than a new one, which would keep a second copy of it.
+#[test]
+fn an_undo_after_a_save_keeps_the_slot_save_offers() {
+    let (mut g, mut node) = blank();
+    node.drag(
+        &mut g,
+        (150.0, above_ground(0.0)),
+        &[(150.0, above_ground(20.0))],
+    );
+    node.drag(
+        &mut g,
+        (60.0, above_ground(0.0)),
+        &[(60.0, above_ground(10.0))],
+    );
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    node.ed(&mut g, Ed::Row(0));
+    assert_eq!(g.status, "SAVED TO SLOT 1");
+    node.ed(&mut g, Ed::Undo);
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, Some(1));
+    node.ed(&mut g, Ed::Redo);
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, Some(1));
+    node.ed(&mut g, Ed::Undo);
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    let rows = g.slot_rows(Purpose::Save);
+    assert_eq!(
+        rows[g.editor.list_sel],
+        super::editor::SlotRow::Slot(1),
+        "SAVE offers the slot the map is saved in: {rows:?}"
+    );
+}

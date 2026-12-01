@@ -613,3 +613,19 @@ proptest! {
         prop_assert_eq!(e.draft, start);
     }
 }
+
+#[test]
+fn undoing_a_replace_brings_back_the_old_maps_slot() {
+    // Map A saved in slot 1, then map B opened from slot 2 over it: UNDO
+    // goes back to A in slot 1, REDO forward to B in slot 2.
+    let mut e = Editor::new(Draft::blank());
+    e.saved_to(1);
+    let mut b = Draft::blank();
+    b.slot = Some(2);
+    b.layout.name = LayoutName::parse("B").unwrap();
+    e.replace(b);
+    assert!(e.undo());
+    assert_eq!(e.draft.slot, Some(1));
+    assert!(e.redo());
+    assert_eq!(e.draft.slot, Some(2));
+}

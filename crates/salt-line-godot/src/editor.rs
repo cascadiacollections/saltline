@@ -814,12 +814,21 @@ enum Group {
     Name,
 }
 
+/// One UNDO or REDO step: the draft on its other side, and whether the
+/// step replaced the whole draft (a fork, a paste, a slot opened, BLANK)
+/// rather than edited it.
+#[derive(Clone, Debug)]
+struct Step {
+    draft: Draft,
+    whole: bool,
+}
+
 /// The editor: a draft, the tools, the undo history and the live verdict.
 #[derive(Clone, Debug)]
 pub struct Editor {
     pub draft: Draft,
-    undo: Vec<Draft>,
-    redo: Vec<Draft>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     pub tool: Tool,
     pub brush: Brush,
     pub stamp: Stamp,
@@ -912,18 +921,27 @@ impl Editor {
 
     /// Keep the draft as it is now as an undo step, unless `group` is the
     /// run of edits already being kept as one. Clears REDO.
-    fn checkpoint(&mut self, group: Option<Group>) {
+    fn checkpoint(&mut self, group: Option<Group>, whole: bool) {
         if group.is_some() && group == self.group {
             return;
         }
         self.group = group;
-        self.push_undo(self.draft.clone());
+        self.push_undo(Step {
+            draft: self.draft.clone(),
+            whole,
+        });
     }
 
     /// Make an edit with `f` as one undo step (or part of `group`'s): kept
     /// only if it changed the draft, so a press that does nothing (a gun
     /// at its limit, a wind at its cap) leaves no empty step and keeps REDO.
     fn edit(&mut self, group: Option<Group>, f: impl FnOnce(&mut Self)) {
+        self.edit_step(group, false, f);
+    }
+
+    /// [`edit`](Self::edit), with `whole` set for a step that replaces the
+    /// whole draft.
+    fn edit_step(&mut self, group: Option<Group>, whole: bool, f: impl FnOnce(&mut Self)) {
         self.end_stroke();
         let before = self.draft.clone();
         f(self);
@@ -931,12 +949,12 @@ impl Editor {
             return;
         }
         let after = std::mem::replace(&mut self.draft, before);
-        self.checkpoint(group);
+        self.checkpoint(group, whole);
         self.draft = after;
         self.changed();
     }
 
-    fn push_undo(&mut self, snapshot: Draft) {
+    fn push_undo(&mut self, snapshot: Step) {
         self.undo.push(snapshot);
         if self.undo.len() > UNDO_DEPTH {
             self.undo.remove(0);
@@ -949,16 +967,25 @@ impl Editor {
     pub fn replace(&mut self, draft: Draft) {
         self.mirror = draft.layout.is_duel();
         self.cursor = draft.layout.guns.first().copied().unwrap_or(0);
-        self.edit(None, |e| e.draft = draft);
+        self.edit_step(None, true, |e| e.draft = draft);
     }
 
     /// UNDO: back one step. False if there is none.
     pub fn undo(&mut self) -> bool {
         self.end_stroke();
-        let Some(prev) = self.undo.pop() else {
+        let Some(step) = self.undo.pop() else {
             return false;
         };
-        self.redo.push(std::mem::replace(&mut self.draft, prev));
+        let mut prev = step.draft;
+        // The slot a draft is saved in is not an edit (`saved_to`): a step
+        // within the same map keeps the slot it has now.
+        if !step.whole {
+            prev.slot = self.draft.slot;
+        }
+        self.redo.push(Step {
+            draft: std::mem::replace(&mut self.draft, prev),
+            whole: step.whole,
+        });
         self.group = None;
         self.changed();
         true
@@ -967,10 +994,17 @@ impl Editor {
     /// REDO: forward one step undone. False if there is none.
     pub fn redo(&mut self) -> bool {
         self.end_stroke();
-        let Some(next) = self.redo.pop() else {
+        let Some(step) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.draft, next));
+        let mut next = step.draft;
+        if !step.whole {
+            next.slot = self.draft.slot;
+        }
+        self.undo.push(Step {
+            draft: std::mem::replace(&mut self.draft, next),
+            whole: step.whole,
+        });
         self.group = None;
         self.changed();
         true
@@ -1136,7 +1170,10 @@ impl Editor {
             return;
         };
         if stroke.base.layout != self.draft.layout {
-            self.push_undo(stroke.base);
+            self.push_undo(Step {
+                draft: stroke.base,
+                whole: false,
+            });
             self.group = None;
             self.verdict = verdict(&self.draft.layout);
         }
