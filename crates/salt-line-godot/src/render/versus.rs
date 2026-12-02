@@ -616,7 +616,17 @@ impl Painter<'_> {
         self.backed_outline(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2, ink);
         if anim.settled < presentation::COLLAPSE_TIME {
             let (w, h) = (self.canvas.w, self.canvas.h);
-            self.backed_outline(1, 1, w - 2, h - 2, ink);
+            // On the outline layer when the frame is layered, so the flash
+            // does not repaint every strip of the overlay. Flat, it is drawn
+            // into the frame as before.
+            if self.cache.backdrop.shown().is_some() {
+                let backing = ink.backing.unwrap_or(ink.colour);
+                self.cache
+                    .backdrop
+                    .outline_backed(self.canvas, ink.colour, backing);
+            } else {
+                self.backed_outline(1, 1, w - 2, h - 2, ink);
+            }
         }
     }
 

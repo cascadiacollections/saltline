@@ -905,10 +905,26 @@ fills the sky and redraws the ground each frame.
     folding. The first cut's were 1.88 and 1.37; the one-pass frames and
     the cheaper folding above brought them down. The worst frame of a run
     (30 ms and more, a screen being built) is as it was.
-  - *Not perfect:* the hash is of calls, not pixels, so the landing shake
-    (the camera 2 px either way) and the outline's flash redraw every
-    strip, as every frame used to. 1.8 strips a frame are redrawn at 90
-    fps where 1.2 change.
+  - **Shake and the outline flash.** That hash is of calls. At 90 fps it
+    redrew 1.8 strips a frame where 1.2 changed, and the gap was these
+    two. The landing shake moves the camera 2 px either way, so every
+    sprite's place in the call changes; a sprite row with nothing opaque
+    in it was folded along with the rows that paint, and the strips those
+    clear rows fall in were redrawn. The outline flash cleared its border
+    in every strip, including strips where the border was already clear.
+    A row with nothing opaque is no longer folded (decided before
+    `Sprite::row_hash`, and not marked written). The flash is one record,
+    kind then which insets (`Canvas::punch_border`), folded only into
+    strips where it erases something; a versus hit's edge, backing and
+    colour, is the outline layer rather than ink drawn into the overlay,
+    as a collapse's line already was. A shake no longer redraws a strip
+    just because a sprite's clear rows moved, and a flash no longer
+    redraws a strip whose border it does not change. The layered harness
+    holds a kept canvas to one drawn afresh on every frame, including the
+    run's shakes and flashes. A kept-canvas test does the same for a
+    two-pixel shift and for a flash that clears only the border it
+    changes, and the proptest draws the punch and shifts frames by those
+    2 px. Not yet re-measured on a phone.
 - **Strip insets, and reading less of a changed strip (December 2026).**
   With the strips kept, the upload was most of what was left of the GL
   thread's own work, and most of it for nothing: on the 20 s autopilot run

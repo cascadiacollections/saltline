@@ -640,16 +640,17 @@ impl INode2D for SaltLine {
                 }
             }
             if let Some(outline) = self.outline.as_ref().filter(|_| shown.outline) {
-                // The outline is one buffer pixel just inside the edge
-                // (`Backdrop::outline`): draw the layer's two-pixel border,
-                // not the transparent middle.
+                // The flashes sit in the outer three buffer pixels
+                // (`Backdrop::outline`, `outline_backed`): a collapse's line
+                // on the middle one, a hit's backing on the other two. Draw
+                // that border, not the transparent middle.
                 let tex = outline.texture.clone();
                 let (w, h) = (outline.w / scale, outline.h / scale);
                 let edges = [
-                    (0, 0, w, 2),
-                    (0, h - 2, w, 2),
-                    (0, 2, 2, h - 4),
-                    (w - 2, 2, 2, h - 4),
+                    (0, 0, w, 3),
+                    (0, h - 3, w, 3),
+                    (0, 3, 3, h - 6),
+                    (w - 3, 3, 3, h - 6),
                 ];
                 for (x, y, ew, eh) in edges {
                     if ew <= 0 || eh <= 0 {

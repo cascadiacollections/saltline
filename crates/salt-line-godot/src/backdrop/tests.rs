@@ -33,6 +33,8 @@ struct Both {
     frames: usize,
     shown: usize,
     outlined: usize,
+    /// Layered frames whose camera was off `play.cam_x`: the landing shake.
+    shaken: usize,
 }
 
 impl Both {
@@ -59,6 +61,7 @@ impl Both {
             frames: 0,
             shown: 0,
             outlined: 0,
+            shaken: 0,
         }
     }
 
@@ -151,6 +154,9 @@ impl Both {
                 "{what} at scale {scale}: {redrawn:?} of a frame layered {layered}"
             );
             assert_ne!(redrawn, Probed::Lost, "{what} at scale {scale}");
+            if n == 0 && g.view().cam_x != g.play.cam_x {
+                self.shaken += 1;
+            }
             match (n, redrawn) {
                 (0, Probed::Strips(mask)) => {
                     self.strips_redrawn += mask.count_ones() as usize;
@@ -211,6 +217,7 @@ fn an_autopiloted_run_is_the_same_layered() {
         play(&mut both, &mut g, window, 40.0, 30.0, "run");
         assert!(both.shown > both.frames / 2, "most frames were layered");
         assert!(both.outlined > 0, "a collapse flashed the outline");
+        assert!(both.shaken > 0, "a landing shook the camera");
         // What keeping the strips is for: a frame of play draws few again
         // (under half, even at this run's 30 frames a second).
         assert!(
