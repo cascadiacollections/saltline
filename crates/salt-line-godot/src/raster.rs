@@ -71,12 +71,82 @@ pub struct Canvas {
     /// band not marked is wholly transparent, so [`Canvas::clear`] clears
     /// only the marked ones and [`Canvas::touched`] can vouch for the rest.
     dirty: u64,
-    /// For each display row, the columns `x0..x1` it has been written in
-    /// since the canvas was last all transparent (empty if none): every
-    /// pixel of the row outside them is transparent black too, so a clear
-    /// and the strip comparison (`strips::Shadow`) need look only within
-    /// them.
-    cols: Vec<(i32, i32)>,
+    /// For each display row, the column tiles it has been written in since
+    /// the canvas was last all transparent: every pixel of the row outside
+    /// them is transparent black too, so a clear and the strip comparison
+    /// (`strips::Shadow`) need look only within them.
+    cols: Vec<Written>,
+}
+
+/// The columns of one display row that may hold paint, as a mask of column
+/// tiles: bit `t` for display columns `t * tw..(t + 1) * tw`, where `tw` is
+/// [`Written::tile_w`] of the row's width.
+///
+/// One span from the leftmost write to the rightmost was coarser: the HUD
+/// draws at both edges of a row, so on a Galaxy A16 the span covered about
+/// three times the tiles that held paint, and the clear and the strip
+/// comparison read all of it every frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Written(u64);
+
+impl Written {
+    /// No column written.
+    pub const NONE: Written = Written(0);
+
+    /// Width in display columns of a tile of a row `pw` wide: at most 64
+    /// tiles a row, and none narrower than 8 columns.
+    #[inline]
+    pub fn tile_w(pw: i32) -> i32 {
+        ((pw + 63) / 64).max(8)
+    }
+
+    /// The tiles covering display columns `x0..x1` of a row `pw` wide.
+    #[inline]
+    pub fn span(pw: i32, x0: i32, x1: i32) -> Written {
+        let (x0, x1) = (x0.max(0), x1.min(pw));
+        if x1 <= x0 {
+            return Written::NONE;
+        }
+        let tw = Self::tile_w(pw);
+        let (t0, t1) = (x0 / tw, (x1 - 1) / tw);
+        Written((u64::MAX >> (63 - t1)) & (u64::MAX << t0))
+    }
+
+    /// Every column of a row `pw` wide.
+    pub fn all(pw: i32) -> Written {
+        Self::span(pw, 0, pw)
+    }
+
+    #[inline]
+    pub fn union(self, other: Written) -> Written {
+        Written(self.0 | other.0)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether display column `x` of a row `pw` wide is within.
+    pub fn contains(self, pw: i32, x: i32) -> bool {
+        (0..pw).contains(&x) && self.0 & (1 << (x / Self::tile_w(pw))) != 0
+    }
+
+    /// The written columns of a row `pw` wide as runs `x0..x1`, adjacent
+    /// tiles joined, left to right.
+    #[inline]
+    pub fn runs(self, pw: i32) -> impl Iterator<Item = (i32, i32)> {
+        let tw = Self::tile_w(pw);
+        let mut bits = self.0;
+        std::iter::from_fn(move || {
+            if bits == 0 {
+                return None;
+            }
+            let t0 = bits.trailing_zeros();
+            let t1 = t0 + (bits >> t0).trailing_ones();
+            bits &= u64::MAX.checked_shl(t1).unwrap_or(0);
+            Some((t0 as i32 * tw, (t1 as i32 * tw).min(pw)))
+        })
+    }
 }
 
 /// How many row bands [`Canvas`] tracks writes in.
@@ -92,7 +162,7 @@ impl Canvas {
             px: vec![0; (w * h * 4) as usize],
             scale: 1,
             dirty: 0,
-            cols: vec![(0, 0); h as usize],
+            cols: vec![Written::NONE; h as usize],
         }
     }
 
@@ -102,7 +172,7 @@ impl Canvas {
         let mut canvas = Self::new(w, h);
         canvas.scale = 4;
         canvas.px = vec![0; (canvas.pixel_w() * canvas.pixel_h() * 4) as usize];
-        canvas.cols = vec![(0, 0); canvas.pixel_h() as usize];
+        canvas.cols = vec![Written::NONE; canvas.pixel_h() as usize];
         canvas
     }
 
@@ -132,23 +202,20 @@ impl Canvas {
     #[inline]
     fn mark(&mut self, px0: i32, px1: i32, py0: i32, py1: i32) {
         let (b0, b1) = (self.band(py0), self.band(py1 - 1));
+        let span = Written::span(self.pixel_w(), px0, px1);
         for cols in &mut self.cols[py0 as usize..py1 as usize] {
-            *cols = if cols.1 <= cols.0 {
-                (px0, px1)
-            } else {
-                (cols.0.min(px0), cols.1.max(px1))
-            };
+            *cols = cols.union(span);
         }
         self.dirty |= (u64::MAX >> (63 - b1)) & (u64::MAX << b0);
     }
 
-    /// The display columns `x0..x1` of display row `py` that may have been
-    /// written since the canvas was last all transparent; every pixel of
-    /// the row outside them is transparent black. Empty (`x0 == x1`) for a
-    /// row not written, or one off the buffer.
+    /// The display columns of row `py` that may have been written since
+    /// the canvas was last all transparent; every pixel of the row outside
+    /// them is transparent black. Empty for a row not written, or one off
+    /// the buffer.
     #[inline]
-    pub fn written(&self, py: i32) -> (i32, i32) {
-        self.cols.get(py as usize).copied().unwrap_or((0, 0))
+    pub fn written(&self, py: i32) -> Written {
+        self.cols.get(py as usize).copied().unwrap_or(Written::NONE)
     }
 
     /// Whether any of display rows `py0..py1` may have been written since
@@ -275,7 +342,7 @@ impl Canvas {
             self.h = h;
             self.px = vec![0; (self.pixel_w() * self.pixel_h() * 4) as usize];
             self.dirty = 0;
-            self.cols = vec![(0, 0); self.pixel_h() as usize];
+            self.cols = vec![Written::NONE; self.pixel_h() as usize];
         }
     }
 
@@ -284,14 +351,14 @@ impl Canvas {
     /// (`dirty`) hold anything else, and only in the columns written
     /// (`cols`), so only those are cleared.
     pub fn clear(&mut self) {
-        let stride = self.pixel_w() as usize * 4;
+        let pw = self.pixel_w();
+        let stride = pw as usize * 4;
         let mut bits = self.dirty;
         while bits != 0 {
             let b = bits.trailing_zeros() as i32;
             bits &= bits - 1;
             for y in self.band_start(b) as usize..self.band_start(b + 1) as usize {
-                let (x0, x1) = std::mem::take(&mut self.cols[y]);
-                if x1 > x0 {
+                for (x0, x1) in std::mem::take(&mut self.cols[y]).runs(pw) {
                     self.px[y * stride + x0 as usize * 4..y * stride + x1 as usize * 4].fill(0);
                 }
             }
@@ -305,7 +372,7 @@ impl Canvas {
         }
         self.dirty = u64::MAX;
         let pw = self.pixel_w();
-        self.cols.fill((0, pw));
+        self.cols.fill(Written::all(pw));
     }
 
     /// Set one pixel. Anything off the buffer is dropped, so every drawing
@@ -576,7 +643,7 @@ impl Canvas {
             let mut canvas = Canvas::new(self.w, self.h);
             canvas.scale = self.scale;
             canvas.px = vec![0; (canvas.pixel_w() * canvas.pixel_h() * 4) as usize];
-            canvas.cols = vec![(0, 0); canvas.pixel_h() as usize];
+            canvas.cols = vec![Written::NONE; canvas.pixel_h() as usize];
             canvas
         }
     }
@@ -1182,6 +1249,41 @@ mod tests {
     use salt_line_sim::rng::screen_seed;
     use salt_line_sim::terrain::{self, ShapeParams, Template};
 
+    mod written_tiles {
+        use super::*;
+
+        #[test]
+        fn runs_join_adjacent_tiles_and_stop_at_the_row_end() {
+            // 20 columns: tiles of 8, the last one short.
+            let w = Written::span(20, 3, 9).union(Written::span(20, 17, 18));
+            assert_eq!(w.runs(20).collect::<Vec<_>>(), [(0, 20)], "tiles 0-1 and 2 join");
+            let gap = Written::span(20, 0, 1).union(Written::span(20, 19, 20));
+            assert_eq!(gap.runs(20).collect::<Vec<_>>(), [(0, 8), (16, 20)]);
+            assert_eq!(Written::all(20).runs(20).collect::<Vec<_>>(), [(0, 20)]);
+            assert_eq!(Written::NONE.runs(20).count(), 0);
+        }
+
+        #[test]
+        fn a_span_off_the_row_or_empty_writes_nothing() {
+            assert!(Written::span(20, 5, 5).is_empty());
+            assert!(Written::span(20, 9, 4).is_empty());
+            assert!(Written::span(20, -6, 0).is_empty());
+            assert!(Written::span(20, 20, 30).is_empty());
+            assert_eq!(Written::span(20, -6, 3), Written::span(20, 0, 3));
+        }
+
+        #[test]
+        fn every_width_fits_in_64_tiles_and_the_last_column_is_covered() {
+            for pw in [1, 7, 8, 9, 63, 64, 511, 512, 513, 1560, 1600, 4096, 6400, 9999] {
+                let tw = Written::tile_w(pw);
+                assert!((pw + tw - 1) / tw <= 64, "width {pw}");
+                let all = Written::all(pw);
+                assert!(all.contains(pw, pw - 1) && !all.contains(pw, pw));
+                assert_eq!(all.runs(pw).collect::<Vec<_>>(), [(0, pw)], "width {pw}");
+            }
+        }
+    }
+
     mod dirty_bands {
         use super::*;
         use proptest::prelude::*;
@@ -1205,13 +1307,13 @@ mod tests {
         fn written_bounds_the_paint(c: &Canvas) -> bool {
             let stride = c.pixel_w() as usize * 4;
             (0..c.pixel_h()).all(|y| {
-                let (x0, x1) = c.written(y);
+                let written = c.written(y);
                 let row = &c.bytes()[y as usize * stride..(y as usize + 1) * stride];
                 row.as_chunks::<4>()
                     .0
                     .iter()
                     .enumerate()
-                    .all(|(x, p)| *p == [0; 4] || (x0..x1).contains(&(x as i32)))
+                    .all(|(x, p)| *p == [0; 4] || written.contains(c.pixel_w(), x as i32))
             })
         }
 
@@ -1270,7 +1372,7 @@ mod tests {
                         let row = &c.bytes()[y as usize * stride..(y as usize + 1) * stride];
                         if !c.touched(y, y + 1) {
                             prop_assert!(row.iter().all(|&b| b == 0), "row {y} untouched but painted");
-                            prop_assert_eq!(c.written(y), (0, 0));
+                            prop_assert_eq!(c.written(y), Written::NONE);
                         }
                     }
                 }

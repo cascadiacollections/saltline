@@ -830,6 +830,24 @@ fills the sky and redraws the ground each frame.
   and its cycles did not fall: the saving moved into drawing more strip
   quads, outside the timer. Judge strip changes by whole-thread counters
   (`simpleperf stat --per-thread`), not `process` alone.
+- **Written columns as tiles (December 2026).** A simpleperf profile of
+  the A16's GL thread (profiling build, first updated phase) put 11% of it
+  in `memcmp` (the strip comparison) and 6% in `memset` (the overlay's
+  clear). Each row's written columns were one span from its leftmost
+  write to its rightmost, and the HUD draws at both edges, so the span
+  covered 304k pixels a frame where 63k were painted. `Canvas::written` is
+  now a mask of up to 64 column tiles a row (`raster::Written`), and the
+  clear and the comparison visit only the marked tiles: 93k pixels a frame
+  on the same 20 s autopilot run. A16, 4 interleaved runs a build: GL
+  thread instructions per frame 3.45M → 3.13M (no overlap), cycles 3.15M →
+  2.87M; timed strip pass 1.30 → 1.13 ms, process on updated frames 2.32 →
+  2.16 ms, frozen frames unchanged. GPU check exact on all three scenes.
+  `memcmp` fell to 7% of the thread; the clear's `memset` barely moved,
+  which looks bound by memory traffic rather than by bytes or calls.
+- **Rejected: uploading the overlay as 8-bit palette indices** (PR #200).
+  The strip pass timer fell 6%, but GL thread CPU time did not, and it
+  needed the sprite art cut to 256 colours, a 256 KB lookup table and an
+  extra edge layer. The bytes uploaded were not the cost.
 
 ## 12. Run history and WATCH (DESIGN §9), stage 1
 
