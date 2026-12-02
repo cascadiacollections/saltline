@@ -17,6 +17,14 @@ only `lib/arm64-v8a/libgodot_android.so` is replaced.
 | `libgodot_android.so`, uncompressed | 71,114,944 B | 23,186,048 B (−67%) |
 | `libgodot_android.so`, deflated in the APK | 25,072,330 B | 8,439,831 B |
 
+That APK column is the download from when the native libraries were stored
+deflated (the stripped `libgodot_android.so` is the 8,439,831 B row inside
+the 18,671,188 B APK). Current release APKs store `.so` files uncompressed,
+zip method "stored". Measured 29 November 2026, arm64-v8a only:
+`libgodot_android.so` is 23,186,040 B stored and the APK is 42,963,851 B.
+The uncompressed row above, 23,186,048 B, is the locked template file; the
+copy stored in the APK is eight bytes shorter and has the same GNU build-id.
+
 The APK figure also includes a smaller GDExtension: with gdext's lazy method
 tables (below) `libsalt_line_godot.so` fell from 5.1 MB to 3.7 MB.
 
@@ -26,7 +34,8 @@ next to the APK at install: about 36.7 + 71.1 + 5.1 + 1.4 = 114 MB installed
 on the official template against 18.7 + 23.2 + 3.7 + 1.4 = 47 MB on the
 stripped one (APK plus the unpacked `libgodot_android.so`,
 `libsalt_line_godot.so` and `libc++_shared.so`; computed from the files, not
-read off a phone).
+read off a phone). The APK term in that sum is the deflated-library download
+from the table.
 
 ## What is left out, and why it is safe
 
@@ -161,18 +170,35 @@ platform, so it is built once per set of inputs and pinned:
    puts the engine into the official template it already installed and points
    the Android preset at the result (in CI's throwaway checkout; the committed
    presets never name a custom template).
+5. **Check the APK.** After export, `godot_template.py verify-android` reads
+   `lib/arm64-v8a/libgodot_android.so` back out of the APK that will be
+   uploaded. It compares that library's GNU build-id with the build-id of
+   the file `fetch` just checked against the lock, and it requires the
+   `custom_build` version string a source build carries
+   (`4.7.2.stable.custom_build`; an official template says `official`).
+   The job log and the step summary print both build-ids and the packaged
+   library's size. A mismatch, a missing `custom_build`, or no fetched
+   template fails the job. On a tag the shareware APK is checked the same
+   way. The pinned template
+   `godot-templates-4.7.2-96290a6ebc101c9c` has build-id
+   `6e02778aefa20b02e07d13992af735b9f6d7978e`. The APK from run 46242336930
+   (commit 761e291, 29 November 2026) carries that same id, so that export
+   passes.
 
 When the lock does not match the current key (the profile changed and the new
-build is not pinned yet), pull requests and `main` export with the official
-template and a warning; a release tag fails instead, as it does if the lock
-names no Android engine. When the lock does match, a download failure or a
-hash mismatch always fails the job.
+build is not pinned yet), `fetch` still warns and leaves the official
+template in place. Step 5 then fails the job, so a pull request or `main`
+does not ship that official engine quietly. A release tag still fails
+earlier, at `fetch --require`, including when the lock names no Android
+engine. When the lock does match, a download failure or a hash mismatch
+fails at `fetch`, before export.
 
 **Off switch.** Setting the repository variable `STRIPPED_ENGINE` to `off`
 (Settings > Secrets and variables > Actions > Variables) makes the `android`
 job export on the official template everywhere, tags included, with a
-warning in every run. Use it if the stripped engine turns out to break
-something on players' phones and a fixed build is not ready.
+warning in every run, and skips the post-export check. Use it if the
+stripped engine turns out to break something on players' phones and a fixed
+build is not ready.
 
 The SBOM lists the stripped engine, with its hash, exactly when the lock
 matches and the switch is not off, which is exactly when the Android job
@@ -202,8 +228,11 @@ The opt-in trial is `docs/godot-4.8-trial.md`.
    SConstruct reads before applying the profile (see `deprecated` above).
 3. Build and test locally (`just godot-template`, `just android-release`),
    then merge; the workflow publishes the build for the new key, and a
-   follow-up pull request pins it. Until then CI exports with the official
-   templates, so do not tag a release in between.
+   follow-up pull request pins it. Until that pull request lands, the
+   Android job fails the post-export check, because the APK is still the
+   official template. Set `STRIPPED_ENGINE=off` if `main` must keep
+   publishing dev APKs in between, and do not tag a release until the lock
+   matches.
 
 ## Automated engine comparison
 

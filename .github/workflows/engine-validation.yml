@@ -64,6 +64,7 @@ jobs:
       - name: tooling tests
         run: |
           python3 -m unittest discover -s tools -p test_engine_tools.py -v
+          python3 -m unittest discover -s tools -p test_godot_template.py -v
           python3 -m unittest discover -s .github/actions/build-godot-template -p 'test_*.py' -v
       # Test-only native engine; replay parity remains project-specific.
       - name: Linux build dependencies

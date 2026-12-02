@@ -1019,13 +1019,17 @@ something back).
   exists (`engine_classes`, with a test that the list covers every
   `godot::classes` import); `package-android` refuses an engine built by
   another compiler than the official template's; `build` refuses profile
-  options the Godot source does not know; `STRIPPED_ENGINE=off` puts the
-  official template back without a code change.
+  options the Godot source does not know; after export, CI reads the APK's
+  `libgodot_android.so` and fails unless its GNU build-id matches the
+  pinned template and the library carries `custom_build`;
+  `STRIPPED_ENGINE=off` puts the official template back without a code
+  change and skips that check.
 - **Rejected: rebuilding the engine in every CI run.** It is built once
   per set of inputs by its own workflow, published, and pinned by sha256
-  in `tools/godot_templates.lock.json`; until a build is pinned, pull
-  requests and main fall back to the official template with a warning and
-  a tag fails.
+  in `tools/godot_templates.lock.json`. Until a build is pinned, `fetch`
+  warns and leaves the official template, the post-export check fails the
+  Android job, and a tag already fails at `fetch`. `STRIPPED_ENGINE=off`
+  is how a dev build ships the official engine on purpose.
 
 ## 15. Replay share codes (DESIGN §9.7, stage 2)
 
