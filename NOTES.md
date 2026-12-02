@@ -847,6 +847,38 @@ fills the sky and redraws the ground each frame.
   the rest is not attributed (likely the shadow's smaller copies). The
   clear's `memset` barely moved, which looks bound by memory traffic
   rather than by bytes or calls.
+- **Kept strips (December 2026).** On a 20 s autopilot run at a phone's
+  size, 93% of the overlay pixels cleared, drawn and compared each frame
+  lay in strips that came out unchanged, and 38% of frames changed
+  nothing. A play frame is now drawn twice (`render::frame_kept`). The
+  first pass is dry: every drawing call is folded into a hash for each
+  strip it would write in (its arguments, its rows within the strip, the
+  art's own bytes, what a blend finds beneath), and nothing is written.
+  The second pass clears and draws only the strips whose hash changed;
+  the rest keep last frame's pixels and are not compared or uploaded
+  either (`Canvas::probe`, `probed`, `kept`, `take_redrawn`). A flat frame
+  (`fill`, `copy_from`) turns the dry pass into a real one where it
+  overwrites the canvas, so menus are still drawn once.
+  - *Exactness.* A strip's pixels are decided by the calls that write in
+    it, in order, so equal hashes mean equal pixels but for a 64-bit
+    accident; two runs of calls that differ in one word never hash alike.
+    What it newly relies on: drawing a frame twice draws the same thing
+    twice. The layered tests hold a kept canvas against one drawn afresh
+    on every frame of every scenario (bytes, written columns, buttons),
+    and a proptest does the same for random calls (20 000 cases run
+    locally). GPU check exact on all three scenes on the A16.
+  - *Measured on the A16*, 4 interleaved runs a build, against main at
+    #201: process time on updated frames 2.21 → 1.68 ms, on frozen frames
+    1.14 → 0.88 ms; software render 0.88 → 0.64 ms; strip pass 1.15 →
+    0.86 ms; GL thread CPU time 31.6% → 28.6% of a core (`/proc`, whole
+    run), cycles per frame 2.86M → 2.48M, instructions 3.19M → 3.06M. No
+    range overlaps but the cycles', by a hair. Instructions fall least
+    because what went was memory-bound (the clear, the comparison), and
+    the dry pass adds cheap ones: judge this one by cycles and time.
+  - *Not perfect:* the hash is of calls, not pixels, so the landing shake
+    (the camera 2 px either way) and the outline's flash redraw every
+    strip, as every frame used to. 1.8 strips a frame are redrawn at 90
+    fps where 1.2 change.
 - **Rejected: uploading the overlay as 8-bit palette indices** (PR #200).
   The strip pass timer fell 6%, but GL thread CPU time did not, and it
   needed the sprite art cut to 256 colours, a 256 KB lookup table and an

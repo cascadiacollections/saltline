@@ -59,7 +59,7 @@ use crate::input::Action;
 use crate::keypad;
 use crate::palette::{slot, Palette};
 use crate::presentation;
-use crate::raster::{self, Canvas, Sprite, View};
+use crate::raster::{self, Canvas, Probed, Sprite, View};
 use crate::save_format::{ArcHint, TouchAim};
 use crate::sky;
 use crate::sprites::{Sprites, BARREL_FRAME, BARREL_PIVOT, PIVOT_BASE};
@@ -164,6 +164,39 @@ pub fn frame(
     }
     if g.watching() {
         p.render_watch_bar();
+    }
+}
+
+/// [`frame`], for a canvas that keeps the last frame: only the strips
+/// (`strips::rows`) that come out different are cleared and drawn again.
+/// Returns those strips, bit `i` for strip `i`, or `None` when the whole
+/// canvas was drawn (a flat frame, or one the dry pass could not follow).
+///
+/// The frame is drawn twice: once dry, to hash what each strip would be
+/// given (`Canvas::probe`), then for real within the strips whose hash
+/// changed. Drawing a frame twice must therefore draw the same thing
+/// twice: nothing in `cache` may make a second call differ from the first.
+pub fn frame_kept(
+    g: &Game,
+    art: &Art,
+    canvas: &mut Canvas,
+    buttons: &mut Vec<Button>,
+    cache: &mut Cache,
+) -> Option<u16> {
+    canvas.probe();
+    frame(g, art, canvas, buttons, cache);
+    match canvas.probed() {
+        Probed::Drawn => None,
+        Probed::Lost => {
+            frame(g, art, canvas, buttons, cache);
+            None
+        }
+        Probed::Strips(0) => Some(0),
+        Probed::Strips(mask) => {
+            frame(g, art, canvas, buttons, cache);
+            canvas.kept();
+            Some(mask)
+        }
     }
 }
 
