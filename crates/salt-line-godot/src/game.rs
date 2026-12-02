@@ -67,8 +67,10 @@
 //!   is never the one the image still holds.
 //! * **Kept strips.** A frame of play is drawn twice (`render::frame_kept`):
 //!   once dry, hashing what each strip would be given, then for real in the
-//!   strips whose hash changed. The rest keep last frame's pixels, and are
-//!   neither cleared, drawn, compared nor sent (`raster::Canvas::probe`).
+//!   strips whose hash changed (none, for a frame like the last). The rest
+//!   keep last frame's pixels, and are neither cleared, drawn, compared nor
+//!   sent. While most strips are changing, a frame is drawn once instead,
+//!   whole, and hashed as it goes (`raster::Canvas::probe`).
 //! * **Layers.** In play, the sky and the ground are textures of their own
 //!   under the frame's, uploaded only when they change, with the ground
 //!   drawn from its `cam_x`-th column so a camera move costs no upload
@@ -1685,8 +1687,8 @@ impl SaltLine {
                 .all(|p| p[3] == 0 || p[3] == 255),
             "a frame pixel is neither transparent nor opaque"
         );
-        // Only the strips drawn since the last comparison can differ from
-        // the shadow (`render::frame_kept`): the rest have not been written.
+        // Only the strips the canvas says changed since the last comparison
+        // can differ from the shadow (`render::frame_kept`).
         let redrawn = self
             .canvas
             .take_redrawn()

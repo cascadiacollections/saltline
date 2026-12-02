@@ -116,6 +116,7 @@ fn load_native(path: &str, missing: &mut Vec<String>) -> Option<Sprite> {
         return None;
     }
     Some(Sprite {
+        rows: Default::default(),
         w,
         h,
         px,
@@ -340,6 +341,7 @@ mod seasonal_tests {
 
     fn marker(value: u8) -> Sprite {
         Sprite {
+            rows: Default::default(),
             w: 1,
             h: 1,
             px: vec![value, 0, 0, 255],

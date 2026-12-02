@@ -137,14 +137,28 @@ impl Both {
                 "{what} at scale {scale}: the kept canvas marks other columns written"
             );
             assert_eq!(kb.len(), lb.len(), "{what}: the same buttons, kept");
-            assert_eq!(
-                redrawn.is_some(),
-                lcache.backdrop.shown().is_some(),
-                "{what} at scale {scale}: a layered frame keeps its strips, a flat one is drawn whole"
+            // A layered frame keeps its strips; a flat one is drawn whole,
+            // and once: the dry pass never has to be thrown away. (A frame
+            // that draws nothing at all keeps every strip.)
+            use crate::raster::Probed;
+            let layered = lcache.backdrop.shown().is_some();
+            assert!(
+                match redrawn {
+                    Probed::Strips(0) => true,
+                    Probed::Strips(_) | Probed::Redrawn(_) => layered,
+                    _ => !layered,
+                },
+                "{what} at scale {scale}: {redrawn:?} of a frame layered {layered}"
             );
-            if let (0, Some(mask)) = (n, redrawn) {
-                self.strips_redrawn += mask.count_ones() as usize;
-                self.frames_kept_whole += usize::from(mask == 0);
+            assert_ne!(redrawn, Probed::Lost, "{what} at scale {scale}");
+            match (n, redrawn) {
+                (0, Probed::Strips(mask)) => {
+                    self.strips_redrawn += mask.count_ones() as usize;
+                    self.frames_kept_whole += usize::from(mask == 0);
+                }
+                // Drawn whole, hashing as it went.
+                (0, Probed::Redrawn(_)) => self.strips_redrawn += crate::strips::STRIPS,
+                _ => {}
             }
         }
         let shown = self.layered().shown();

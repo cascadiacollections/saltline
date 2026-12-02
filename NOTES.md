@@ -852,29 +852,55 @@ fills the sky and redraws the ground each frame.
   lay in strips that came out unchanged, and 38% of frames changed
   nothing. A play frame is now drawn twice (`render::frame_kept`). The
   first pass is dry: every drawing call is folded into a hash for each
-  strip it would write in (its arguments, its rows within the strip, the
-  art's own bytes, what a blend finds beneath), and nothing is written.
+  strip it would write in (its kind, its rows within the strip, its
+  arguments, the art, what a blend finds beneath), and nothing is written.
   The second pass clears and draws only the strips whose hash changed;
   the rest keep last frame's pixels and are not compared or uploaded
-  either (`Canvas::probe`, `probed`, `kept`, `take_redrawn`). A flat frame
-  (`fill`, `copy_from`) turns the dry pass into a real one where it
-  overwrites the canvas, so menus are still drawn once.
+  either (`Canvas::probe`, `probed`, `kept`, `take_redrawn`). So a frame
+  like the last costs one dry pass, and a shell in flight a dry pass and
+  one or two strips.
+  - *Flat frames are drawn once, as before.* Only a frame that first
+    clears the canvas is probed; a write before any clear (a menu paints
+    every pixel instead) or a `fill` makes the pass a real one on the
+    spot.
+  - *While most strips change, so are layered ones.* A dry pass that finds
+    most strips changed is work on top of the frame's own, and the landing
+    shake does that a dozen frames running. After a frame that changed
+    more than half the strips, and whenever what the canvas holds is not
+    known, the next is drawn once, whole, and hashed as it goes
+    (`Pass::Both`).
   - *Exactness.* A strip's pixels are decided by the calls that write in
-    it, in order, so equal hashes mean equal pixels but for a 64-bit
-    accident; two runs of calls that differ in one word never hash alike.
-    What it newly relies on: drawing a frame twice draws the same thing
-    twice. The layered tests hold a kept canvas against one drawn afresh
-    on every frame of every scenario (bytes, written columns, buttons),
-    and a proptest does the same for random calls (20 000 cases run
-    locally). GPU check exact on all three scenes on the A16.
+    it, in order. Each call's record starts with its kind and can be read
+    only one way, and no two frames that differ in one word hash alike;
+    otherwise equal hashes mean equal pixels but for a 64-bit accident,
+    which would leave a strip stale until its calls next changed. What it
+    newly relies on: drawing a frame twice makes the same calls twice.
+    Debug builds fold the second pass too and check. The layered tests
+    hold a kept canvas against one drawn afresh on every frame of every
+    scenario (bytes, written columns, buttons), and a proptest does the
+    same for random calls (20 000 cases run locally). GPU check exact on
+    all three scenes on the A16.
+  - *What the hashing had to be made to cost.* A first cut's dry pass took
+    0.45 ms where a whole draw took 0.77. `tools/android_simpleperf.py
+    record` showed why: folding a sprite's bytes cost more than blitting
+    it (now a hash kept per row of art, `Sprite::row_hash`), and finding a
+    row's strip took three divisions a call (now a table). Marking a write
+    had also been dividing since the tiles above went in (now a shift).
   - *Measured on the A16*, 4 interleaved runs a build, against main at
-    #201: process time on updated frames 2.21 → 1.68 ms, on frozen frames
-    1.14 → 0.88 ms; software render 0.88 → 0.64 ms; strip pass 1.15 →
-    0.86 ms; GL thread CPU time 31.6% → 28.6% of a core (`/proc`, whole
-    run), cycles per frame 2.86M → 2.48M, instructions 3.19M → 3.06M. No
-    range overlaps but the cycles', by a hair. Instructions fall least
-    because what went was memory-bound (the clear, the comparison), and
-    the dry pass adds cheap ones: judge this one by cycles and time.
+    #201, no range overlapping: process time on updated frames 2.19 →
+    1.64 ms, on frozen frames 1.14 → 0.80 ms; software render 0.87 →
+    0.59 ms; strip pass 1.14 → 0.85 ms; GL thread CPU time 31.2% → 27.8%
+    of a core (`/proc`, whole run). simpleperf, updated phase: cycles per
+    frame 2.80M → 2.43M, instructions 3.19M → 3.06M. Instructions fall
+    least because what went was memory-bound (the clear, the comparison)
+    and the dry pass adds cheap ones: judge this one by cycles and time.
+  - *The tail.* Medians fall furthest (render 0.76 → 0.37 ms). The p95 of
+    process time on updated frames is unchanged (4.29 → 4.27 ms: uploads
+    dominate it), but on frozen frames it rose 1.46 → 1.63 ms and render's
+    1.12 → 1.24 ms: a frame that changes every strip now also pays for the
+    folding. The first cut's were 1.88 and 1.37; the one-pass frames and
+    the cheaper folding above brought them down. The worst frame of a run
+    (30 ms and more, a screen being built) is as it was.
   - *Not perfect:* the hash is of calls, not pixels, so the landing shake
     (the camera 2 px either way) and the outline's flash redraw every
     strip, as every frame used to. 1.8 strips a frame are redrawn at 90

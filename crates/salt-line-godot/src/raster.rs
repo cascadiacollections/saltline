@@ -59,6 +59,15 @@ impl Ink {
 }
 
 /// An RGBA8 backing image with logical layout bounds.
+///
+/// **Adding a way to write pixels.** Every write must go through
+/// [`Canvas::mark`] (the clear, the strip comparison and the kept strips
+/// all rest on it), and through [`Canvas::writing`]: a probed frame must
+/// fold into each strip's hash everything that decides the pixels written
+/// there instead of writing them, and a clipped one must write only within
+/// its strips (see "kept strips" below, and `put_detail` for the shape). A
+/// write that cannot do both calls [`Canvas::lose`] first. The proptest
+/// `a_kept_canvas_is_the_canvas_drawn_afresh` should learn the new call.
 pub struct Canvas {
     /// Width in buffer pixels.
     pub w: i32,
@@ -77,25 +86,40 @@ pub struct Canvas {
     /// them is transparent black too, so a clear and the strip comparison
     /// (`strips::Shadow`) need look only within them.
     cols: Vec<Written>,
+    /// The strip (`strips::rows`) each display row is in, and each strip's
+    /// rows: looked up for every call a hashing or clipped pass carries
+    /// out, rather than worked out with three divisions a time.
+    strip_at: Vec<u8>,
+    strip_rows: [(i32, i32); STRIPS],
     /// How drawing calls are carried out: see [`Canvas::probe`].
     pass: Pass,
     /// While probing, the running hash of the calls that reach each strip.
     probe: [u64; STRIPS],
-    /// While probing, whether the frame has cleared the canvas: only then
-    /// do its calls alone say what the frame holds.
+    /// In a pass that hashes, whether the frame has cleared the canvas:
+    /// only then do its calls alone say what the frame holds (`writing`).
     cleared: bool,
-    /// While probing, a call came that the probe cannot stand in for: the
-    /// frame must be drawn as ever.
+    /// In a pass that hashes, a call came that cannot be folded: the
+    /// hashes are lost (and a dry pass's frame must be drawn as ever).
     lost: bool,
     /// Where `row_mut` lets a probed frame write.
     scratch: Vec<u8>,
+    /// Whether the last frame changed more than [`BUSY_ABOVE`] strips: then
+    /// the next is drawn whole and hashed as it goes (`Pass::Both`) rather
+    /// than probed first, since a probe that finds most strips changed is
+    /// work on top of the frame's own. The landing shake changes every
+    /// strip for a dozen frames running.
+    busy: bool,
+    /// For a `Pass::Both` frame: whether the hashes it started from were
+    /// good, so that the strips it changed can be told.
+    kept_was_ok: bool,
     /// The hash of the calls that drew what each strip holds, and whether
     /// that is still so: any write outside a clipped pass ends it.
     kept: [u64; STRIPS],
     kept_ok: bool,
-    /// The strips written since [`Canvas::take_redrawn`] last asked, bit
-    /// `i` for strip `i`, or (`redrawn_all`) possibly any of them: every
-    /// write outside a clipped pass counts as any.
+    /// The strips whose pixels may have changed since
+    /// [`Canvas::take_redrawn`] last asked, bit `i` for strip `i`, or
+    /// (`redrawn_all`) possibly any of them: every write outside a frame
+    /// begun with [`Canvas::probe`] counts as any.
     redrawn: u16,
     redrawn_all: bool,
 }
@@ -111,26 +135,53 @@ enum Pass {
     /// Each call writes only its rows within the strips of this mask, bit
     /// `i` for strip `i`.
     Clip(u16),
+    /// Each call writes its pixels and is folded too: one pass that leaves
+    /// the strips' hashes known, for a frame expected to change most of
+    /// them (a probe first would be work thrown away).
+    Both,
+}
+
+impl Pass {
+    /// Whether calls are folded into the strips' hashes: probing, drawing
+    /// and hashing at once, and in debug builds clipped too, to check that
+    /// the frame drawn is the frame probed (`Canvas::kept`).
+    #[inline]
+    fn folds(self) -> bool {
+        matches!(self, Pass::Probe | Pass::Both)
+            || (cfg!(debug_assertions) && matches!(self, Pass::Clip(_)))
+    }
 }
 
 /// What a probe of a frame found ([`Canvas::probed`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Probed {
-    /// The frame overwrote the whole canvas (`fill`, `copy_from`), so the
-    /// pass drew it for real: it is done.
+    /// The frame wrote before clearing the canvas, or overwrote all of it
+    /// (`fill`, `copy_from`), so from there the pass drew it for real: it
+    /// is done. Every flat frame. (Also a frame drawn whole and hashed as
+    /// it went whose hashes were lost: it is drawn all the same.)
     Drawn,
-    /// The probe could not follow the frame, and wrote nothing. Draw it,
-    /// as ever.
+    /// After clearing, the frame made a call the probe cannot stand in for
+    /// (`row_mut`, `copy_columns`), and nothing was written. Draw it, as
+    /// ever.
     Lost,
     /// Only the strips of this mask (bit `i` for strip `i`) would come out
     /// different from what the canvas holds. If any, draw the frame again
     /// (only those strips are cleared and written), then call
     /// [`Canvas::kept`].
     Strips(u16),
+    /// The pass was not a dry one: the frame before changed most strips,
+    /// or what the canvas held was not known, so this frame was drawn whole
+    /// and hashed as it went. It is done; the strips of this mask came out
+    /// different.
+    Redrawn(u16),
 }
 
 /// Every strip.
 pub const ALL_STRIPS: u16 = (1 << STRIPS) - 1;
+
+/// A frame that changed more strips than this is taken as a sign that the
+/// next will too: see `Canvas::busy`.
+const BUSY_ABOVE: u32 = STRIPS as u32 / 2;
 
 /// Where every strip's hash starts: no call yet.
 const PROBE_SEED: u64 = 0x5A17_11E5_0FF5_E7ED;
@@ -166,16 +217,34 @@ fn pair(a: i32, b: i32) -> u64 {
     (a as u32 as u64) << 32 | b as u32 as u64
 }
 
-/// A kind of call and its colour as one word.
+/// The first word of a call's record in a strip's hash: its kind, and the
+/// display rows `y0..y1` (within the buffer) it is told for. The kind comes
+/// first and settles, with the words after it, how many words the record
+/// has, so a run of records can be read only one way: two frames hash
+/// alike only if they make the same calls, or by a 64-bit accident.
 #[inline]
-fn inked(kind: u32, c: Rgba) -> u64 {
-    (kind as u64) << 32 | u32::from_le_bytes(c) as u64
+fn head(kind: u64, y0: i32, y1: i32) -> u64 {
+    kind << 56 | pair(y0, y1)
 }
 
-const FILLED: u32 = 1;
-const PIXELS: u32 = 2;
-const SPRITE: u32 = 3;
-const BLENDED: u32 = 4;
+/// A colour as one word.
+#[inline]
+fn colour(c: Rgba) -> u64 {
+    u32::from_le_bytes(c) as u64
+}
+
+/// The kinds of record. A fill is followed by its columns and colour; a
+/// row of pixels or of a sprite by its columns, then that many pixels'
+/// bytes; a whole row of a sprite's art by its columns, then the row's
+/// hash (`Sprite::row_hash`); a blend by its column and scale, its colour,
+/// its alpha, then what is beneath each of its pixels in the strip.
+const FILLED: u64 = 1;
+const PIXELS: u64 = 2;
+const SPRITE: u64 = 3;
+const SPRITE_FLIPPED: u64 = 4;
+const BLENDED: u64 = 5;
+const SPRITE_ROW: u64 = 6;
+const SPRITE_ROW_FLIPPED: u64 = 7;
 
 /// The columns of one display row that may hold paint, as a mask of column
 /// tiles: bit `t` for display columns `t * tw..(t + 1) * tw`, where `tw` is
@@ -197,10 +266,20 @@ impl Written {
     pub const NONE: Written = Written(0);
 
     /// Width in display columns of a tile of a row `pw` wide: at most 64
-    /// tiles a row, and none narrower than 8 columns.
+    /// tiles a row, none narrower than 8 columns, and a power of two, so
+    /// that finding a column's tile is a shift, not a division: the ground
+    /// is drawn a pixel at a time, each one marked.
     #[inline]
     pub fn tile_w(pw: i32) -> i32 {
-        ((pw + 63) / 64).max(8)
+        1 << Self::tile_shift(pw)
+    }
+
+    /// [`tile_w`](Self::tile_w) as a power of two: its exponent.
+    #[inline]
+    fn tile_shift(pw: i32) -> u32 {
+        (((pw + 63) / 64).max(8) as u32)
+            .next_power_of_two()
+            .trailing_zeros()
     }
 
     /// The tiles covering display columns `x0..x1` of a row `pw` wide.
@@ -210,8 +289,8 @@ impl Written {
         if x1 <= x0 {
             return Written::NONE;
         }
-        let tw = Self::tile_w(pw);
-        let (t0, t1) = (x0 / tw, (x1 - 1) / tw);
+        let shift = Self::tile_shift(pw);
+        let (t0, t1) = (x0 >> shift, (x1 - 1) >> shift);
         Written((u64::MAX >> (63 - t1)) & (u64::MAX << t0))
     }
 
@@ -260,23 +339,29 @@ impl Canvas {
     /// A transparent buffer of `w` by `h` buffer pixels, at least 1 by 1.
     pub fn new(w: i32, h: i32) -> Self {
         let (w, h) = (w.max(1), h.max(1));
-        Canvas {
+        let mut canvas = Canvas {
             w,
             h,
             px: vec![0; (w * h * 4) as usize],
             scale: 1,
             dirty: 0,
             cols: vec![Written::NONE; h as usize],
+            strip_at: Vec::new(),
+            strip_rows: [(0, 0); STRIPS],
             pass: Pass::Draw,
             probe: [PROBE_SEED; STRIPS],
             cleared: false,
             lost: false,
             scratch: Vec::new(),
+            busy: false,
+            kept_was_ok: false,
             kept: [PROBE_SEED; STRIPS],
             kept_ok: false,
             redrawn: 0,
             redrawn_all: true,
-        }
+        };
+        canvas.lay_strips();
+        canvas
     }
 
     /// Artwork pixels per logical world unit. Coordinates and hit geometry
@@ -286,6 +371,7 @@ impl Canvas {
         canvas.scale = 4;
         canvas.px = vec![0; (canvas.pixel_w() * canvas.pixel_h() * 4) as usize];
         canvas.cols = vec![Written::NONE; canvas.pixel_h() as usize];
+        canvas.lay_strips();
         canvas
     }
 
@@ -315,8 +401,8 @@ impl Canvas {
     #[inline]
     fn mark(&mut self, px0: i32, px1: i32, py0: i32, py1: i32) {
         // Every write comes through here, so no write can leave the kept
-        // hashes vouching for pixels they did not draw; a clipped pass
-        // says so again when it is done (`kept`).
+        // hashes vouching for pixels they did not draw; a pass that knows
+        // what it drew says so again when it is done (`kept`, `probed`).
         self.kept_ok = false;
         if self.pass == Pass::Draw {
             self.redrawn_all = true;
@@ -355,17 +441,15 @@ impl Canvas {
         if x < 0 || y < 0 || x >= self.pixel_w() || y >= self.pixel_h() {
             return;
         }
-        match self.pass {
-            Pass::Draw => {}
-            Pass::Probe => {
-                // One pixel is a fill of one pixel, and is told the same.
-                return self.fold_rows(y, y + 1, &[pair(x, x + 1), inked(FILLED, c)]);
-            }
-            Pass::Clip(mask) => {
-                if mask & (1 << self.strip_of(y)) == 0 {
-                    return;
-                }
-            }
+        let pass = self.writing();
+        if pass.folds() {
+            // One pixel is a fill of one pixel, and is told the same.
+            self.fold_rows(FILLED, y, y + 1, &[pair(x, x + 1), colour(c)]);
+        }
+        match pass {
+            Pass::Probe => return,
+            Pass::Clip(mask) if mask & (1 << self.strip_of(y)) == 0 => return,
+            Pass::Draw | Pass::Both | Pass::Clip(_) => {}
         }
         self.mark(x, x + 1, y, y + 1);
         let i = ((y * self.pixel_w() + x) * 4) as usize;
@@ -397,17 +481,19 @@ impl Canvas {
         let src_stride = w as usize * 4;
         let src_x = (x0 - x) as usize;
         let count = (x1 - x0) as usize;
-        match self.pass {
-            Pass::Draw => self.blit_rgba_rows(x, y, w, x0, x1, y0, y1, rgba),
-            Pass::Probe => {
-                for row in y0..y1 {
-                    let src_off = (row - y) as usize * src_stride + src_x * 4;
-                    let i = self.strip_of(row);
-                    let h = fold(self.probe[i], pair(x0, x1));
-                    let h = fold(h, pair(row, PIXELS as i32));
-                    self.probe[i] = fold_bytes(h, &rgba[src_off..src_off + count * 4]);
-                }
+        let pass = self.writing();
+        if pass.folds() {
+            for row in y0..y1 {
+                let src_off = (row - y) as usize * src_stride + src_x * 4;
+                let i = self.strip_of(row);
+                let h = fold(self.probe[i], head(PIXELS, row, row + 1));
+                let h = fold(h, pair(x0, x1));
+                self.probe[i] = fold_bytes(h, &rgba[src_off..src_off + count * 4]);
             }
+        }
+        match pass {
+            Pass::Draw | Pass::Both => self.blit_rgba_rows(x, y, w, x0, x1, y0, y1, rgba),
+            Pass::Probe => {}
             Pass::Clip(mask) => {
                 let (spans, n) = self.clip_rows(mask, y0, y1);
                 for &(a, b) in &spans[..n] {
@@ -498,11 +584,13 @@ impl Canvas {
         if px1 <= px0 || py1 <= py0 {
             return;
         }
-        match self.pass {
-            Pass::Draw => self.fill_rows(px0, px1, py0, py1, c),
-            Pass::Probe => {
-                self.fold_rows(py0, py1, &[pair(px0, px1), inked(FILLED, c)]);
-            }
+        let pass = self.writing();
+        if pass.folds() {
+            self.fold_rows(FILLED, py0, py1, &[pair(px0, px1), colour(c)]);
+        }
+        match pass {
+            Pass::Draw | Pass::Both => self.fill_rows(px0, px1, py0, py1, c),
+            Pass::Probe => {}
             Pass::Clip(mask) => {
                 let (spans, n) = self.clip_rows(mask, py0, py1);
                 for &(a, b) in &spans[..n] {
@@ -534,6 +622,7 @@ impl Canvas {
             self.px = vec![0; (self.pixel_w() * self.pixel_h() * 4) as usize];
             self.dirty = 0;
             self.cols = vec![Written::NONE; self.pixel_h() as usize];
+            self.lay_strips();
             self.lose();
         }
     }
@@ -545,6 +634,8 @@ impl Canvas {
     ///
     /// Probing, nothing is cleared: the strips' hashes start over, as what
     /// the frame holds does. Clipped, only the pass's strips are cleared.
+    /// Drawing and hashing at once, both: all is cleared, and the hashes
+    /// start over.
     pub fn clear(&mut self) {
         match self.pass {
             Pass::Draw => {
@@ -556,7 +647,19 @@ impl Canvas {
                 self.cleared = true;
                 return;
             }
-            Pass::Clip(mask) => return self.clear_strips(mask),
+            Pass::Clip(mask) => {
+                // (Folded again in debug builds, to check against the
+                // probe: see `kept`.)
+                self.probe = [PROBE_SEED; STRIPS];
+                return self.clear_strips(mask);
+            }
+            Pass::Both => {
+                // A real clear, hashed from here: until the pass ends, the
+                // old hashes vouch for nothing.
+                self.kept_ok = false;
+                self.probe = [PROBE_SEED; STRIPS];
+                self.cleared = true;
+            }
         }
         let pw = self.pixel_w();
         let stride = pw as usize * 4;
@@ -623,24 +726,27 @@ impl Canvas {
             return;
         }
         let s = self.scale;
-        match self.pass {
-            Pass::Draw => self.blend_rows(x, c, alpha, &under, y * s, (y + 1) * s),
-            Pass::Probe => {
-                // What it writes depends on what the frame has painted
-                // there, which the calls before it (folded already) decide,
-                // and on what is beneath, folded here.
-                self.fold_rows(
-                    y * s,
-                    (y + 1) * s,
-                    &[pair(x, y), inked(BLENDED, c), alpha as u64],
-                );
-                for py in y * s..(y + 1) * s {
-                    let i = self.strip_of(py);
-                    for px in x * s..(x + 1) * s {
-                        self.probe[i] = fold(self.probe[i], inked(BLENDED, under(px, py)));
-                    }
+        let pass = self.writing();
+        if pass.folds() {
+            // What it writes depends on what the frame has painted there,
+            // which the calls before it (folded already) decide, and on
+            // what is beneath, folded here.
+            self.fold_rows(
+                BLENDED,
+                y * s,
+                (y + 1) * s,
+                &[pair(x, s), colour(c), alpha as u64],
+            );
+            for py in y * s..(y + 1) * s {
+                let i = self.strip_of(py);
+                for px in x * s..(x + 1) * s {
+                    self.probe[i] = fold(self.probe[i], colour(under(px, py)));
                 }
             }
+        }
+        match pass {
+            Pass::Draw | Pass::Both => self.blend_rows(x, c, alpha, &under, y * s, (y + 1) * s),
+            Pass::Probe => {}
             Pass::Clip(mask) => {
                 let (spans, n) = self.clip_rows(mask, y * s, (y + 1) * s);
                 for &(a, b) in &spans[..n] {
@@ -684,8 +790,8 @@ impl Canvas {
     #[inline]
     pub fn get(&self, x: i32, y: i32) -> Rgba {
         debug_assert!(
-            self.pass != Pass::Probe,
-            "a frame read its canvas while probed"
+            !matches!(self.pass, Pass::Probe | Pass::Clip(_)),
+            "a frame read its canvas while probed or clipped"
         );
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
             return [0; 4];
@@ -701,8 +807,8 @@ impl Canvas {
     #[inline]
     pub fn get_detail(&self, px: i32, py: i32) -> Rgba {
         debug_assert!(
-            self.pass != Pass::Probe,
-            "a frame read its canvas while probed"
+            !matches!(self.pass, Pass::Probe | Pass::Clip(_)),
+            "a frame read its canvas while probed or clipped"
         );
         if px < 0 || py < 0 || px >= self.pixel_w() || py >= self.pixel_h() {
             return [0; 4];
@@ -895,6 +1001,7 @@ impl Canvas {
             canvas.scale = self.scale;
             canvas.px = vec![0; (canvas.pixel_w() * canvas.pixel_h() * 4) as usize];
             canvas.cols = vec![Written::NONE; canvas.pixel_h() as usize];
+            canvas.lay_strips();
             canvas
         }
     }
@@ -925,13 +1032,32 @@ impl Canvas {
     // the calls' own arguments, the art's bytes, and what a blend finds
     // beneath are all folded in. The second pass draws the frame again,
     // clearing and writing only the strips that differ (`probed`, `kept`).
+    //
+    // So an unchanged frame costs one dry pass, and a frame that changes a
+    // few strips a dry pass and a small real one. A frame that changes
+    // most strips would cost a dry pass on top of all it cost before, so
+    // while frames are doing that (the landing shake), and whenever what
+    // the canvas holds is not known, the frame is drawn once, whole, and
+    // hashed as it goes (`Pass::Both`): the hashes stay good for the frame
+    // after, at the price of the folding.
 
     /// Start a dry pass: until [`probed`](Self::probed), drawing calls are
-    /// hashed by strip instead of written. A call that overwrites the whole
-    /// canvas (`fill`, `copy_from`) ends the dry pass there and is carried
-    /// out, with all that follows, as ever: a flat frame is drawn once.
+    /// hashed by strip instead of written. Only a frame that first clears
+    /// the canvas is probed: a write before any clear, or a call that
+    /// overwrites the whole canvas (`fill`, `copy_from`), ends the dry pass
+    /// there and is carried out, with all that follows, as ever. So a flat
+    /// frame is drawn once.
+    ///
+    /// When the last frame changed most strips, or what the canvas holds is
+    /// not known, the pass is not dry: the frame is drawn whole and hashed
+    /// as it goes ([`Probed::Redrawn`]), which costs one pass, not two.
     pub fn probe(&mut self) {
-        self.pass = Pass::Probe;
+        self.pass = if self.busy || !self.kept_ok {
+            Pass::Both
+        } else {
+            Pass::Probe
+        };
+        self.kept_was_ok = self.kept_ok;
         self.probe = [PROBE_SEED; STRIPS];
         self.cleared = false;
         self.lost = false;
@@ -942,17 +1068,32 @@ impl Canvas {
     /// frame to be drawn again.
     pub fn probed(&mut self) -> Probed {
         let pass = std::mem::replace(&mut self.pass, Pass::Draw);
-        if pass != Pass::Probe {
-            // An overwrite made it a real pass on the way.
+        if !matches!(pass, Pass::Probe | Pass::Both) {
+            // An overwrite, or a write before any clear, made it a real
+            // pass on the way.
+            self.busy = false;
             return Probed::Drawn;
         }
-        if self.lost || !self.cleared {
-            // Not cleared, the frame draws over whatever was there: its
-            // calls alone do not say what it holds.
-            self.kept_ok = false;
-            return Probed::Lost;
+        if !self.cleared {
+            // It neither cleared nor wrote: the canvas is as it was.
+            return Probed::Strips(0);
         }
-        let mask = if self.kept_ok {
+        if self.lost {
+            self.kept_ok = false;
+            self.busy = false;
+            // Hashing as it drew, the frame is drawn all the same.
+            return if pass == Pass::Both {
+                Probed::Drawn
+            } else {
+                Probed::Lost
+            };
+        }
+        let known = if pass == Pass::Both {
+            self.kept_was_ok
+        } else {
+            self.kept_ok
+        };
+        let mask = if known {
             (0..STRIPS)
                 .filter(|&i| self.kept[i] != self.probe[i])
                 .fold(0, |m, i| m | 1 << i)
@@ -960,9 +1101,19 @@ impl Canvas {
             ALL_STRIPS
         };
         self.kept = self.probe;
+        self.busy = mask.count_ones() > BUSY_ABOVE;
+        if pass == Pass::Both {
+            // Every strip was written, but one whose hash did not change
+            // was given the pixels it had: only the others count as drawn
+            // again. (Writes in this pass do not set `redrawn_all`.)
+            self.kept_ok = true;
+            self.redrawn |= mask;
+            return Probed::Redrawn(mask);
+        }
         self.redrawn |= mask;
         if mask != 0 {
             self.pass = Pass::Clip(mask);
+            self.probe = [PROBE_SEED; STRIPS];
         }
         Probed::Strips(mask)
     }
@@ -970,37 +1121,45 @@ impl Canvas {
     /// End the clipped pass [`probed`](Self::probed) asked for: every strip
     /// now holds what the probed frame's calls draw.
     pub fn kept(&mut self) {
+        // The pass ends first: if the check below fails, the error screen
+        // must find a canvas it can draw on.
+        let pass = std::mem::replace(&mut self.pass, Pass::Draw);
+        debug_assert!(matches!(pass, Pass::Clip(_)), "kept without a clipped pass");
+        // The frame drawn must be the frame probed: the same calls, to
+        // every strip, drawn or not.
         debug_assert!(
-            matches!(self.pass, Pass::Clip(_)),
-            "kept without a clipped pass"
+            self.probe == self.kept,
+            "a frame drawn twice made other calls the second time"
         );
-        if matches!(self.pass, Pass::Clip(_)) {
-            self.kept_ok = true;
+        self.kept_ok = matches!(pass, Pass::Clip(_));
+    }
+
+    /// Note which strip each display row is in, for the buffer's height.
+    fn lay_strips(&mut self) {
+        let h = self.pixel_h();
+        self.strip_at = vec![0; h as usize];
+        for i in 0..STRIPS {
+            let (y0, y1) = strips::rows(h, i);
+            self.strip_rows[i] = (y0, y1);
+            self.strip_at[y0 as usize..y1 as usize].fill(i as u8);
         }
-        self.pass = Pass::Draw;
     }
 
     /// The strip display row `py` (within the buffer) is in.
     #[inline]
     fn strip_of(&self, py: i32) -> usize {
-        let h = self.pixel_h();
-        let mut i = (py as i64 * STRIPS as i64 / h as i64) as usize;
-        while py >= strips::rows(h, i).1 {
-            i += 1;
-        }
-        i
+        self.strip_at[py as usize] as usize
     }
 
     /// The parts of display rows `py0..py1` (within the buffer, not empty)
     /// in the strips of `mask`, and how many parts.
     #[inline]
     fn clip_rows(&self, mask: u16, py0: i32, py1: i32) -> ([(i32, i32); STRIPS], usize) {
-        let h = self.pixel_h();
         let mut spans = [(0, 0); STRIPS];
         let mut n = 0;
         for i in self.strip_of(py0)..=self.strip_of(py1 - 1) {
             if mask & (1 << i) != 0 {
-                let (y0, y1) = strips::rows(h, i);
+                let (y0, y1) = self.strip_rows[i];
                 spans[n] = (py0.max(y0), py1.min(y1));
                 n += 1;
             }
@@ -1008,19 +1167,32 @@ impl Canvas {
         (spans, n)
     }
 
-    /// Fold a call over display rows `py0..py1` (within the buffer, not
-    /// empty) into the hash of every strip they reach: its rows there, then
-    /// `words`.
+    /// Fold a call of this `kind` over display rows `py0..py1` (within the
+    /// buffer, not empty) into the hash of every strip they reach: its
+    /// [`head`] with the rows of it that are the strip's (only those, so
+    /// that a tall call changing at one end leaves the strips at the other
+    /// alone), then `words`.
     #[inline]
-    fn fold_rows(&mut self, py0: i32, py1: i32, words: &[u64]) {
-        let h = self.pixel_h();
+    fn fold_rows(&mut self, kind: u64, py0: i32, py1: i32, words: &[u64]) {
         for i in self.strip_of(py0)..=self.strip_of(py1 - 1) {
-            // Only the rows of it that are the strip's, so that a tall call
-            // changing at one end leaves the strips at the other alone.
-            let (y0, y1) = strips::rows(h, i);
-            let rows = fold(self.probe[i], pair(py0.max(y0), py1.min(y1)));
+            let (y0, y1) = self.strip_rows[i];
+            let rows = fold(self.probe[i], head(kind, py0.max(y0), py1.min(y1)));
             self.probe[i] = words.iter().fold(rows, |h, &w| fold(h, w));
         }
+    }
+
+    /// The pass a call about to write is carried out in. A probed frame
+    /// that writes before it has cleared the canvas draws over whatever
+    /// was there, so its calls alone would not say what it holds: from
+    /// that first write the pass is a real one, and the frame is drawn
+    /// once, as ever (a menu, which paints every pixel instead of
+    /// clearing).
+    #[inline]
+    fn writing(&mut self) -> Pass {
+        if matches!(self.pass, Pass::Probe | Pass::Both) && !self.cleared {
+            self.pass = Pass::Draw;
+        }
+        self.pass
     }
 
     /// A call the probe cannot stand in for (one that writes part of the
@@ -1028,27 +1200,25 @@ impl Canvas {
     /// not, and the probe has lost the frame: returns true, for the caller
     /// to skip the write.
     fn lose(&mut self) -> bool {
+        let pass = self.writing();
         debug_assert!(
-            !matches!(self.pass, Pass::Clip(_)),
+            !matches!(pass, Pass::Clip(_)),
             "a clipped pass met a call its probe did not"
         );
         self.kept_ok = false;
         self.redrawn_all = true;
-        if self.pass == Pass::Probe {
-            self.lost = true;
-            return true;
-        }
-        false
+        // Hashing as it draws, the write goes ahead and only the hashes
+        // are lost.
+        self.lost |= matches!(pass, Pass::Probe | Pass::Both);
+        pass == Pass::Probe
     }
 
     /// A call that overwrites every pixel is about to: whatever came before
     /// it no longer matters, so a dry pass becomes a real one here and the
     /// frame is drawn once.
     fn overwrite(&mut self) {
-        debug_assert!(
-            !matches!(self.pass, Pass::Clip(_)),
-            "a clipped pass met a call its probe did not"
-        );
+        // Whatever the pass, even a clipped one cut short by a panic (the
+        // error screen starts with a fill): the canvas is whole again.
         self.pass = Pass::Draw;
         self.kept_ok = false;
         self.redrawn_all = true;
@@ -1056,8 +1226,9 @@ impl Canvas {
 
     /// The strips that may hold other pixels than when this was last
     /// asked, bit `i` for strip `i`, or `None` for possibly any of them;
-    /// then none. The rest hold what they held, byte for byte: nothing has
-    /// written in them since.
+    /// then none. The rest hold what they held, byte for byte, with the
+    /// same columns marked written: nothing has written in them since, or
+    /// a frame drawn whole gave them the same calls again.
     pub fn take_redrawn(&mut self) -> Option<u16> {
         let all = std::mem::replace(&mut self.redrawn_all, false);
         let mask = std::mem::take(&mut self.redrawn);
@@ -1521,9 +1692,33 @@ pub struct Sprite {
     pub px: Vec<u8>,
     /// Optional source-color artwork, exactly four times these logical bounds.
     pub detail: Option<Box<Sprite>>,
+    /// A hash of each row of `px`, worked out when first asked for
+    /// ([`Sprite::row_hash`]): a sprite's pixels must not change once it
+    /// has been drawn.
+    pub rows: std::sync::OnceLock<Vec<u64>>,
 }
 
 impl Sprite {
+    /// A hash of row `y`'s bytes, all of them: what a probed frame folds
+    /// for a row blitted whole, rather than the row's bytes again every
+    /// frame (which cost more than blitting it).
+    #[inline]
+    fn row_hash(&self, y: i32) -> u64 {
+        let stride = self.w as usize * 4;
+        let rows = self.rows.get_or_init(|| {
+            self.px
+                .chunks_exact(stride.max(1))
+                .map(|row| fold_bytes(PROBE_SEED, row))
+                .collect()
+        });
+        debug_assert_eq!(
+            rows[y as usize],
+            fold_bytes(PROBE_SEED, &self.px[y as usize * stride..][..stride]),
+            "a sprite's pixels changed after it was drawn"
+        );
+        rows[y as usize]
+    }
+
     #[inline]
     pub fn pixel(&self, x: i32, y: i32) -> Option<Rgba> {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
@@ -1589,8 +1784,36 @@ impl Canvas {
         } else {
             (dx0 + i0, dx0 + i1)
         };
-        match self.pass {
-            Pass::Draw => self.blit_detail_rows(
+        let pass = self.writing();
+        if pass.folds() {
+            // The art itself, not which sprite it is, so that no sprite
+            // need be trusted to be the one it was last frame: a row drawn
+            // whole by its hash, part of a row by its bytes.
+            let art_stride = detail.w as usize * 4;
+            let whole = sx0 + i0 == 0 && sx0 + i1 == detail.w;
+            let kind = match (whole, flipped) {
+                (true, false) => SPRITE_ROW,
+                (true, true) => SPRITE_ROW_FLIPPED,
+                (false, false) => SPRITE,
+                (false, true) => SPRITE_FLIPPED,
+            };
+            for j in j0..j1 {
+                let i = self.strip_of(dy0 + j);
+                let h = fold(self.probe[i], head(kind, dy0 + j, dy0 + j + 1));
+                let h = fold(h, pair(x0, x1));
+                self.probe[i] = if whole {
+                    fold(h, detail.row_hash(sy0 + j))
+                } else {
+                    let art = &detail.px[(sy0 + j) as usize * art_stride..][..art_stride];
+                    fold_bytes(
+                        h,
+                        &art[((sx0 + i0) * 4) as usize..((sx0 + i1) * 4) as usize],
+                    )
+                };
+            }
+        }
+        match pass {
+            Pass::Draw | Pass::Both => self.blit_detail_rows(
                 detail,
                 (sx0, sy0),
                 (dx0, dy0),
@@ -1600,21 +1823,7 @@ impl Canvas {
                 (x0, x1),
                 flipped,
             ),
-            Pass::Probe => {
-                // The art's own bytes, so that no sprite need be trusted
-                // to be the one it was last frame.
-                let art_stride = detail.w as usize * 4;
-                for j in j0..j1 {
-                    let art = &detail.px[(sy0 + j) as usize * art_stride..][..art_stride];
-                    let i = self.strip_of(dy0 + j);
-                    let h = fold(self.probe[i], pair(x0, x1));
-                    let h = fold(h, pair(dy0 + j, (SPRITE as i32) << 1 | i32::from(flipped)));
-                    self.probe[i] = fold_bytes(
-                        h,
-                        &art[((sx0 + i0) * 4) as usize..((sx0 + i1) * 4) as usize],
-                    );
-                }
-            }
+            Pass::Probe => {}
             Pass::Clip(mask) => {
                 let (spans, n) = self.clip_rows(mask, dy0 + j0, dy0 + j1);
                 for &(a, b) in &spans[..n] {
@@ -1864,10 +2073,12 @@ mod tests {
                 p.copy_from_slice(&[(r >> 8) as u8, (r >> 16) as u8, (r >> 24) as u8, a]);
             }
             Sprite {
+                rows: Default::default(),
                 w: 6,
                 h: 5,
                 px: vec![255; 6 * 5 * 4],
                 detail: Some(Box::new(Sprite {
+                    rows: Default::default(),
                     w: 24,
                     h: 20,
                     px: art,
@@ -1951,7 +2162,7 @@ mod tests {
                             prop_assert!(kept.bytes() == before, "a lost probe wrote");
                             paint(&mut kept, frame, &sprites);
                         }
-                        Probed::Strips(0) => probed_some = true,
+                        Probed::Strips(0) | Probed::Redrawn(_) => probed_some = true,
                         Probed::Strips(_) => {
                             probed_some = true;
                             paint(&mut kept, frame, &sprites);
@@ -1962,7 +2173,7 @@ mod tests {
                     for y in 0..fresh.pixel_h() {
                         prop_assert_eq!(kept.written(y), fresh.written(y), "row {}", y);
                     }
-                    // Only the strips it owns to were written.
+                    // Only the strips it owns to changed.
                     let redrawn = kept.take_redrawn().unwrap_or(ALL_STRIPS);
                     let stride = kept.pixel_w() as usize * 4;
                     for i in 0..STRIPS {
@@ -1991,17 +2202,19 @@ mod tests {
                 c.rect(2, 1, 5, 2, [9, 9, 9, 255]);
                 c.put(30, y, [1, 2, 3, 255]);
             };
+            // Nothing is known of a new canvas: the frame is drawn whole,
+            // hashed as it goes, and so is the one after it (the first
+            // changed every strip, for all the canvas could tell).
             c.probe();
             frame(&mut c, 20);
-            assert_eq!(
-                c.probed(),
-                Probed::Strips(ALL_STRIPS),
-                "nothing is known of a new canvas"
-            );
-            frame(&mut c, 20);
-            c.kept();
+            assert_eq!(c.probed(), Probed::Redrawn(ALL_STRIPS));
             assert_eq!(c.take_redrawn(), None, "a new canvas may hold anything");
+            c.probe();
+            frame(&mut c, 20);
+            assert_eq!(c.probed(), Probed::Redrawn(0));
+            assert_eq!(c.take_redrawn(), Some(0));
 
+            // Now frames are probed. The same again: nothing to draw.
             c.probe();
             frame(&mut c, 20);
             assert_eq!(c.probed(), Probed::Strips(0));
@@ -2023,10 +2236,9 @@ mod tests {
             assert_eq!(c.take_redrawn(), None);
             c.probe();
             frame(&mut c, 30);
-            assert_eq!(c.probed(), Probed::Strips(ALL_STRIPS));
-            frame(&mut c, 30);
-            c.kept();
+            assert_eq!(c.probed(), Probed::Redrawn(ALL_STRIPS));
             assert_eq!(c.get(0, 0), [0; 4]);
+            assert_eq!(c.get(30, 30), [1, 2, 3, 255]);
         }
 
         #[test]
@@ -2036,11 +2248,11 @@ mod tests {
                 c.clear();
                 c.rect(4, 0, 2, h, [9, 9, 9, 255]);
             };
-            c.probe();
-            frame(&mut c, 40);
-            c.probed();
-            frame(&mut c, 40);
-            c.kept();
+            for _ in 0..2 {
+                c.probe();
+                frame(&mut c, 40);
+                c.probed();
+            }
             // Two rows taller: rows 40 and 41 are strip 10's alone.
             c.probe();
             frame(&mut c, 42);
@@ -2048,6 +2260,79 @@ mod tests {
             frame(&mut c, 42);
             c.kept();
             assert_eq!(c.get(4, 41), [9, 9, 9, 255]);
+        }
+
+        #[test]
+        fn while_most_strips_change_frames_are_drawn_whole_in_one_pass() {
+            let mut c = Canvas::new(40, 48);
+            // A column the height of the canvas, at `x`: every strip.
+            let frame = |c: &mut Canvas, x: i32| {
+                c.clear();
+                c.rect(x, 0, 1, 48, [9, 9, 9, 255]);
+            };
+            for _ in 0..2 {
+                c.probe();
+                frame(&mut c, 3);
+                c.probed();
+            }
+            // Settled, so probed: the move is found dry, and drawn again.
+            c.probe();
+            frame(&mut c, 4);
+            assert_eq!(c.probed(), Probed::Strips(ALL_STRIPS));
+            frame(&mut c, 4);
+            c.kept();
+            // It changed most strips, so the next frames are not probed
+            // first, for as long as they keep changing most.
+            for x in 5..8 {
+                c.probe();
+                frame(&mut c, x);
+                assert_eq!(c.probed(), Probed::Redrawn(ALL_STRIPS));
+                assert_eq!(c.get(x, 47), [9, 9, 9, 255]);
+                assert_eq!(c.get(x - 1, 47), [0; 4]);
+            }
+            // The first frame to change little is still drawn whole, and
+            // says so; the one after it is probed again.
+            c.probe();
+            frame(&mut c, 7);
+            assert_eq!(c.probed(), Probed::Redrawn(0));
+            c.probe();
+            frame(&mut c, 7);
+            assert_eq!(c.probed(), Probed::Strips(0));
+        }
+
+        /// A panic between the two passes leaves the canvas clipped; the
+        /// error screen, which starts with a fill, must still draw whole.
+        #[test]
+        fn a_fill_makes_a_canvas_left_clipped_whole_again() {
+            let mut c = Canvas::new(40, 48);
+            let frame = |c: &mut Canvas, y: i32| {
+                c.clear();
+                c.put(30, y, [1, 2, 3, 255]);
+            };
+            for _ in 0..2 {
+                c.probe();
+                frame(&mut c, 20);
+                c.probed();
+            }
+            c.probe();
+            frame(&mut c, 30);
+            assert_eq!(c.probed(), Probed::Strips(1 << 5 | 1 << 7));
+            // No second pass: something went wrong.
+            c.fill([7, 7, 7, 255]);
+            c.put(1, 1, [9, 9, 9, 255]);
+            assert!(c.bytes().as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            assert_eq!(c.get(1, 1), [9, 9, 9, 255]);
+            assert_eq!(c.take_redrawn(), None);
+        }
+
+        #[test]
+        fn a_frame_that_writes_before_clearing_is_drawn_once_for_real() {
+            let mut c = Canvas::new(40, 48);
+            c.probe();
+            c.rect(0, 0, 40, 48, [7, 7, 7, 255]);
+            assert_eq!(c.get(5, 5), [7, 7, 7, 255], "written at once");
+            assert_eq!(c.probed(), Probed::Drawn);
+            assert_eq!(c.take_redrawn(), None);
         }
     }
 
@@ -2164,11 +2449,11 @@ mod tests {
                     r ^= r << 13; r ^= r >> 7; r ^= r << 17;
                     p.copy_from_slice(&[(r >> 8) as u8, (r >> 16) as u8, (r >> 24) as u8, if r & 3 == 0 { 0 } else { (r >> 32) as u8 | 1 }]);
                 }
-                let sprite = Sprite {
+                let sprite = Sprite { rows: Default::default(),
                     w: 6,
                     h: 5,
                     px: vec![255; 6 * 5 * 4],
-                    detail: Some(Box::new(Sprite { w: 24, h: 20, px: art, detail: None })),
+                    detail: Some(Box::new(Sprite { rows: Default::default(), w: 24, h: 20, px: art, detail: None })),
                 };
                 let src = Rect { x: rx, y: ry, w: rw, h: rh };
                 let mut fast = Canvas::detailed(52, 36);
@@ -2234,6 +2519,7 @@ mod tests {
     #[test]
     fn source_pixels_survive_sheet_slicing_mirroring_and_later_occlusion() {
         let detail = Sprite {
+            rows: Default::default(),
             w: 8,
             h: 4,
             px: (0..32)
@@ -2242,6 +2528,7 @@ mod tests {
             detail: None,
         };
         let sprite = Sprite {
+            rows: Default::default(),
             w: 2,
             h: 1,
             px: vec![99; 8],
@@ -2349,6 +2636,7 @@ mod tests {
             }
         }
         let sprite = Sprite {
+            rows: Default::default(),
             w: 3,
             h: 3,
             px,
