@@ -35,7 +35,7 @@
 //!     ├─ prune_pads         forget unplugged joypads, once a second
 //!     ├─ frame cap          idle menus at frame::IDLE_FPS
 //!     ├─ redraw.due(busy)?  dirty flag, or anything moving
-//!     │     └─ yes: render::frame ──► Canvas ──► set_buttons ──► upload
+//!     │     └─ yes: render::frame_kept ──► Canvas ──► set_buttons ──► upload
 //!     └─ maybe_screenshot   --salt-shot
 //!   draw(): the whole-frame texture and the strips over it, 1:1; the
 //!           viewport stretch scales the result
@@ -65,6 +65,10 @@
 //!   is (`upload`; why, in `strips`). Each texture is updated in place
 //!   without allocating: two byte buffers alternate, so the one being filled
 //!   is never the one the image still holds.
+//! * **Kept strips.** A frame of play is drawn twice (`render::frame_kept`):
+//!   once dry, hashing what each strip would be given, then for real in the
+//!   strips whose hash changed. The rest keep last frame's pixels, and are
+//!   neither cleared, drawn, compared nor sent (`raster::Canvas::probe`).
 //! * **Layers.** In play, the sky and the ground are textures of their own
 //!   under the frame's, uploaded only when they change, with the ground
 //!   drawn from its `cam_x`-th column so a camera move costs no upload
@@ -1585,7 +1589,7 @@ impl SaltLine {
     fn render(&mut self) {
         #[cfg(feature = "profiling")]
         let render_started = std::time::Instant::now();
-        render::frame(
+        render::frame_kept(
             &self.g,
             &self.art,
             &mut self.canvas,
@@ -1681,6 +1685,13 @@ impl SaltLine {
                 .all(|p| p[3] == 0 || p[3] == 255),
             "a frame pixel is neither transparent nor opaque"
         );
+        // Only the strips drawn since the last comparison can differ from
+        // the shadow (`render::frame_kept`): the rest have not been written.
+        let redrawn = self
+            .canvas
+            .take_redrawn()
+            .unwrap_or(crate::raster::ALL_STRIPS);
+        let bytes = self.canvas.bytes();
         if !self.shadow.fits(w, h) || self.whole.is_none() || self.strips.len() != STRIPS {
             self.whole = Layer::new(bytes, w, 0, h);
             self.strips = (0..STRIPS)
@@ -1705,6 +1716,9 @@ impl SaltLine {
         // transparent black (`Canvas::touched`); if it went up wholly
         // transparent too, there is nothing to compare.
         let changed = std::array::from_fn(|i| {
+            if redrawn & (1 << i) == 0 {
+                return false;
+            }
             let (y0, y1) = strips::rows(h, i);
             if !self.canvas.touched(y0, y1) && self.shadow.empty(i) {
                 return false;

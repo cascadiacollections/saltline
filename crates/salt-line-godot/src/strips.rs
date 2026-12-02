@@ -85,6 +85,9 @@ pub fn rows(h: i32, i: usize) -> (i32, i32) {
 ///
 /// Comparing every byte of a detailed frame (1560x720 on a phone) reads
 /// 4.5 MB twice a frame, which on a Galaxy A16 was most of the strip pass.
+/// Only strips drawn since the last comparison are compared at all
+/// (`Canvas::take_redrawn`): in play most keep last frame's pixels
+/// (`render::frame_kept`), and cannot differ from what the shadow holds.
 /// The frame says which column tiles of each row it may have drawn in
 /// (`Canvas::written`), and the shadow remembers the same of what it holds:
 /// outside both, both are transparent black, so only their union is

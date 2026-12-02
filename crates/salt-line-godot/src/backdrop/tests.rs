@@ -21,6 +21,13 @@ struct Both {
     art: Art,
     /// Per scale: the flat frame and the layered one.
     pairs: Vec<[(Canvas, Cache, Vec<Button>); 2]>,
+    /// Per scale: a layered canvas that keeps its last frame
+    /// (`render::frame_kept`), to hold against the one drawn afresh.
+    kept: Vec<(Canvas, Cache, Vec<Button>)>,
+    /// Of the layered frames, the strips `frame_kept` drew again (at the
+    /// first scale), and how many frames drew none.
+    strips_redrawn: usize,
+    frames_kept_whole: usize,
     /// Frames checked (at the first scale), and how many of them were
     /// layered.
     frames: usize,
@@ -38,9 +45,17 @@ impl Both {
                 (canvas(1, 1), layered, Vec::new()),
             ]
         };
+        let kept = |canvas: fn(i32, i32) -> Canvas| {
+            let mut layered = Cache::default();
+            layered.backdrop.layered = true;
+            (canvas(1, 1), layered, Vec::new())
+        };
         Both {
             art: Art::default(),
             pairs: vec![pair(Canvas::new), pair(Canvas::detailed)],
+            kept: vec![kept(Canvas::new), kept(Canvas::detailed)],
+            strips_redrawn: 0,
+            frames_kept_whole: 0,
             frames: 0,
             shown: 0,
             outlined: 0,
@@ -55,7 +70,9 @@ impl Both {
     /// Draw `g` both ways at each scale and insist they agree.
     fn check(&mut self, g: &Game, what: &str) {
         let (w, h) = (g.display.buffer_w, g.display.buffer_h);
-        for [(fc, fcache, fb), (lc, lcache, lb)] in &mut self.pairs {
+        for (n, ([(fc, fcache, fb), (lc, lcache, lb)], (kc, kcache, kb))) in
+            self.pairs.iter_mut().zip(&mut self.kept).enumerate()
+        {
             let scale = fc.scale();
             fc.resize(w, h);
             frame(g, &self.art, fc, fb, fcache);
@@ -91,6 +108,44 @@ impl Both {
                 );
             }
             assert_eq!(fb.len(), lb.len(), "{what}: the same buttons");
+
+            // The canvas that keeps its strips holds exactly the frame
+            // drawn afresh, with the same rows marked and the same buttons.
+            kc.resize(w, h);
+            let redrawn = crate::render::frame_kept(g, &self.art, kc, kb, kcache);
+            if kc.bytes() != lc.bytes() {
+                let pw = lc.pixel_w();
+                let i = kc
+                    .bytes()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(lc.bytes().as_chunks::<4>().0)
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(0) as i32;
+                panic!(
+                    "{what} at scale {scale}, frame {}: the kept canvas differs from the frame \
+                     drawn afresh first at display pixel ({}, {}) in a {w}x{h} buffer \
+                     (redrawn {redrawn:?})",
+                    self.frames,
+                    i % pw,
+                    i / pw,
+                );
+            }
+            assert!(
+                (0..lc.pixel_h()).all(|y| kc.written(y) == lc.written(y)),
+                "{what} at scale {scale}: the kept canvas marks other columns written"
+            );
+            assert_eq!(kb.len(), lb.len(), "{what}: the same buttons, kept");
+            assert_eq!(
+                redrawn.is_some(),
+                lcache.backdrop.shown().is_some(),
+                "{what} at scale {scale}: a layered frame keeps its strips, a flat one is drawn whole"
+            );
+            if let (0, Some(mask)) = (n, redrawn) {
+                self.strips_redrawn += mask.count_ones() as usize;
+                self.frames_kept_whole += usize::from(mask == 0);
+            }
         }
         let shown = self.layered().shown();
         self.frames += 1;
@@ -142,6 +197,15 @@ fn an_autopiloted_run_is_the_same_layered() {
         play(&mut both, &mut g, window, 40.0, 30.0, "run");
         assert!(both.shown > both.frames / 2, "most frames were layered");
         assert!(both.outlined > 0, "a collapse flashed the outline");
+        // What keeping the strips is for: a frame of play draws few again
+        // (under half, even at this run's 30 frames a second).
+        assert!(
+            both.strips_redrawn < both.shown * crate::strips::STRIPS / 2,
+            "{} strips redrawn over {} layered frames",
+            both.strips_redrawn,
+            both.shown
+        );
+        assert!(both.frames_kept_whole > 0, "no frame was kept whole");
     }
 }
 
