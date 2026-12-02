@@ -208,7 +208,8 @@ impl Shadow {
             })
         };
         let changed = (y0..y1).any(|y| {
-            spans(y, written(y).union(self.cols[y as usize])).any(|r| frame[r.clone()] != self.bytes[r])
+            spans(y, written(y).union(self.cols[y as usize]))
+                .any(|r| frame[r.clone()] != self.bytes[r])
         });
         for y in y0..y1 {
             let now = written(y);

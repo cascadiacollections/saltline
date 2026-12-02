@@ -1261,7 +1261,11 @@ mod tests {
         fn runs_join_adjacent_tiles_and_stop_at_the_row_end() {
             // 20 columns: tiles of 8, the last one short.
             let w = Written::span(20, 3, 9).union(Written::span(20, 17, 18));
-            assert_eq!(w.runs(20).collect::<Vec<_>>(), [(0, 20)], "tiles 0-1 and 2 join");
+            assert_eq!(
+                w.runs(20).collect::<Vec<_>>(),
+                [(0, 20)],
+                "tiles 0-1 and 2 join"
+            );
             let gap = Written::span(20, 0, 1).union(Written::span(20, 19, 20));
             assert_eq!(gap.runs(20).collect::<Vec<_>>(), [(0, 8), (16, 20)]);
             assert_eq!(Written::all(20).runs(20).collect::<Vec<_>>(), [(0, 20)]);
@@ -1279,7 +1283,9 @@ mod tests {
 
         #[test]
         fn every_width_fits_in_64_tiles_and_the_last_column_is_covered() {
-            for pw in [1, 7, 8, 9, 63, 64, 511, 512, 513, 1560, 1600, 4096, 6400, 9999] {
+            for pw in [
+                1, 7, 8, 9, 63, 64, 511, 512, 513, 1560, 1600, 4096, 6400, 9999,
+            ] {
                 let tw = Written::tile_w(pw);
                 assert!((pw + tw - 1) / tw <= 64, "width {pw}");
                 let all = Written::all(pw);
