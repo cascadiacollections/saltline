@@ -841,9 +841,12 @@ fills the sky and redraws the ground each frame.
   on the same 20 s autopilot run. A16, 4 interleaved runs a build: GL
   thread instructions per frame 3.45M → 3.13M (no overlap), cycles 3.15M →
   2.87M; timed strip pass 1.30 → 1.13 ms, process on updated frames 2.32 →
-  2.16 ms, frozen frames unchanged. GPU check exact on all three scenes.
-  `memcmp` fell to 7% of the thread; the clear's `memset` barely moved,
-  which looks bound by memory traffic rather than by bytes or calls.
+  2.16 ms, frozen frames unchanged. Both builds: the same pinned engine
+  template and rustc 1.99.0. GPU check exact on all three scenes.
+  `memcmp` fell to 7% of the thread, about half the instructions saved;
+  the rest is not attributed (likely the shadow's smaller copies). The
+  clear's `memset` barely moved, which looks bound by memory traffic
+  rather than by bytes or calls.
 - **Rejected: uploading the overlay as 8-bit palette indices** (PR #200).
   The strip pass timer fell 6%, but GL thread CPU time did not, and it
   needed the sprite art cut to 256 colours, a 256 KB lookup table and an

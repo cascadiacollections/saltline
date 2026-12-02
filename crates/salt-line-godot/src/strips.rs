@@ -192,7 +192,8 @@ impl Shadow {
     /// it does, the shadow takes the new rows, as the caller is about to
     /// upload them. `frame` must be the size the shadow [`fits`](Self::fits),
     /// and `written(y)` must bound row `y` of it: every pixel outside those
-    /// columns transparent black (`Canvas::written`; `(0, w)` always does).
+    /// columns transparent black (`Canvas::written`, made for rows `w` wide;
+    /// `Written::all(w)` always does).
     pub fn take_if_changed(
         &mut self,
         frame: &[u8],

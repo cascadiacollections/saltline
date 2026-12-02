@@ -80,10 +80,14 @@ pub struct Canvas {
 
 /// The columns of one display row that may hold paint, as a mask of column
 /// tiles: bit `t` for display columns `t * tw..(t + 1) * tw`, where `tw` is
-/// [`Written::tile_w`] of the row's width.
+/// [`Written::tile_w`] of the row's width. A mask means something only with
+/// the width it was made for: `strips::Shadow` reads the canvas's masks
+/// with its own width, which is the canvas's `pixel_w` (it is reset on any
+/// resize). These tiles are not `strips::Shadow::tiles`, the coarser grid
+/// of 32 per strip that says which parts of an uploaded strip are drawn.
 ///
 /// One span from the leftmost write to the rightmost was coarser: the HUD
-/// draws at both edges of a row, so on a Galaxy A16 the span covered about
+/// draws at both ends of a row, so on a Galaxy A16 the span covered about
 /// three times the tiles that held paint, and the clear and the strip
 /// comparison read all of it every frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,6 +131,7 @@ impl Written {
     }
 
     /// Whether display column `x` of a row `pw` wide is within.
+    #[cfg(test)]
     pub fn contains(self, pw: i32, x: i32) -> bool {
         (0..pw).contains(&x) && self.0 & (1 << (x / Self::tile_w(pw))) != 0
     }
