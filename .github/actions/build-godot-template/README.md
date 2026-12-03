@@ -60,7 +60,9 @@ fresh and absent.
 Required inputs: `tag`, full lowercase source `commit`, JSON `profile` path,
 `platform`, `arch`, and `toolchain-id` (compiler/NDK identity). Optional inputs:
 `scons-version` (4.11.1), `flags` (JSON array of additional `name=value` options),
-`output-directory` (`build/godot-templates`), and `cache` (`true`). Use a dedicated
+`patches` (a directory of `*.patch` files applied to the source with
+`git apply` in name order; none by default), `output-directory`
+(`build/godot-templates`), and `cache` (`true`). Use a dedicated
 output directory; cache archives that entire directory.
 
 The fixed recipe is `target=template_release production=yes lto=full
@@ -77,6 +79,7 @@ library, not an installable APK. Salt Line retains its own compiler-compatible
 APK repacking and ABI selection in `tools/godot_template.py`.
 
 The cache key includes canonical profile JSON, source/tag/SCons, flags,
+each patch's name and digest,
 platform/architecture, driver bytes, runner OS/architecture/image version, and
 caller toolchain identity. There are no broad restore keys. This prevents stale
 reuse but does not promise reproducible bytes or cryptographic cache provenance.

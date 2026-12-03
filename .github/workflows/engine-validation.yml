@@ -8,6 +8,7 @@ on:
       - '.github/actions/build-godot-template/**'
       - 'tools/*engine*'
       - 'tools/godot_*'
+      - 'tools/godot_patches/**'
       - 'tools/android_profile.py'
       - 'tools/test_engine_tools.py'
       - 'crates/**'
@@ -27,6 +28,7 @@ on:
     paths:
       - 'tools/godot_build_profile.json'
       - 'tools/godot_template.py'
+      - 'tools/godot_patches/**'
       - '.github/workflows/engine-validation.yml'
       - '.github/actions/build-godot-template/**'
       - '!**/*.md'
@@ -80,6 +82,7 @@ jobs:
           tag: 4.7.2-stable
           commit: ed1daf0bf001b61586d9930840f2f1394092c079
           profile: tools/godot_build_profile.json
+          patches: tools/godot_patches
           platform: linux
           arch: x86_64
           flags: '["speechd=no", "fontconfig=no"]'

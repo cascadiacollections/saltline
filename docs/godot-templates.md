@@ -117,6 +117,29 @@ A class the engine does not have stops the game at startup with
 `this Godot engine build lacks classes Salt Line uses: ...` in `adb logcat`,
 or, from GDScript, a parse error naming the class.
 
+## Patches
+
+`tools/godot_patches/*.patch` are changes to the Godot source itself,
+applied in name order. They are part of the key: a new or changed patch is
+a new engine, published and pinned like any other. A patch that no longer
+applies fails the build. CI applies them to a fresh clone
+(`build-godot-template`'s `patches` input); `godot_template.py build`
+applies them to the cached source for the length of the build and takes
+them off again, so that tree is the tag before and after.
+
+Each patch says at its top what it does and why. There is one:
+
+| Patch | What it does |
+| --- | --- |
+| `0001-gles3-update-2d-textures-in-place` | `RenderingServer.texture_2d_update()` writes into the texture's storage (`glTexSubImage2D`) instead of giving it new storage on every call (`glTexImage2D`). The frame's strips, insets and layers go up through that call. On a Galaxy A16 the strip pass went from 0.50 to 0.43 ms a frame (NOTES §11, "The engine's upload, patched"). |
+
+Only the stripped Android engine carries them, and the Linux engine the
+`engine-validation` workflow compares replays on. Every other platform, and
+an Android export that falls back to the official engine, runs unpatched
+Godot, so a patch must only make something faster, never change what the
+game sees. A patch worth keeping is worth sending upstream; drop it here
+when a Godot release has it.
+
 ## Building it
 
 ```sh

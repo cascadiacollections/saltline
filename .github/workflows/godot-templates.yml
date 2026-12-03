@@ -17,6 +17,7 @@ on:
     branches: [main]
     paths:
       - tools/godot_build_profile.json
+      - tools/godot_patches/**
       - tools/godot_template.py
       - .github/workflows/godot-templates.yml
       - .github/actions/build-godot-template/**
@@ -92,6 +93,7 @@ jobs:
           tag: 4.7.2-stable
           commit: ed1daf0bf001b61586d9930840f2f1394092c079
           profile: tools/godot_build_profile.json
+          patches: tools/godot_patches
           platform: ${{ matrix.platform }}
           arch: arm64
           flags: '["swappy=no"]'

@@ -5,7 +5,8 @@ Standard library only and Python 3.9+, like release_version.py.
 
     godot_template.py key
         Print the key: a hash of everything that decides what the build
-        produces (Godot tag and commit, the SCons version, the build profile,
+        produces (Godot tag and commit, the SCons version, the build profile, the
+        patches in tools/godot_patches,
         the published platforms' SCons flags, and the source of this file's
         build and packaging functions). The release holding a build is
         named godot-templates-<version>-<key>.
@@ -86,6 +87,8 @@ PROFILE = ROOT / "tools" / "godot_build_profile.json"
 # as the legacy local recipe so a real CI build change cannot reuse a release.
 PORTABLE_RECIPE = tuple(ROOT / ".github" / "actions" / "build-godot-template" / name
                         for name in ("action.yml", "build.py")) + (ROOT / ".github" / "workflows" / "godot-templates.yml",)
+# Changes to the engine source, applied in name order: docs/godot-templates.md, "Patches".
+PATCHES = ROOT / "tools" / "godot_patches"
 LOCK = ROOT / "tools" / "godot_templates.lock.json"
 DEFAULT_OUT = ROOT / "build" / "godot-templates"
 REPO = "cascadiacollections/saltline"
@@ -173,7 +176,7 @@ def key() -> str:
     # The code that builds and packages, so a change to it moves the key.
     for fn in RECIPE:
         h.update(inspect.getsource(fn).encode())
-    for path in PORTABLE_RECIPE:
+    for path in [*PORTABLE_RECIPE, *patches()]:
         h.update(path.name.encode())
         h.update(path.read_bytes())
     for platform in PUBLISHED:
@@ -207,7 +210,8 @@ def fetch_source(src: Path) -> None:
         cwd=src, check=True, capture_output=True, text=True,
     ).stdout.strip()
     if dirty:
-        fail(f"{src} has local changes to tracked files:\n{dirty}")
+        fail(f"{src} has local changes to tracked files (a build that was killed leaves "
+             f"its patches on: `git -C {src} checkout -- .` takes them off):\n{dirty}")
 
 
 def check_profile(src: Path) -> None:
@@ -230,11 +234,29 @@ def check_profile(src: Path) -> None:
         fail(f"{PROFILE.name} sets options Godot {GODOT_TAG} does not have: {', '.join(unknown)}")
 
 
+def patches() -> list[Path]:
+    return sorted(PATCHES.glob("*.patch"))
+
+
+def patch_source(src: Path, reverse: bool = False) -> None:
+    """Apply every patch to the source tree, or take them off again. A patch
+    that does not apply cleanly (a Godot upgrade moved the code) fails the
+    build instead of building something half patched."""
+    todo = patches()
+    for patch in reversed(todo) if reverse else todo:
+        run(["git", "apply", *(["--reverse"] if reverse else []), "--whitespace=nowarn", str(patch)], cwd=src)
+
+
 def build(platform: str, arch: str | None, src: Path, out: Path, jobs: int) -> None:
     arch = arch or DEFAULT_ARCH[platform]
     fetch_source(src)
     check_profile(src)
-    run([*SCONS, f"-j{jobs}", *scons_args(platform, arch), f"build_profile={PROFILE}"], cwd=src)
+    patch_source(src)
+    try:
+        run([*SCONS, f"-j{jobs}", *scons_args(platform, arch), f"build_profile={PROFILE}"], cwd=src)
+    finally:
+        # The tree goes back to the tag, so the next build's check of it holds.
+        patch_source(src, reverse=True)
     built = src / "bin" / output_name(platform, arch)
     if platform == "android":
         # Android builds move the library into the Gradle project's libs.
@@ -708,7 +730,8 @@ def verify_android(apk: Path, engine: Path) -> None:
 # What `key` hashes the source of. Defined after them; read at call time.
 # verify_android and gnu_build_id are not here: a change to the post-export
 # guard must not move the key or force a new engine build.
-RECIPE = (output_name, scons_args, fetch_source, check_profile, build, elf_comment, check_compiler, package_android)
+RECIPE = (output_name, scons_args, fetch_source, check_profile, patches, patch_source, build, elf_comment,
+          check_compiler, package_android)
 
 
 def main() -> None:
