@@ -58,6 +58,7 @@ class BuilderTests(unittest.TestCase):
                 expected = [flag for flag in saltline.PLATFORM_FLAGS[platform] if not flag.startswith('platform=')]
                 self.assertIn("flags: '" + json.dumps(expected) + "'", workflow)
                 self.assertIn('profile: tools/godot_build_profile.json', workflow)
+                self.assertIn('patches: tools/godot_patches', workflow)
 
     def test_configuration_rejects_unpinned_and_override_inputs(self):
         for key, value in [('ENGINE_COMMIT', 'main'), ('ENGINE_TAG', '--help'),
@@ -110,6 +111,52 @@ class BuilderTests(unittest.TestCase):
             self.assertEqual(report['sha256'], builder.sha256(binary))
             self.assertEqual((out / 'SHA256SUMS').read_text(), f"{report['sha256']}  {binary.name}\n")
             self.assertTrue(binary.stat().st_mode & 0o111)
+
+    def test_patches_move_both_keys_and_are_applied_in_name_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            patches = Path(directory) / 'patches'; patches.mkdir()
+            env = dict(self.env(), BUILD_PATCHES=str(patches))
+            with self.assertRaisesRegex(ValueError, 'no \\*.patch'):
+                builder.configuration(env)
+            (patches / '0002-b.patch').write_text('b'); (patches / '0001-a.patch').write_text('a')
+            config = builder.configuration(env)
+            self.assertEqual([name for name, _ in config['patches']], ['0001-a.patch', '0002-b.patch'])
+            plain = builder.configuration(self.env())
+            self.assertEqual(plain['patches'], [])
+            self.assertNotEqual(builder.content_key(plain, env), builder.content_key(config, env))
+            (patches / '0001-a.patch').write_text('changed')
+            self.assertNotEqual(builder.content_key(config, env), builder.content_key(builder.configuration(env), env))
+            env['BUILD_PATCHES'] = str(patches / 'missing')
+            with self.assertRaisesRegex(ValueError, 'must be a directory'):
+                builder.configuration(env)
+
+            source = Path(directory) / 'source'
+            def run(args, cwd=None):
+                if args[0] == 'git' and args[1] == 'clone':
+                    source.mkdir(); (source / 'SConstruct').write_text('"swappy"')
+            calls = []
+            def record(args, cwd=None):
+                calls.append(args); run(args, cwd)
+            with patch.dict(os.environ, {'BUILD_PATCHES': str(patches)}), patch.object(builder, 'run', record), \
+                    patch.object(builder.subprocess, 'check_output', return_value=config['commit']), \
+                    patch.object(builder, 'check_profile'), patch.object(builder.shutil, 'copy2'):
+                builder.build(config, source, Path(directory) / 'out')
+            applied = [Path(args[-1]).name for args in calls if args[:2] == ['git', 'apply']]
+            self.assertEqual(applied, ['0001-a.patch', '0002-b.patch'])
+            self.assertLess(calls.index(next(a for a in calls if a[:2] == ['git', 'apply'])),
+                            calls.index(next(a for a in calls if a[0] == 'uvx')))
+
+    def test_the_tool_and_the_workflow_build_the_same_patches(self):
+        self.assertTrue(saltline.patches())
+        env = dict(self.env(), BUILD_PATCHES=str(saltline.PATCHES))
+        self.assertEqual([name for name, _ in builder.configuration(env)['patches']],
+                         [path.name for path in saltline.patches()])
+        baseline = saltline.key()
+        with tempfile.TemporaryDirectory() as directory:
+            for path in saltline.patches():
+                (Path(directory) / path.name).write_bytes(path.read_bytes() + b"\n")
+            with patch.object(saltline, 'PATCHES', Path(directory)):
+                self.assertNotEqual(baseline, saltline.key())
 
     def test_unknown_profile_option_fails(self):
         with tempfile.TemporaryDirectory() as directory:

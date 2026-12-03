@@ -24,6 +24,10 @@ inputs:
     description: JSON array of additional SCons options
     required: false
     default: '[]'
+  patches:
+    description: Directory of *.patch files applied to the source in name order; empty for none
+    required: false
+    default: ''
   output-directory:
     description: Binary and report directory
     required: false
@@ -72,6 +76,7 @@ runs:
         BUILD_ARCH: ${{ inputs.arch }}
         SCONS_VERSION: ${{ inputs.scons-version }}
         BUILD_FLAGS: ${{ inputs.flags }}
+        BUILD_PATCHES: ${{ inputs.patches }}
         BUILD_OUTPUT: ${{ inputs.output-directory }}
         BUILD_TOOLCHAIN: ${{ inputs.toolchain-id }}
         BUILD_SOURCE: ${{ format('{0}/godot-{1}', runner.temp, github.action) }}
@@ -95,6 +100,7 @@ runs:
         BUILD_ARCH: ${{ inputs.arch }}
         SCONS_VERSION: ${{ inputs.scons-version }}
         BUILD_FLAGS: ${{ inputs.flags }}
+        BUILD_PATCHES: ${{ inputs.patches }}
         BUILD_OUTPUT: ${{ inputs.output-directory }}
         BUILD_TOOLCHAIN: ${{ inputs.toolchain-id }}
         BUILD_SOURCE: ${{ format('{0}/godot-{1}', runner.temp, github.action) }}
@@ -111,6 +117,7 @@ runs:
         BUILD_ARCH: ${{ inputs.arch }}
         SCONS_VERSION: ${{ inputs.scons-version }}
         BUILD_FLAGS: ${{ inputs.flags }}
+        BUILD_PATCHES: ${{ inputs.patches }}
         BUILD_OUTPUT: ${{ inputs.output-directory }}
         BUILD_TOOLCHAIN: ${{ inputs.toolchain-id }}
         BUILD_SOURCE: ${{ format('{0}/godot-{1}', runner.temp, github.action) }}

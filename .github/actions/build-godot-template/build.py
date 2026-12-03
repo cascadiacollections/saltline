@@ -58,7 +58,21 @@ def configuration(env=os.environ):
         raise ValueError("flags cannot override the optimized release recipe")
     if len({f.split("=", 1)[0] for f in flags}) != len(flags):
         raise ValueError("duplicate additional flags are not allowed")
-    return dict(commit=commit, tag=tag, scons=env["SCONS_VERSION"], platform=platform, arch=arch, profile=profile, flags=flags)
+    # Name and digest, so a changed patch moves the key and is named in the report.
+    patches = [[p.name, sha256(p)] for p in patch_files(env)]
+    return dict(commit=commit, tag=tag, scons=env["SCONS_VERSION"], platform=platform, arch=arch, profile=profile, flags=flags, patches=patches)
+
+
+def patch_files(env=os.environ):
+    directory = env.get("BUILD_PATCHES", "").strip()
+    if not directory:
+        return []
+    if not Path(directory).is_dir():
+        raise ValueError("patches must be a directory of *.patch files")
+    found = sorted(Path(directory).resolve().glob("*.patch"))
+    if not found:
+        raise ValueError("patches directory holds no *.patch files")
+    return found
 
 
 def scons_args(config):
@@ -103,6 +117,9 @@ def build(config, src, out):
     if head != config["commit"]:
         raise ValueError(f"tag resolves to {head}, expected {config['commit']}")
     check_profile(src, config["profile"], config["flags"])
+    # A patch that no longer applies (the tag moved the code) stops the build.
+    for patch in patch_files():
+        run(["git", "apply", "--whitespace=nowarn", str(patch)], cwd=src)
     profile = src.parent / "build-profile.json"
     profile.write_text(json.dumps(config["profile"]))
     run(["uvx", "--from", f"scons=={config['scons']}", "scons", f"-j{os.cpu_count() or 2}", *scons_args(config), f"build_profile={profile}"], cwd=src)

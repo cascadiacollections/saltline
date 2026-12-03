@@ -964,6 +964,27 @@ fills the sky and redraws the ground each frame.
     exact on all three scenes, on the A16 and on desktop radeonsi.
   - Since #201, on the same phone: process time on updated frames 2.19 →
     1.36 ms, on frozen frames 1.14 → 0.81 ms.
+- **The engine's upload, patched (December 2026).** The fixed cost of an
+  upload left after the insets is the engine's:
+  `TextureStorage::_texture_set_data` ends in `glTexImage2D`, which gives
+  the texture new storage on every `texture_2d_update`, so Mali allocated
+  and freed each strip's, inset's and layer's memory every time one went
+  up. `tools/godot_patches/0001` makes an update of an uncompressed 2D
+  texture whose storage already has the image's size, format and mipmap
+  count go through `glTexSubImage2D` (docs/godot-templates.md, "Patches").
+  - *Measured on the A16*, the same game build on the pinned engine and on
+    the patched one, 4 interleaved runs each: strip pass 0.499 → 0.430 ms
+    (runs 0.487 to 0.507 against 0.424 to 0.438); process time on updated
+    frames 1.223 → 1.170 ms (1.197 to 1.243 against 1.149 to 1.190); GL
+    thread instructions per frame 2.48M → 2.33M (2 runs each, ranges
+    apart). Software render, frozen frames (0.76 and 0.75 ms), GL thread
+    cycles and CPU time (26.2% and 26.3% of a core for the GL thread, 53.2%
+    and 53.3% for the app) did not move outside their spread. In one pair
+    of runs the strip pass p95 was 2.09 against 1.63 ms.
+  - GPU check exact on all three scenes on both engines, on the A16. No
+    other GPU has run the patched engine.
+  - racer, which sends its whole frame as one texture every frame, gained
+    more from the same patch: upload 0.400 → 0.263 ms (its NOTES).
 - **Rejected: uploading the overlay as 8-bit palette indices** (PR #200).
   The strip pass timer fell 6%, but GL thread CPU time did not, and it
   needed the sprite art cut to 256 colours, a 256 KB lookup table and an

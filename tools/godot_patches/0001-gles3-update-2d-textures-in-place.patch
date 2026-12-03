@@ -1,0 +1,90 @@
+GLES3: update a 2D texture in place instead of re-specifying it
+
+RenderingServer.texture_2d_update() ends in glTexImage2D, which gives the
+texture new storage on every call. This game updates its frame's strips and
+layers through that call, several a frame, so the driver allocated and
+released each one's memory every time. With this patch an update of an uncompressed
+GL_TEXTURE_2D whose storage already has the image's size, format and mipmap
+count goes through glTexSubImage2D. Anything else (the first upload, a
+compressed image, a layered or cube texture, a texture replaced by another)
+takes the old path.
+
+Against Godot 4.7.2-stable. Measured on a Galaxy A16 (Mali-G57); the numbers
+are in NOTES.md §11.
+
+diff --git a/drivers/gles3/storage/texture_storage.cpp b/drivers/gles3/storage/texture_storage.cpp
+index 83f8e89..41a9b65 100644
+--- a/drivers/gles3/storage/texture_storage.cpp
++++ b/drivers/gles3/storage/texture_storage.cpp
+@@ -1281,7 +1281,7 @@ RID TextureStorage::texture_create_from_native_handle(RSE::TextureType p_type, I
+ }
+ 
+ void TextureStorage::texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer) {
+-	texture_set_data(p_texture, p_image, p_layer);
++	_texture_set_data(p_texture, p_image, p_layer, false, true);
+ 
+ 	Texture *tex = texture_owner.get_or_null(p_texture);
+ 	ERR_FAIL_NULL(tex);
+@@ -1980,7 +1980,7 @@ void TextureStorage::texture_set_data(RID p_texture, const Ref<Image> &p_image,
+ 	_texture_set_data(p_texture, p_image, p_layer, false);
+ }
+ 
+-void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image, int p_layer, bool p_initialize) {
++void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image, int p_layer, bool p_initialize, bool p_update) {
+ 	Texture *texture = texture_owner.get_or_null(p_texture);
+ 
+ 	ERR_FAIL_NULL(texture);
+@@ -2048,6 +2048,17 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
+ 
+ 	int tsize = 0;
+ 
++	// An update of a plain 2D texture whose storage already has this size,
++	// format and mipmap count writes into that storage.
++	const bool in_place = p_update && !compressed && texture->target == GL_TEXTURE_2D && texture->gl_spec_valid && texture->gl_spec_width == w && texture->gl_spec_height == h && texture->gl_spec_internal_format == internal_format && texture->gl_spec_mipmaps == mipmaps;
++	if (texture->target == GL_TEXTURE_2D) {
++		texture->gl_spec_valid = !compressed;
++		texture->gl_spec_width = w;
++		texture->gl_spec_height = h;
++		texture->gl_spec_internal_format = internal_format;
++		texture->gl_spec_mipmaps = mipmaps;
++	}
++
+ 	for (int i = 0; i < mipmaps; i++) {
+ 		int64_t size, ofs;
+ 		img->get_mipmap_offset_and_size(i, ofs, size);
+@@ -2068,6 +2079,8 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
+ 					glTexImage3D(GL_TEXTURE_2D_ARRAY, i, internal_format, w, h, texture->layers, 0, format, type, nullptr);
+ 				}
+ 				glTexSubImage3D(GL_TEXTURE_2D_ARRAY, i, 0, 0, p_layer, w, h, 1, format, type, &read[ofs]);
++			} else if (in_place) {
++				glTexSubImage2D(blit_target, i, 0, 0, w, h, format, type, &read[ofs]);
+ 			} else {
+ 				glTexImage2D(blit_target, i, internal_format, w, h, 0, format, type, &read[ofs]);
+ 			}
+diff --git a/drivers/gles3/storage/texture_storage.h b/drivers/gles3/storage/texture_storage.h
+index 2f98843..ef59505 100644
+--- a/drivers/gles3/storage/texture_storage.h
++++ b/drivers/gles3/storage/texture_storage.h
+@@ -191,6 +191,13 @@ struct Texture {
+ 
+ 	int total_data_size = 0;
+ 
++	// What the last glTexImage2D gave a GL_TEXTURE_2D's storage.
++	bool gl_spec_valid = false;
++	int gl_spec_width = 0;
++	int gl_spec_height = 0;
++	GLenum gl_spec_internal_format = 0;
++	int gl_spec_mipmaps = 0;
++
+ 	bool compressed = false;
+ 
+ 	bool resize_to_po2 = false;
+@@ -478,7 +485,7 @@ private:
+ 	void _render_target_clear_sdf(RenderTarget *rt);
+ 	Rect2i _render_target_get_sdf_rect(const RenderTarget *rt) const;
+ 
+-	void _texture_set_data(RID p_texture, const Ref<Image> &p_image, int p_layer, bool p_initialize);
++	void _texture_set_data(RID p_texture, const Ref<Image> &p_image, int p_layer, bool p_initialize, bool p_update = false);
+ 	void _texture_set_3d_data(RID p_texture, const Vector<Ref<Image>> &p_data, bool p_initialize);
+ 	void _texture_set_swizzle(Texture *p_texture, Image::Format p_real_format);
+ 	Vector<Ref<Image>> _texture_3d_read_framebuffer(Texture *p_texture) const;
