@@ -167,37 +167,37 @@ pub fn frame(
     }
 }
 
-/// [`frame`], for a canvas that keeps the last frame: only the strips
-/// (`strips::rows`) that come out different are cleared and drawn again.
-/// Returns those strips, bit `i` for strip `i`, or `None` when the whole
-/// canvas was drawn (a flat frame, or one the dry pass could not follow).
+/// [`frame`], for a canvas that keeps the last frame: of a frame of play,
+/// only the strips (`strips::rows`) that come out different are cleared
+/// and drawn again. Returns what was found: those strips, or that the
+/// frame was drawn whole (a flat frame).
 ///
-/// The frame is drawn twice: once dry, to hash what each strip would be
-/// given (`Canvas::probe`), then for real within the strips whose hash
+/// A frame of play is drawn twice: once dry, to hash what each strip would
+/// be given (`Canvas::probe`), then for real within the strips whose hash
 /// changed. Drawing a frame twice must therefore draw the same thing
-/// twice: nothing in `cache` may make a second call differ from the first.
+/// twice: nothing in `cache` may make a second call differ from the first
+/// (debug builds check it, `Canvas::kept`). While most strips are changing
+/// (the landing shake), the frame is instead drawn once, whole, and hashed
+/// as it goes.
 pub fn frame_kept(
     g: &Game,
     art: &Art,
     canvas: &mut Canvas,
     buttons: &mut Vec<Button>,
     cache: &mut Cache,
-) -> Option<u16> {
+) -> Probed {
     canvas.probe();
     frame(g, art, canvas, buttons, cache);
-    match canvas.probed() {
-        Probed::Drawn => None,
-        Probed::Lost => {
-            frame(g, art, canvas, buttons, cache);
-            None
-        }
-        Probed::Strips(0) => Some(0),
-        Probed::Strips(mask) => {
+    let probed = canvas.probed();
+    match probed {
+        Probed::Drawn | Probed::Redrawn(_) | Probed::Strips(0) => {}
+        Probed::Lost => frame(g, art, canvas, buttons, cache),
+        Probed::Strips(_) => {
             frame(g, art, canvas, buttons, cache);
             canvas.kept();
-            Some(mask)
         }
     }
+    probed
 }
 
 /// The attract demo's banner (DESIGN §12), on a touchscreen: always on
@@ -2209,6 +2209,7 @@ mod tests {
         let last = [11, 22, 33, 255];
         let art = Art {
             trial_background: Some(Sprite {
+                rows: Default::default(),
                 w: 1281,
                 h: 1,
                 px,
@@ -2239,6 +2240,7 @@ mod tests {
         g.start_trial(1);
         let mut art = Art {
             trial_background: Some(Sprite {
+                rows: Default::default(),
                 w: 2,
                 h: 1,
                 px: vec![10, 20, 30, 255, 1, 2, 3, 0],
@@ -2275,10 +2277,12 @@ mod tests {
         let color = [9, 31, 67, 255];
         let art = Art {
             title_background: Some(Sprite {
+                rows: Default::default(),
                 w: 320,
                 h: 180,
                 px: [201, 202, 203, 255].repeat(320 * 180),
                 detail: Some(Box::new(Sprite {
+                    rows: Default::default(),
                     w: 1280,
                     h: 720,
                     px: color.repeat(1280 * 720),
@@ -3462,6 +3466,7 @@ mod tests {
     fn a_flipped_blit_is_the_blit_reflected() {
         // Three columns, the middle one transparent.
         let sprite = Sprite {
+            rows: Default::default(),
             w: 3,
             h: 1,
             px: vec![1, 2, 3, 255, 0, 0, 0, 0, 7, 8, 9, 255],
