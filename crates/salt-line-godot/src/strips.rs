@@ -26,7 +26,11 @@
 //! and the viewport stretch scales the finished viewport, so they meet with
 //! no seam.
 //!
-//! Every row is drawn from exactly one texture: a shown strip's rows from the
+//! A strip that changes in only a few columns (a shell in flight) sends an
+//! *inset* instead, a texture a few columns wide drawn over it: see
+//! [`Layers`].
+//!
+//! Every row is drawn from exactly one base texture: a shown strip's rows from the
 //! strip, the rest from the whole-frame texture ([`Layers::whole_rows`]). The
 //! frame can be transparent in places (the layered frame, `backdrop`), and a
 //! transparent pixel of a strip drawn over the whole-frame texture would let
@@ -115,19 +119,34 @@ pub fn tile_columns(w: i32, t: usize) -> (i32, i32) {
     (t * w / n, (t + 1) * w / n)
 }
 
+/// The tile column `x` (within the frame) of a frame `w` pixels wide is in.
+fn tile_of(w: i32, x: i32) -> usize {
+    let mut t = (x as i64 * TILES as i64 / w as i64) as usize;
+    while x >= tile_columns(w, t).1 {
+        t += 1;
+    }
+    t
+}
+
 /// Which column tiles of `rows` (RGBA8, `w` pixels a row) hold a pixel that
-/// is not transparent, bit `t` for tile `t`.
-fn opaque_tiles(rows: &[u8], w: i32) -> u32 {
+/// is not transparent, bit `t` for tile `t`. `written(r)` must bound row
+/// `r` of them (as for [`Shadow::take_if_changed`]): only the columns it
+/// names are read, the rest being transparent. On a Galaxy A16 reading all
+/// of each changed strip was 5% of the GL thread.
+fn opaque_tiles(rows: &[u8], w: i32, written: impl Fn(usize) -> Written) -> u32 {
     let mut mask = 0u32;
-    for row in rows.chunks_exact(w as usize * 4) {
+    for (r, row) in rows.chunks_exact(w as usize * 4).enumerate() {
         let px = row.as_chunks::<4>().0;
-        for t in 0..TILES {
-            if mask & (1 << t) != 0 {
-                continue;
-            }
-            let (x0, x1) = tile_columns(w, t);
-            if px[x0 as usize..x1 as usize].iter().any(|p| p[3] != 0) {
-                mask |= 1 << t;
+        for (x0, x1) in written(r).runs(w) {
+            for t in tile_of(w, x0)..=tile_of(w, x1 - 1) {
+                if mask & (1 << t) != 0 {
+                    continue;
+                }
+                let (a, b) = tile_columns(w, t);
+                let (a, b) = (a.max(x0), b.min(x1));
+                if a < b && px[a as usize..b as usize].iter().any(|p| p[3] != 0) {
+                    mask |= 1 << t;
+                }
             }
         }
         if mask == u32::MAX {
@@ -170,7 +189,11 @@ impl Shadow {
         let stride = w as usize * 4;
         self.tiles = std::array::from_fn(|i| {
             let (y0, y1) = rows(h, i);
-            opaque_tiles(&bytes[y0 as usize * stride..y1 as usize * stride], w)
+            opaque_tiles(
+                &bytes[y0 as usize * stride..y1 as usize * stride],
+                w,
+                |_| Written::all(w),
+            )
         });
     }
 
@@ -192,60 +215,104 @@ impl Shadow {
         self.tiles
     }
 
-    /// Whether strip `i` of `frame` differs from what was last uploaded. If
-    /// it does, the shadow takes the new rows, as the caller is about to
-    /// upload them. `frame` must be the size the shadow [`fits`](Self::fits),
-    /// and `written(y)` must bound row `y` of it: every pixel outside those
-    /// columns transparent black (`Canvas::written`, made for rows `w` wide;
-    /// `Written::all(w)` always does).
+    /// Whether strip `i` of `frame` differs from what was last uploaded:
+    /// [`take_changed`](Self::take_changed), without the columns.
     pub fn take_if_changed(
         &mut self,
         frame: &[u8],
         i: usize,
         written: impl Fn(i32) -> Written,
     ) -> bool {
+        self.take_changed(frame, i, written).is_some()
+    }
+
+    /// The columns `x0..x1` within which strip `i` of `frame` differs from
+    /// what was last uploaded: every pixel of the strip outside them is as
+    /// it was. `None` if none differs. If any does, the shadow takes the new
+    /// rows, as the caller is about to upload them. `frame` must be the size
+    /// the shadow [`fits`](Self::fits), and `written(y)` must bound row `y`
+    /// of it: every pixel outside those columns transparent black
+    /// (`Canvas::written`, made for rows `w` wide; `Written::all(w)` always
+    /// does).
+    pub fn take_changed(
+        &mut self,
+        frame: &[u8],
+        i: usize,
+        written: impl Fn(i32) -> Written,
+    ) -> Option<(i32, i32)> {
         let (w, stride) = (self.w, self.w as usize * 4);
         let (y0, y1) = rows(self.h, i);
-        let spans = |y: i32, cols: Written| {
-            cols.runs(w).map(move |(x0, x1)| {
-                y as usize * stride + x0 as usize * 4..y as usize * stride + x1 as usize * 4
-            })
-        };
-        let changed = (y0..y1).any(|y| {
-            spans(y, written(y).union(self.cols[y as usize]))
-                .any(|r| frame[r.clone()] != self.bytes[r])
-        });
+        let (mut c0, mut c1) = (w, 0);
         for y in y0..y1 {
             let now = written(y);
-            if changed {
-                // Outside the union both rows are transparent black, so
-                // copying it makes the rows equal.
-                for r in spans(y, now.union(self.cols[y as usize])) {
-                    self.bytes[r.clone()].copy_from_slice(&frame[r]);
+            let row = y as usize * stride;
+            // Outside the union both rows are transparent black.
+            for (x0, x1) in now.union(self.cols[y as usize]).runs(w) {
+                let r = row + x0 as usize * 4..row + x1 as usize * 4;
+                let (new, old) = (&frame[r.clone()], &mut self.bytes[r]);
+                if new == old {
+                    continue;
                 }
+                let (new_px, old_px) = (new.as_chunks::<4>().0, old.as_chunks::<4>().0);
+                let differs = |(a, b): (&[u8; 4], &[u8; 4])| a != b;
+                let first = new_px.iter().zip(old_px).position(differs).unwrap_or(0);
+                let last = new_px.iter().zip(old_px).rposition(differs).unwrap_or(0);
+                c0 = c0.min(x0 + first as i32);
+                c1 = c1.max(x0 + last as i32 + 1);
+                old.copy_from_slice(new);
             }
             // Equal or now copied, the row held is the frame's, which
             // `written` bounds.
             self.cols[y as usize] = now;
         }
-        if changed {
-            let range = y0 as usize * stride..y1 as usize * stride;
-            self.tiles[i] = opaque_tiles(&frame[range], self.w);
+        if c1 <= c0 {
+            return None;
         }
-        changed
+        let range = y0 as usize * stride..y1 as usize * stride;
+        let tiles = opaque_tiles(&frame[range], w, |r| self.cols[y0 as usize + r]);
+        self.tiles[i] = tiles;
+        Some((c0, c1))
     }
 }
 
-/// Which textures hold what is on screen: the whole-frame texture, with
-/// some strips drawn over it.
+/// How wide a strip's inset is in a frame `w` pixels wide: an eighth of
+/// it, but no narrower than 64 pixels (nor wider than the frame).
 ///
-/// The rule that keeps the screen right: a strip is shown exactly when its
-/// rows changed after the last whole-frame upload. A hidden strip's rows are
-/// therefore still what the whole-frame texture holds, and a shown strip
-/// holds its own latest rows.
+/// On a phone a shell in flight changes about 16 columns of a 1560-wide
+/// strip a frame, and the whole strip (375 KB) was sent for it; an inset
+/// there is 47 KB.
+pub fn inset_w(w: i32) -> i32 {
+    (w / 8).max(64).min(w)
+}
+
+/// Which textures hold what is on screen: the whole-frame texture, with
+/// some strips drawn over it, and over either a strip's inset.
+///
+/// The rules that keep the screen right. A strip's *base* is its own
+/// texture if it is shown, and its rows of the whole-frame texture if not;
+/// a strip is shown exactly when it was uploaded after the last whole-frame
+/// upload. A strip may also have an *inset*: a texture a few columns wide
+/// ([`inset_w`]), drawn over the base at the columns it was last uploaded
+/// from. Every pixel of a strip that changed after its base was uploaded
+/// lies within its inset's columns, so the base outside them and the inset
+/// within them are together the strip's latest rows. A change that does
+/// not fit sends the strip (or the whole frame) and drops the inset.
 #[derive(Default)]
 pub struct Layers {
     shown: [bool; STRIPS],
+    /// The first column of each strip's inset, if it has one.
+    inset: [Option<i32>; STRIPS],
+}
+
+/// What to send of one strip, from [`Layers::plan`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Up {
+    /// Nothing: it did not change.
+    No,
+    /// The strip's own texture; it is now shown, without an inset.
+    Strip,
+    /// The strip's inset, from these columns on.
+    Inset(i32),
 }
 
 /// What to upload this frame, from [`Layers::plan`].
@@ -255,14 +322,19 @@ pub enum Plan {
     Nothing,
     /// Update the whole-frame texture; every strip is now hidden.
     Whole,
-    /// Update these strips; each is now shown.
-    Strips([bool; STRIPS]),
+    /// Update these strips or their insets.
+    Strips([Up; STRIPS]),
 }
 
 impl Layers {
-    /// Whether strip `i` is drawn over the whole-frame texture.
+    /// Whether strip `i`'s own texture is drawn over the whole-frame one.
     pub fn shown(&self, i: usize) -> bool {
         self.shown[i]
+    }
+
+    /// The first column of strip `i`'s inset, if one is drawn over it.
+    pub fn inset(&self, i: usize) -> Option<i32> {
+        self.inset[i]
     }
 
     /// The rows `[start, end)` to draw from the whole-frame texture, in runs:
@@ -283,27 +355,52 @@ impl Layers {
 
     /// Start over: the whole-frame texture holds the frame, no strip shown.
     pub fn reset(&mut self) {
-        self.shown = [false; STRIPS];
+        *self = Layers::default();
     }
 
-    /// Decide this frame's uploads from which strips changed, and note what
-    /// will then be shown. The second value is whether the set of shown
-    /// strips changed, so the node must draw again.
-    pub fn plan(&mut self, changed: [bool; STRIPS]) -> (Plan, bool) {
-        let n = changed.iter().filter(|&&c| c).count();
-        let before = self.shown;
+    /// Decide this frame's uploads from the columns each strip changed in
+    /// ([`Shadow::take_changed`]) in a frame `w` pixels wide, and note what
+    /// will then be shown. The second value is whether what is drawn from
+    /// where changed, so the node must draw again.
+    pub fn plan(&mut self, changed: [Option<(i32, i32)>; STRIPS], w: i32) -> (Plan, bool) {
+        let n = changed.iter().flatten().count();
+        let before = (self.shown, self.inset);
         let plan = if n == 0 {
             Plan::Nothing
         } else if n > WHOLE_ABOVE {
-            self.shown = [false; STRIPS];
+            self.reset();
             Plan::Whole
         } else {
-            for (shown, &c) in self.shown.iter_mut().zip(&changed) {
-                *shown |= c;
+            let iw = inset_w(w);
+            let mut ups = [Up::No; STRIPS];
+            for (i, columns) in changed.iter().enumerate() {
+                let Some((x0, x1)) = *columns else {
+                    continue;
+                };
+                ups[i] = match self.inset[i] {
+                    // Within the inset it has: the base is still right
+                    // everywhere else.
+                    Some(x) if x <= x0 && x1 <= x + iw => Up::Inset(x),
+                    // No inset: the base is right everywhere but here, so
+                    // one about the change makes the strip whole. (An inset
+                    // as wide as the frame would be the strip, uploaded
+                    // without hiding the base.)
+                    None if x1 - x0 <= iw && iw < w => {
+                        let x = (x0 - (iw - (x1 - x0)) / 2).clamp(0, w - iw);
+                        self.inset[i] = Some(x);
+                        Up::Inset(x)
+                    }
+                    // Too wide, or outside the inset: the base itself.
+                    _ => {
+                        self.shown[i] = true;
+                        self.inset[i] = None;
+                        Up::Strip
+                    }
+                };
             }
-            Plan::Strips(changed)
+            Plan::Strips(ups)
         };
-        (plan, self.shown != before)
+        (plan, (self.shown, self.inset) != before)
     }
 }
 
@@ -333,46 +430,95 @@ mod tests {
         }));
     }
 
-    /// Model the screen with a version number per strip and check, over
-    /// many random frames, that what is drawn always matches the frame.
+    /// Model the screen with a version number per column of each strip and
+    /// check, over many random frames, that what is drawn always matches the
+    /// frame: from the whole-frame texture, a strip's own, or its inset.
     #[test]
     fn the_screen_always_shows_the_latest_frame() {
+        const W: usize = 640;
+        let iw = inset_w(W as i32) as usize;
+        assert!(iw < W, "the test must exercise insets");
         let mut layers = Layers::default();
-        let mut frame = [0u32; STRIPS]; // the version of each strip's rows
-        let mut whole = frame; // what the whole-frame texture holds
-        let mut strip = frame; // what each strip texture holds
+        let mut frame = vec![[0u32; W]; STRIPS]; // the version of each column
+        let mut whole = frame.clone(); // what the whole-frame texture holds
+        let mut strip = frame.clone(); // what each strip texture holds
+        let mut inset = vec![vec![0u32; iw]; STRIPS]; // and each inset
         let mut seed = 0x2545_f491_4f6c_dd1du64;
-        let mut wholes = 0;
-        for step in 0..5000 {
+        let mut next = move || {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
+            seed
+        };
+        let (mut wholes, mut strips_up, mut insets_up) = (0, 0, 0);
+        for step in 0..20000 {
+            let r = next();
             // Mostly a few strips, sometimes all of them (a pan).
-            let pan = seed.is_multiple_of(10);
-            let mut changed = [false; STRIPS];
+            let pan = r.is_multiple_of(25);
+            let mut changed = [None; STRIPS];
             for (i, c) in changed.iter_mut().enumerate() {
-                *c = pan || (seed >> (i + 8)).is_multiple_of(7);
-                if *c {
-                    frame[i] += 1;
+                if !(pan || (r >> (i + 8)).is_multiple_of(9)) {
+                    continue;
                 }
+                // Mostly a few columns near where the last change was (a
+                // shell in flight), sometimes anywhere, sometimes wide.
+                let q = next();
+                let width = match q % 10 {
+                    0 => 1 + (q >> 8) as usize % W,
+                    _ => 1 + (q >> 8) as usize % 24,
+                };
+                let x0 = match (q >> 4) % 4 {
+                    0 => (q >> 32) as usize % (W - width + 1),
+                    _ => ((step * 5 + i * 40) % W).min(W - width),
+                };
+                for v in &mut frame[i][x0..x0 + width] {
+                    *v += 1;
+                }
+                *c = Some((x0 as i32, (x0 + width) as i32));
             }
-            match layers.plan(changed).0 {
+            match layers.plan(changed, W as i32).0 {
                 Plan::Nothing => {}
                 Plan::Whole => {
-                    whole = frame;
+                    whole.clone_from(&frame);
                     wholes += 1;
                 }
-                Plan::Strips(up) => {
-                    for i in (0..STRIPS).filter(|&i| up[i]) {
-                        strip[i] = frame[i];
+                Plan::Strips(ups) => {
+                    for (i, up) in ups.into_iter().enumerate() {
+                        match up {
+                            Up::No => assert!(changed[i].is_none(), "step {step}"),
+                            Up::Strip => {
+                                strip[i] = frame[i];
+                                strips_up += 1;
+                            }
+                            Up::Inset(x) => {
+                                let x = x as usize;
+                                inset[i].copy_from_slice(&frame[i][x..x + iw]);
+                                insets_up += 1;
+                            }
+                        }
                     }
                 }
             }
             for i in 0..STRIPS {
-                let drawn = if layers.shown(i) { strip[i] } else { whole[i] };
-                assert_eq!(drawn, frame[i], "step {step}: strip {i} is stale");
+                let base = if layers.shown(i) {
+                    &strip[i]
+                } else {
+                    &whole[i]
+                };
+                for x in 0..W {
+                    let drawn = match layers.inset(i) {
+                        Some(x0) if (x0 as usize..x0 as usize + iw).contains(&x) => {
+                            inset[i][x - x0 as usize]
+                        }
+                        _ => base[x],
+                    };
+                    assert_eq!(
+                        drawn, frame[i][x],
+                        "step {step}: strip {i} column {x} is stale"
+                    );
+                }
             }
-            // And each row comes from one texture only: the whole frame's
+            // And each row comes from one base only: the whole frame's
             // under a hidden strip, the strip's own under a shown one.
             let h = 180;
             let mut from = vec![0; h as usize];
@@ -386,18 +532,24 @@ mod tests {
             assert!(from.iter().all(|&n| n == 1), "step {step}: {from:?}");
         }
         assert!(wholes > 0, "the test must exercise whole-frame uploads");
+        assert!(strips_up > 0, "and strip uploads");
+        assert!(
+            insets_up > strips_up,
+            "and mostly insets: {insets_up} to {strips_up}"
+        );
     }
 
     #[test]
     fn the_whole_frame_is_drawn_in_runs_around_shown_strips() {
         let mut layers = Layers::default();
         assert_eq!(layers.whole_rows(180), [(0, 180)]);
-        let mut some = [false; STRIPS];
-        some[0] = true;
-        some[5] = true;
-        layers.plan(some);
+        // Changed right across, so the strips themselves go up.
+        let mut some = [None; STRIPS];
+        some[0] = Some((0, 640));
+        some[5] = Some((0, 640));
+        layers.plan(some, 640);
         assert_eq!(layers.whole_rows(180), [(15, 75), (90, 180)]);
-        layers.plan([true; STRIPS]);
+        layers.plan([Some((0, 640)); STRIPS], 640);
         assert_eq!(
             layers.whole_rows(180),
             [(0, 180)],
@@ -461,25 +613,82 @@ mod tests {
 
     #[test]
     fn a_pan_uploads_once_and_hides_the_strips() {
+        let (w, all) = (640, Some((0, 640)));
         let mut layers = Layers::default();
-        let mut one = [false; STRIPS];
-        one[3] = true;
-        assert_eq!(layers.plan(one), (Plan::Strips(one), true));
+        let mut one = [None; STRIPS];
+        one[3] = all;
+        let mut up = [Up::No; STRIPS];
+        up[3] = Up::Strip;
+        assert_eq!(layers.plan(one, w), (Plan::Strips(up), true));
         assert_eq!(
-            layers.plan(one),
-            (Plan::Strips(one), false),
+            layers.plan(one, w),
+            (Plan::Strips(up), false),
             "already shown"
         );
-        assert_eq!(layers.plan([false; STRIPS]), (Plan::Nothing, false));
-        assert_eq!(layers.plan([true; STRIPS]), (Plan::Whole, true));
+        assert_eq!(layers.plan([None; STRIPS], w), (Plan::Nothing, false));
+        assert_eq!(layers.plan([all; STRIPS], w), (Plan::Whole, true));
         assert!(!layers.shown(3));
-        assert_eq!(layers.plan([true; STRIPS]), (Plan::Whole, false));
+        assert_eq!(layers.plan([all; STRIPS], w), (Plan::Whole, false));
+    }
+
+    #[test]
+    fn a_small_change_goes_up_as_an_inset_until_it_leaves_it() {
+        let w = 640; // insets of 80 columns
+        assert_eq!(inset_w(w), 80);
+        let mut layers = Layers::default();
+        let plan = |layers: &mut Layers, columns| {
+            let mut changed = [None; STRIPS];
+            changed[2] = Some(columns);
+            let (plan, redraw) = layers.plan(changed, w);
+            let Plan::Strips(ups) = plan else {
+                panic!("{plan:?}")
+            };
+            (ups[2], redraw)
+        };
+        // 16 columns change: an inset about them, the base left alone.
+        assert_eq!(plan(&mut layers, (300, 316)), (Up::Inset(268), true));
+        assert!(
+            !layers.shown(2),
+            "the whole-frame texture is still its base"
+        );
+        // Within the inset: the same columns again, nothing drawn anew.
+        assert_eq!(plan(&mut layers, (310, 340)), (Up::Inset(268), false));
+        // Past its edge: the strip itself, and the inset is dropped.
+        assert_eq!(plan(&mut layers, (340, 356)), (Up::Strip, true));
+        assert!(layers.shown(2) && layers.inset(2).is_none());
+        // Then an inset again, over the strip.
+        assert_eq!(plan(&mut layers, (345, 361)), (Up::Inset(313), true));
+        assert!(layers.shown(2));
+        // A change too wide for one sends the strip.
+        assert_eq!(plan(&mut layers, (100, 400)), (Up::Strip, true));
+        // At the frame's edges the inset stays inside it.
+        assert_eq!(plan(&mut layers, (0, 4)), (Up::Inset(0), true));
+        assert_eq!(plan(&mut layers, (630, 640)), (Up::Strip, true));
+        assert_eq!(plan(&mut layers, (630, 640)), (Up::Inset(560), true));
+    }
+
+    #[test]
+    fn take_changed_names_the_columns_that_differ() {
+        let (w, h) = (40, 24);
+        let mut shadow = Shadow::default();
+        let mut f = frame(w, h, 0);
+        shadow.reset(&f, w, h);
+        let all = |_| Written::all(w);
+        assert_eq!(shadow.take_changed(&f, 4, all), None);
+        // Rows 8 and 9 are strip 4: pixels at columns 7 and 30.
+        f[(8 * w as usize + 7) * 4 + 1] = 9;
+        f[(9 * w as usize + 30) * 4 + 3] = 255;
+        assert_eq!(shadow.take_changed(&f, 4, all), Some((7, 31)));
+        assert_eq!(shadow.take_changed(&f, 4, all), None, "taken");
+        f[(9 * w as usize + 30) * 4 + 3] = 0;
+        assert_eq!(shadow.take_changed(&f, 4, all), Some((30, 31)));
     }
 
     proptest::proptest! {
         /// Comparing and copying only within the frame's and the shadow's
         /// written columns finds exactly the strips a whole comparison
-        /// does, and leaves the shadow holding the frame.
+        /// does, names exactly the columns from the first that differs to
+        /// the last, and leaves the shadow holding the frame.
         #[test]
         fn comparing_written_columns_is_comparing_everything(
             frames in proptest::collection::vec(
@@ -502,9 +711,22 @@ mod tests {
                     *c = c.union(Written::span(w, x - 1, x + 2));
                 }
                 for i in 0..STRIPS {
-                    let a = shadow.take_if_changed(&f, i, |y| cols[y as usize]);
-                    let b = whole.take_if_changed(&f, i, |_| Written::all(w));
-                    proptest::prop_assert_eq!(a, b, "strip {}", i);
+                    // The columns that differ from the frame before, by
+                    // looking at every pixel of the strip.
+                    let (y0, y1) = rows(h, i);
+                    let differs = |x: i32| {
+                        (y0..y1).any(|y| {
+                            let at = ((y * w + x) * 4) as usize;
+                            f[at..at + 4] != whole.bytes[at..at + 4]
+                        })
+                    };
+                    let first = (0..w).find(|&x| differs(x));
+                    let last = (0..w).rev().find(|&x| differs(x));
+                    let want = first.zip(last).map(|(a, b)| (a, b + 1));
+                    let a = shadow.take_changed(&f, i, |y| cols[y as usize]);
+                    let b = whole.take_changed(&f, i, |_| Written::all(w));
+                    proptest::prop_assert_eq!(a, want, "strip {} by its written columns", i);
+                    proptest::prop_assert_eq!(b, want, "strip {} whole", i);
                     proptest::prop_assert_eq!(shadow.tiles(i), whole.tiles(i));
                 }
                 proptest::prop_assert!(shadow.bytes == f);

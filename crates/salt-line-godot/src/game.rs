@@ -62,7 +62,8 @@
 //! * **Strip upload.** The frame is shown as one whole-frame texture with
 //!   `strips::STRIPS` horizontal strip textures over it, and only the strips
 //!   whose pixels changed are sent again; when most changed, the whole frame
-//!   is (`upload`; why, in `strips`). Each texture is updated in place
+//!   is, and when a strip changed in only a few columns, just an inset about
+//!   them (`upload`; why, in `strips`). Each texture is updated in place
 //!   without allocating: two byte buffers alternate, so the one being filled
 //!   is never the one the image still holds.
 //! * **Kept strips.** A frame of play is drawn twice (`render::frame_kept`):
@@ -111,7 +112,7 @@ use crate::render::{self, Art, Cache};
 use crate::resume::{self, RUN_LOADING_PATH, RUN_PATH};
 use crate::save;
 use crate::sprites::Sprites;
-use crate::strips::{self, Layers, Plan, Shadow, STRIPS};
+use crate::strips::{self, Layers, Plan, Shadow, Up, STRIPS};
 use crate::touch::Button;
 
 const PALETTE_PATH: &str = "res://art/palette_16.png";
@@ -145,7 +146,10 @@ pub struct SaltLine {
     /// `upload`.
     whole: Option<Layer>,
     strips: Vec<Layer>,
-    /// Which strips are drawn over `whole`.
+    /// Each strip's inset: a few columns of it, drawn over the rest where
+    /// `Layers::inset` says.
+    insets: Vec<Layer>,
+    /// Which strips are drawn over `whole`, and which insets over them.
     layers: Layers,
     /// The frame as on screen, to find the strips that changed.
     shadow: Shadow,
@@ -253,6 +257,7 @@ impl INode2D for SaltLine {
             canvas: Canvas::detailed(320, 180),
             whole: None,
             strips: Vec::new(),
+            insets: Vec::new(),
             layers: Layers::default(),
             shadow: Shadow::default(),
             sky: None,
@@ -659,8 +664,10 @@ impl INode2D for SaltLine {
                 }
             }
         }
-        // Strip by strip, each from one texture only: its own if shown
-        // (`Layers`), else the whole-frame texture. The frame may be
+        // Strip by strip, each column from one texture only: the strip's
+        // inset within the inset's columns, and elsewhere its base, which
+        // is its own texture if shown (`Layers`), else the whole-frame
+        // texture. The frame may be
         // transparent, and a strip must not let the whole-frame texture's
         // older pixels show through it. Layered, only a strip's tiles with
         // anything on them are drawn (`overlay_spans`): every pixel drawn
@@ -691,17 +698,41 @@ impl INode2D for SaltLine {
                 (tex, y0, y1 - y0, y0)
             };
             let (y, h) = (y as f32, h as f32);
+            // The strip's inset, if it has one: its columns come from the
+            // inset's texture, not the base (`strips::Layers`).
+            let inset = self.layers.inset(i).and_then(|x| {
+                let l = self.insets.get(i)?;
+                Some((l.texture.clone(), x, x + l.w))
+            });
             for (t0, t1) in strips::tile_runs(tiles) {
                 let (x0, x1) = (
                     strips::tile_columns(frame_w, t0).0,
                     strips::tile_columns(frame_w, t1 - 1).1,
                 );
-                let (x0, w) = (x0 as f32, (x1 - x0) as f32);
-                self.base_mut().draw_texture_rect_region(
-                    &tex,
-                    Rect2::new(Vector2::new(x0 / s, y / s), Vector2::new(w / s, h / s)),
-                    Rect2::new(Vector2::new(x0, src_y as f32), Vector2::new(w, h)),
-                );
+                // Columns `a..b` of the strip from `tex`, whose column 0 is
+                // the frame's column `tex_x`, at row `tex_y` of it.
+                let mut part = |tex: &Gd<ImageTexture>, a: i32, b: i32, tex_x: i32, tex_y: i32| {
+                    if b <= a {
+                        return;
+                    }
+                    let (x, w) = (a as f32, (b - a) as f32);
+                    self.base_mut().draw_texture_rect_region(
+                        tex,
+                        Rect2::new(Vector2::new(x / s, y / s), Vector2::new(w / s, h / s)),
+                        Rect2::new(
+                            Vector2::new((a - tex_x) as f32, tex_y as f32),
+                            Vector2::new(w, h),
+                        ),
+                    );
+                };
+                match &inset {
+                    Some((inset, i0, i1)) => {
+                        part(&tex, x0, x1.min(*i0), 0, src_y);
+                        part(inset, x0.max(*i0), x1.min(*i1), *i0, 0);
+                        part(&tex, x0.max(*i1), x1, 0, src_y);
+                    }
+                    None => part(&tex, x0, x1, 0, src_y),
+                }
             }
         }
     }
@@ -1658,7 +1689,8 @@ impl SaltLine {
     }
 
     /// Hand the changed parts of the buffer to the GPU without allocating.
-    /// The strips whose rows differ from the screen are uploaded, or, when
+    /// The strips whose rows differ from the screen are uploaded (or, of a
+    /// strip that differs in a few columns, an inset about them), or, when
     /// more than `strips::WHOLE_ABOVE` do, the whole frame is (`Layers`).
     /// Each upload copies the rows into whichever of the layer's two buffers
     /// its image is not holding, the image takes it by reference, and the
@@ -1694,16 +1726,24 @@ impl SaltLine {
             .take_redrawn()
             .unwrap_or(crate::raster::ALL_STRIPS);
         let bytes = self.canvas.bytes();
-        if !self.shadow.fits(w, h) || self.whole.is_none() || self.strips.len() != STRIPS {
+        if !self.shadow.fits(w, h)
+            || self.whole.is_none()
+            || self.strips.len() != STRIPS
+            || self.insets.len() != STRIPS
+        {
             self.whole = Layer::new(bytes, w, 0, h);
-            self.strips = (0..STRIPS)
-                .map(|i| {
-                    let (y0, y1) = strips::rows(h, i);
-                    Layer::new(bytes, w, y0, y1)
-                })
-                .collect::<Option<Vec<_>>>()
-                .unwrap_or_default();
-            if self.whole.is_none() || self.strips.len() != STRIPS {
+            let layers = |x: i32, lw: i32| {
+                (0..STRIPS)
+                    .map(|i| {
+                        let (y0, y1) = strips::rows(h, i);
+                        Layer::window(bytes, w, x, lw, y0, y1)
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default()
+            };
+            self.strips = layers(0, w);
+            self.insets = layers(0, strips::inset_w(w));
+            if self.whole.is_none() || self.strips.len() != STRIPS || self.insets.len() != STRIPS {
                 // Every frame would land back here and rebuild all of them.
                 godot_warn!("salt: could not create the frame textures for a {w}x{h} buffer");
             }
@@ -1719,19 +1759,19 @@ impl SaltLine {
         // transparent too, there is nothing to compare.
         let changed = std::array::from_fn(|i| {
             if redrawn & (1 << i) == 0 {
-                return false;
+                return None;
             }
             let (y0, y1) = strips::rows(h, i);
             if !self.canvas.touched(y0, y1) && self.shadow.empty(i) {
-                return false;
+                return None;
             }
             self.shadow
-                .take_if_changed(bytes, i, |y| self.canvas.written(y))
+                .take_changed(bytes, i, |y| self.canvas.written(y))
         });
-        let (plan, redraw) = self.layers.plan(changed);
+        let (plan, redraw) = self.layers.plan(changed, w);
         #[cfg(feature = "profiling")]
         let (changed_n, whole_n) = (
-            changed.iter().filter(|&&c| c).count() as u64,
+            changed.iter().flatten().count() as u64,
             u64::from(plan == Plan::Whole),
         );
         match plan {
@@ -1741,9 +1781,13 @@ impl SaltLine {
                     whole.update(bytes, w);
                 }
             }
-            Plan::Strips(up) => {
-                for (strip, _) in self.strips.iter_mut().zip(up).filter(|(_, u)| *u) {
-                    strip.update(bytes, w);
+            Plan::Strips(ups) => {
+                for (i, up) in ups.into_iter().enumerate() {
+                    match up {
+                        Up::No => {}
+                        Up::Strip => self.strips[i].update(bytes, w),
+                        Up::Inset(x) => self.insets[i].update_at(bytes, w, x),
+                    }
                 }
             }
         }
@@ -2062,9 +2106,12 @@ enum Kept {
     Failed,
 }
 
-/// Rows `y..y + h` of the frame on the GPU, as an image and the texture
-/// made from it: the whole frame, or one strip of it. See `strips`.
+/// Columns `x..x + w` of rows `y..y + h` of the frame on the GPU, as an
+/// image and the texture made from it: the whole frame, one strip of it, or
+/// a strip's inset. See `strips`.
 struct Layer {
+    x: i32,
+    w: i32,
     y: i32,
     h: i32,
     image: Gd<Image>,
@@ -2077,13 +2124,26 @@ struct Layer {
 impl Layer {
     const FORMAT: godot::classes::image::Format = godot::classes::image::Format::RGBA8;
 
-    /// Rows `y0..y1` of a frame `w` pixels wide, uploaded from `frame`.
-    fn new(frame: &[u8], w: i32, y0: i32, y1: i32) -> Option<Self> {
-        let rows = Self::rows(frame, w, y0, y1);
-        let bufs = [PackedByteArray::from(rows), PackedByteArray::from(rows)];
+    /// Rows `y0..y1` of a frame `frame_w` pixels wide, uploaded from
+    /// `frame`.
+    fn new(frame: &[u8], frame_w: i32, y0: i32, y1: i32) -> Option<Self> {
+        Self::window(frame, frame_w, 0, frame_w, y0, y1)
+    }
+
+    /// Columns `x..x + w` of rows `y0..y1` of a frame `frame_w` pixels
+    /// wide, uploaded from `frame`.
+    fn window(frame: &[u8], frame_w: i32, x: i32, w: i32, y0: i32, y1: i32) -> Option<Self> {
+        let mut rows = vec![0; (w * (y1 - y0) * 4) as usize];
+        Self::copy(&mut rows, frame, frame_w, x, w, y0);
+        let bufs = [
+            PackedByteArray::from(rows.as_slice()),
+            PackedByteArray::from(rows.as_slice()),
+        ];
         let image = Image::create_from_data(w, y1 - y0, false, Self::FORMAT, &bufs[0])?;
         let texture = ImageTexture::create_from_image(&image)?;
         Some(Self {
+            x,
+            w,
             y: y0,
             h: y1 - y0,
             image,
@@ -2093,19 +2153,37 @@ impl Layer {
         })
     }
 
-    /// Send this layer's rows of `frame` to its texture.
-    fn update(&mut self, frame: &[u8], w: i32) {
+    /// Send this layer's part of `frame` to its texture.
+    fn update(&mut self, frame: &[u8], frame_w: i32) {
+        self.update_at(frame, frame_w, self.x);
+    }
+
+    /// Send this layer's rows of `frame`, from column `x` on, to its
+    /// texture: an inset moves to where its strip is changing.
+    fn update_at(&mut self, frame: &[u8], frame_w: i32, x: i32) {
+        self.x = x;
         let buf = &mut self.bufs[self.flip];
-        buf.as_mut_slice()
-            .copy_from_slice(Self::rows(frame, w, self.y, self.y + self.h));
-        self.image.set_data(w, self.h, false, Self::FORMAT, buf);
+        Self::copy(buf.as_mut_slice(), frame, frame_w, x, self.w, self.y);
+        self.image
+            .set_data(self.w, self.h, false, Self::FORMAT, buf);
         self.flip ^= 1;
         self.texture.update(&self.image);
     }
 
-    fn rows(frame: &[u8], w: i32, y0: i32, y1: i32) -> &[u8] {
-        let stride = w as usize * 4;
-        &frame[y0 as usize * stride..y1 as usize * stride]
+    /// Fill `rows` (whole rows of `w` pixels) from columns `x..x + w` of
+    /// `frame`, a frame `frame_w` pixels wide, starting at its row `y`.
+    fn copy(rows: &mut [u8], frame: &[u8], frame_w: i32, x: i32, w: i32, y: i32) {
+        let stride = frame_w as usize * 4;
+        let from = y as usize * stride;
+        if w == frame_w {
+            rows.copy_from_slice(&frame[from..from + rows.len()]);
+            return;
+        }
+        let n = w as usize * 4;
+        for (r, row) in rows.chunks_exact_mut(n).enumerate() {
+            let at = from + r * stride + x as usize * 4;
+            row.copy_from_slice(&frame[at..at + n]);
+        }
     }
 }
 
