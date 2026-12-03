@@ -625,7 +625,9 @@ impl Canvas {
         let pass = self.writing();
         if pass.folds() {
             self.fold_rows(FILLED, py0, py1, &[pair(px0, px1), colour(c)]);
-            if c[3] != 0 {
+            // Anything but transparent black: the punch erases whatever
+            // is not, whatever its alpha (as `put_detail` notes).
+            if c != [0, 0, 0, 0] {
                 self.note_opaque_display_rect(px0, px1, py0, py1);
             }
         }
