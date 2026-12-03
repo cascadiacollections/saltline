@@ -930,10 +930,13 @@ fills the sky and redraws the ground each frame.
     read every pixel of it; it now reads only the columns marked written
     (5% of the GL thread).
   - *Measured on the A16*, 4 interleaved runs a build, against main at
-    #205, no range overlapping: strip pass 0.86 → 0.56 ms (p50 0.65 →
-    0.24); process time on updated frames 1.63 → 1.36 ms, p95 4.32 →
-    3.78 ms; GL thread instructions per frame 3.06M → 2.57M, cycles 2.46M
-    → 2.23M (those overlap), CPU time 28.1% → 27.0% of a core. Frozen
+    #205: strip pass 0.86 → 0.56 ms (p50 0.66 → 0.24); process time on
+    updated frames 1.63 → 1.36 ms, p95 4.32 → 3.78 ms; GL thread
+    instructions per frame 3.06M → 2.57M; CPU time 28.1% → 27.0% of a
+    core. None of those ranges overlap. Cycles per frame 2.46M → 2.23M,
+    whose ranges do. Bytes sent a frame were not re-measured: an inset is
+    still 47 KB for a change of a few KB, and a change that leaves it
+    costs a strip. Frozen
     frames unchanged (0.82 and 0.81 ms). Software render read 0.58 →
     0.61 ms, which nothing here should move; not explained. GPU check
     exact on all three scenes, on the A16 and on desktop radeonsi.

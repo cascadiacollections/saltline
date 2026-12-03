@@ -279,8 +279,8 @@ impl Shadow {
 /// it, but no narrower than 64 pixels (nor wider than the frame).
 ///
 /// On a phone a shell in flight changes about 16 columns of a 1560-wide
-/// strip a frame: sending the whole strip for it was nine tenths of the
-/// bytes uploaded in play.
+/// strip a frame, and the whole strip (375 KB) was sent for it; an inset
+/// there is 47 KB.
 pub fn inset_w(w: i32) -> i32 {
     (w / 8).max(64).min(w)
 }
@@ -687,7 +687,8 @@ mod tests {
     proptest::proptest! {
         /// Comparing and copying only within the frame's and the shadow's
         /// written columns finds exactly the strips a whole comparison
-        /// does, and leaves the shadow holding the frame.
+        /// does, names exactly the columns from the first that differs to
+        /// the last, and leaves the shadow holding the frame.
         #[test]
         fn comparing_written_columns_is_comparing_everything(
             frames in proptest::collection::vec(
@@ -710,9 +711,22 @@ mod tests {
                     *c = c.union(Written::span(w, x - 1, x + 2));
                 }
                 for i in 0..STRIPS {
-                    let a = shadow.take_if_changed(&f, i, |y| cols[y as usize]);
-                    let b = whole.take_if_changed(&f, i, |_| Written::all(w));
-                    proptest::prop_assert_eq!(a, b, "strip {}", i);
+                    // The columns that differ from the frame before, by
+                    // looking at every pixel of the strip.
+                    let (y0, y1) = rows(h, i);
+                    let differs = |x: i32| {
+                        (y0..y1).any(|y| {
+                            let at = ((y * w + x) * 4) as usize;
+                            f[at..at + 4] != whole.bytes[at..at + 4]
+                        })
+                    };
+                    let first = (0..w).find(|&x| differs(x));
+                    let last = (0..w).rev().find(|&x| differs(x));
+                    let want = first.zip(last).map(|(a, b)| (a, b + 1));
+                    let a = shadow.take_changed(&f, i, |y| cols[y as usize]);
+                    let b = whole.take_changed(&f, i, |_| Written::all(w));
+                    proptest::prop_assert_eq!(a, want, "strip {} by its written columns", i);
+                    proptest::prop_assert_eq!(b, want, "strip {} whole", i);
                     proptest::prop_assert_eq!(shadow.tiles(i), whole.tiles(i));
                 }
                 proptest::prop_assert!(shadow.bytes == f);

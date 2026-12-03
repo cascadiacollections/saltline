@@ -149,7 +149,7 @@ pub struct SaltLine {
     /// Each strip's inset: a few columns of it, drawn over the rest where
     /// `Layers::inset` says.
     insets: Vec<Layer>,
-    /// Which strips are drawn over `whole`.
+    /// Which strips are drawn over `whole`, and which insets over them.
     layers: Layers,
     /// The frame as on screen, to find the strips that changed.
     shadow: Shadow,
@@ -664,8 +664,10 @@ impl INode2D for SaltLine {
                 }
             }
         }
-        // Strip by strip, each from one texture only: its own if shown
-        // (`Layers`), else the whole-frame texture. The frame may be
+        // Strip by strip, each column from one texture only: the strip's
+        // inset within the inset's columns, and elsewhere its base, which
+        // is its own texture if shown (`Layers`), else the whole-frame
+        // texture. The frame may be
         // transparent, and a strip must not let the whole-frame texture's
         // older pixels show through it. Layered, only a strip's tiles with
         // anything on them are drawn (`overlay_spans`): every pixel drawn
@@ -1687,7 +1689,8 @@ impl SaltLine {
     }
 
     /// Hand the changed parts of the buffer to the GPU without allocating.
-    /// The strips whose rows differ from the screen are uploaded, or, when
+    /// The strips whose rows differ from the screen are uploaded (or, of a
+    /// strip that differs in a few columns, an inset about them), or, when
     /// more than `strips::WHOLE_ABOVE` do, the whole frame is (`Layers`).
     /// Each upload copies the rows into whichever of the layer's two buffers
     /// its image is not holding, the image takes it by reference, and the
