@@ -314,21 +314,32 @@ pub struct GpuCheck {
     destination: Option<Rect2>,
 }
 
+/// How far from a texel edge, in pixels, a pixel centre still counts as on
+/// it. A GPU places a texture coordinate to its own precision, not to an
+/// f64's: on a Galaxy S24 (Adreno 750) a centre 0.0012 of a pixel past an
+/// edge drew the texel before it. A sixteenth of the 1/16 of a pixel GLES
+/// requires of a rasteriser's sub-pixel grid covers that three times over.
+const EDGE: f64 = 1.0 / 256.0;
+
 /// The texel a viewport pixel centre `offset` pixels into a destination
 /// `size` wide falls in, of a texture `n` texels wide, and whether it sits
-/// on an edge between two texels (to 1e-4 of a texel), where each draw's
+/// on an edge between two texels (to `EDGE` of a pixel), where each draw's
 /// rounding may go either way.
 ///
-/// Skipping ties loses no texel: at any scale of at least one pixel per
-/// texel, centres are less than a texel apart, so every texel holds a centre
-/// that is not on its edge, and the check still compares every texel of the
-/// frame (the test below holds this at the ratios the game meets).
+/// Skipping ties loses no texel at a scale of `1 + 2 * EDGE` pixels per
+/// texel or more: a texel is then wide enough that the pixel between its
+/// two edge bands holds a centre, so the check still compares every texel
+/// of the frame (the test below holds this at the ratios the game meets).
+/// Between that and one pixel per texel a few texels in a row can go
+/// uncompared; no screen the game has met scales it by so little.
 fn texel(offset: f64, n: i32, size: f64) -> (i32, bool) {
-    let t = offset * n as f64 / size;
+    let per_pixel = n as f64 / size;
+    let t = offset * per_pixel;
     let i = t.floor();
-    // Within 1e-4 of the edge before or the edge after (a centre a hair
-    // short of a whole number, as fractional transforms give).
-    let tie = (t - i < 1e-4 && i >= 1.0) || (i + 1.0 - t < 1e-4 && i + 1.0 < n as f64);
+    // Within `EDGE` of a pixel of the edge before or the edge after (a
+    // centre a hair short of a whole number, as fractional transforms give).
+    let near = EDGE * per_pixel;
+    let tie = (t - i < near && i >= 1.0) || (i + 1.0 - t < near && i + 1.0 < n as f64);
     ((i as i32).clamp(0, n - 1), tie)
 }
 
@@ -498,8 +509,9 @@ mod tests {
             (720, 1080.0),
             (1280, 1920.0),
             (1280, 2560.0),
-            (1280, 1281.0),
+            (1280, 1291.0),
             (720, 2399.0),
+            (1492, 2232.2764),
         ] {
             let mut seen = vec![false; n as usize];
             let mut ties = 0;
@@ -519,6 +531,10 @@ mod tests {
         }
         // A centre a hair short of an edge is a tie too.
         assert!(texel(575.99996 * 2370.0 / 1280.0, 1280, 2370.0).1);
+        // and so is the one the S24 drew from the texel before: pixel 390 of
+        // a 1492-texel frame drawn 2232.2764 wide from x = 107.723785 is
+        // 189.0008 texels in.
+        assert_eq!(texel(390.5 - 107.723785, 1492, 2232.2764), (189, true));
     }
 
     #[test]
