@@ -1238,3 +1238,36 @@ fn an_undo_after_a_save_keeps_the_slot_save_offers() {
         "SAVE offers the slot the map is saved in: {rows:?}"
     );
 }
+
+/// Hunt 2026-12-03, BUG 2. DISCARD MAP keeps the draft's file while its
+/// UNDO is offered, and `leave_editor` clears it. PASTE A CODE with a
+/// one-gun code leaves the editor another way (`paste` starts the custom
+/// challenge straight from `Mode::Editor`), so the file is never cleared:
+/// close the game after the challenge and the next launch opens the editor
+/// on the map that was discarded.
+#[test]
+fn a_discarded_map_stays_discarded_when_a_pasted_challenge_leaves_the_editor() {
+    let (mut g, mut node) = blank();
+    node.drag(
+        &mut g,
+        (150.0, above_ground(0.0)),
+        &[(150.0, above_ground(20.0))],
+    );
+    assert!(node.draft.is_some(), "the draft is on disk");
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Discard);
+    assert!(g.editor.ed.is_none());
+    // A friend's one-gun challenge code, pasted on the start page.
+    node.clipboard = salt_line_sim::challenge::layout(salt_line_sim::challenge::ALL[0])
+        .to_code()
+        .unwrap();
+    node.row(&mut g, RowAct::Paste);
+    assert_eq!(g.mode, Mode::Playing, "the challenge started");
+    assert!(g.play.custom_challenge.is_some());
+    // Out of the editor, the discard's UNDO is gone with it; so must the
+    // file be, or a launch brings the discarded map back.
+    node.frames(&mut g, 30);
+    let fx = g.closing(&[]);
+    node.apply(&mut g, fx);
+    assert_eq!(node.draft, None, "the discarded map is still on disk");
+}

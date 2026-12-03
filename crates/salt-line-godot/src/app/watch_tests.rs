@@ -1347,3 +1347,25 @@ fn a_pasted_match_on_a_map_plays_through_to_its_recorded_end() {
     press(&mut g, Key::Escape);
     assert_eq!(g.mode, Mode::Replays);
 }
+
+/// A paused watch is a still picture, a shell in the air or not.
+#[test]
+fn a_paused_watch_with_a_shell_in_the_air_is_still() {
+    let (mut g, _, _) = finished(9);
+    press(&mut g, Key::W);
+    let mut n = 0;
+    while g.play.anim.is_none() && n < 5000 {
+        g.tick(1.0 / 60.0, &idle());
+        n += 1;
+    }
+    assert!(g.play.anim.is_some());
+    press(&mut g, Key::Enter);
+    assert!(g.watch.as_ref().unwrap().paused);
+    let t = g.play.anim.as_ref().unwrap().t;
+    for _ in 0..60 {
+        g.tick(0.1, &idle());
+    }
+    assert_eq!(g.play.anim.as_ref().unwrap().t, t);
+    assert_eq!(g.status_time, 0.0);
+    assert!(!g.busy(), "a paused watch still draws every frame");
+}

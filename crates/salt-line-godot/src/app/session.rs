@@ -346,6 +346,29 @@ impl Game {
             self.finish_run();
             return;
         }
+        // So is one left during the clear of this edition's last screen: the
+        // clear, played out, would have ended and scored it.
+        let plain = self.play.challenge.is_none() && self.play.custom_challenge.is_none();
+        // The clear is resolved on a copy first: how many screens it counts
+        // is the run's business (a supply screen walked through counts too).
+        let resolved = self
+            .play
+            .run
+            .as_ref()
+            .filter(|r| plain && self.tier.is_shareware() && r.phase == Phase::Cleared)
+            .map(|r| {
+                let mut r = r.clone();
+                r.resolve_clear();
+                r
+            })
+            .filter(|r| self.tier.run_capped(r.screens_cleared));
+        if let Some(run) = resolved {
+            self.play.anim = None;
+            self.play.clear_hold = 0.0;
+            self.play.run = Some(run);
+            self.finish_run();
+            return;
+        }
         if !self.run_file.run_persist {
             return;
         }
@@ -398,6 +421,17 @@ impl Game {
         self.play(Sound::Ui);
         // Buffer size for the loadout.
         self.after_screen_change();
+        let capped = self
+            .play
+            .run
+            .as_ref()
+            .is_some_and(|r| self.tier.run_capped(r.screens_cleared));
+        if capped {
+            // Left during the clear of the edition's last screen: it ends
+            // here, as it would have had the clear played out.
+            self.finish_run();
+            return;
+        }
         self.note(format!(
             "SCREEN {}  SEED {}",
             screen + 1,

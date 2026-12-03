@@ -415,12 +415,18 @@ impl Game {
             self.note("MAPS FILE IS DAMAGED - NOT WRITTEN".into());
             return;
         }
-        let Some(slot) = self.layouts.slots.free() else {
-            self.note("NO OPEN MAP SLOTS".into());
-            return;
-        };
         let Some(code) = layout.to_code().ok() else {
             self.note("CHALLENGE MAP CANNOT BE SAVED".into());
+            return;
+        };
+        let held = (1..=crate::layouts_file::MAX_SLOTS)
+            .find(|s| self.layouts.slots.get(*s).is_some_and(|e| e.code == code));
+        if let Some(slot) = held {
+            self.note(format!("ALREADY SAVED IN SLOT {slot}"));
+            return;
+        }
+        let Some(slot) = self.layouts.slots.free() else {
+            self.note("NO OPEN MAP SLOTS".into());
             return;
         };
         let mut slots = self.layouts.slots.clone();
