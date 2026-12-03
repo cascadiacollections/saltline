@@ -1416,7 +1416,11 @@ impl Game {
     /// what only it can see: a stick or key held. Feeds `frame::Redraw::due`,
     /// the other half of the dirty-flag redraw.
     pub fn busy(&self) -> bool {
-        self.play.anim.is_some()
+        // A shell in the air or a clear held moves only while the run is
+        // played or watched; paused, or left for the title, it is still.
+        let run_moving = (self.play.anim.is_some() || self.play.clear_hold > 0.0)
+            && (self.mode == Mode::Playing || self.watch.is_some() || self.demo.is_some());
+        run_moving
             || self.versus.live.as_ref().is_some_and(|v| {
                 // The AI's barrel swings to its aim; its plate and the
                 // player's are still, and redraw when they move on.
@@ -1424,7 +1428,6 @@ impl Game {
                     && !v.paused
             })
             || self.editor.testing_in_flight()
-            || self.play.clear_hold > 0.0
             || self.status_time > 0.0
             || self.quit_armed.is_some()
             || self.dev.auto
@@ -2243,6 +2246,8 @@ mod demo_tests;
 mod disk_tests;
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod soak_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

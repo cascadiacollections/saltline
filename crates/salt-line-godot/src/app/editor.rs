@@ -579,7 +579,7 @@ impl Game {
                 self.note("THAT IS A REPLAY CODE - PASTE IT IN REPLAYS".into());
             }
             Err(_) => self.note("NOT A MAP CODE".into()),
-            Ok(l) if !l.is_duel() => self.start_custom_challenge(l),
+            Ok(l) if !l.is_duel() => self.challenge_from_editor(l),
             Ok(l) if l.width() != LAYOUT_WIDTH => self.note("MAP IS NOT 320 WIDE".into()),
             Ok(layout) => {
                 let ok = model::verdict(&layout).playable();
@@ -687,6 +687,24 @@ impl Game {
     /// is done with; any other stays kept. A discarded draft's file goes
     /// now, its UNDO gone with the toast.
     pub(crate) fn leave_editor(&mut self) {
+        self.close_editor();
+        let back_to_match = std::mem::take(&mut self.editor.from_match);
+        self.mode = if self.saved_match.is_some() {
+            Mode::Title
+        } else {
+            Mode::VersusSetup
+        };
+        self.refresh_ground();
+        self.apply_buffer_size();
+        if back_to_match && self.saved_match.is_some() {
+            self.resume_match();
+        }
+    }
+
+    /// The editor's housekeeping on any way out, a pasted or opened
+    /// challenge's included: the draft is flushed, one a slot holds is done
+    /// with, and a discarded one's file goes with its toast.
+    fn close_editor(&mut self) {
         self.flush_draft();
         if !self.editor.unsaved() && self.editor.ed.is_some() {
             self.editor.ed = None;
@@ -699,16 +717,14 @@ impl Game {
         self.editor.test = None;
         self.editor.toast = None;
         self.input.touch.cancel_drag();
-        let back_to_match = std::mem::take(&mut self.editor.from_match);
-        self.mode = if self.saved_match.is_some() {
-            Mode::Title
-        } else {
-            Mode::VersusSetup
-        };
-        self.refresh_ground();
-        self.apply_buffer_size();
-        if back_to_match && self.saved_match.is_some() {
-            self.resume_match();
+    }
+
+    /// Start a one-gun map as a challenge from the editor's pages. If it
+    /// starts, the editor is left behind as BACK would leave it.
+    fn challenge_from_editor(&mut self, layout: Layout) {
+        self.start_custom_challenge(layout);
+        if self.mode != Mode::Editor {
+            self.close_editor();
         }
     }
 
@@ -1369,7 +1385,7 @@ impl Game {
         if layout.is_duel() {
             self.start_draft(Draft { layout, from, slot });
         } else {
-            self.start_custom_challenge(layout);
+            self.challenge_from_editor(layout);
         }
     }
 

@@ -408,7 +408,8 @@ impl Record {
                     log,
                 };
                 let rebuilt = replay.reconstruct().map_err(|_| Refused::Mismatch)?;
-                if !rebuilt.is_over() || rebuilt.score() != r.score {
+                let whole = rebuilt.is_over() || crate::tier::ended_at_cap(&rebuilt);
+                if !whole || rebuilt.score() != r.score {
                     return Err(Refused::Mismatch);
                 }
                 Ok(Watchable::Run(replay, r.score, r.daily))

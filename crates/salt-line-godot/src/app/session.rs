@@ -398,6 +398,17 @@ impl Game {
         self.play(Sound::Ui);
         // Buffer size for the loadout.
         self.after_screen_change();
+        let capped = self
+            .play
+            .run
+            .as_ref()
+            .is_some_and(|r| self.tier.run_capped(r.screens_cleared));
+        if capped {
+            // Left during the clear of the edition's last screen: it ends
+            // here, as it would have had the clear played out.
+            self.finish_run();
+            return;
+        }
         self.note(format!(
             "SCREEN {}  SEED {}",
             screen + 1,
