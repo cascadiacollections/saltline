@@ -909,6 +909,36 @@ fills the sky and redraws the ground each frame.
     (the camera 2 px either way) and the outline's flash redraw every
     strip, as every frame used to. 1.8 strips a frame are redrawn at 90
     fps where 1.2 change.
+- **Strip insets, and reading less of a changed strip (December 2026).**
+  With the strips kept, the upload was most of what was left of the GL
+  thread's own work, and most of it for nothing: on the 20 s autopilot run
+  the strips sent came to 347 KB a frame where the columns that had changed
+  came to 37 KB (a shell in flight changes about 16 columns of a
+  1560-wide strip).
+  - *Insets.* Each strip has a second texture an eighth of the frame wide
+    (`strips::inset_w`). A change that fits is sent as an inset about it,
+    drawn over the strip's base (its own texture, or its rows of the
+    whole-frame one) at those columns, and a later change within the same
+    columns goes to the same inset. One that does not fit, or falls
+    outside, sends the strip and drops the inset (`Layers::plan`, `Up`).
+    The screen stays right because every pixel changed since a strip's
+    base went up lies within its inset's columns; a model test checks
+    every column of every strip over 20 000 random frames, and the shadow
+    now says which columns differ (`Shadow::take_changed`). An upload is
+    still one upload, so its fixed cost stays: this saves the bytes.
+  - *Opaque tiles.* Finding which tiles of a changed strip hold anything
+    read every pixel of it; it now reads only the columns marked written
+    (5% of the GL thread).
+  - *Measured on the A16*, 4 interleaved runs a build, against main at
+    #205, no range overlapping: strip pass 0.86 → 0.56 ms (p50 0.65 →
+    0.24); process time on updated frames 1.63 → 1.36 ms, p95 4.32 →
+    3.78 ms; GL thread instructions per frame 3.06M → 2.57M, cycles 2.46M
+    → 2.23M (those overlap), CPU time 28.1% → 27.0% of a core. Frozen
+    frames unchanged (0.82 and 0.81 ms). Software render read 0.58 →
+    0.61 ms, which nothing here should move; not explained. GPU check
+    exact on all three scenes, on the A16 and on desktop radeonsi.
+  - Since #201, on the same phone: process time on updated frames 2.19 →
+    1.36 ms, on frozen frames 1.14 → 0.81 ms.
 - **Rejected: uploading the overlay as 8-bit palette indices** (PR #200).
   The strip pass timer fell 6%, but GL thread CPU time did not, and it
   needed the sprite art cut to 256 colours, a 256 KB lookup table and an
