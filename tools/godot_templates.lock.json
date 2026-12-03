@@ -1,9 +1,9 @@
 {
   "godot": "4.7.2-stable",
   "commit": "ed1daf0bf001b61586d9930840f2f1394092c079",
-  "key": "96290a6ebc101c9c",
-  "release": "godot-templates-4.7.2-96290a6ebc101c9c",
+  "key": "c381d799fc6864ef",
+  "release": "godot-templates-4.7.2-c381d799fc6864ef",
   "files": {
-    "libgodot.android.template_release.arm64.so": "67495a47a0ef2d2cc713b187eec9a3f0971cc664edb34946c7afcc769acc8fcd"
+    "libgodot.android.template_release.arm64.so": "45fc761468406b9243665a14866a8652657495288478fde6e04c3c80ceaba702"
   }
 }
