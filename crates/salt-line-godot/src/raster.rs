@@ -106,8 +106,9 @@ pub struct Canvas {
     /// Whether the last frame changed more than [`BUSY_ABOVE`] strips: then
     /// the next is drawn whole and hashed as it goes (`Pass::Both`) rather
     /// than probed first, since a probe that finds most strips changed is
-    /// work on top of the frame's own. The landing shake changes every
-    /// strip for a dozen frames running.
+    /// work on top of the frame's own. The landing shake used to change
+    /// every strip for a dozen frames running; a sprite's clear rows no
+    /// longer count.
     busy: bool,
     /// For a `Pass::Both` frame: whether the hashes it started from were
     /// good, so that the strips it changed can be told.
@@ -122,6 +123,12 @@ pub struct Canvas {
     /// begun with [`Canvas::probe`] counts as any.
     redrawn: u16,
     redrawn_all: bool,
+    /// While a frame is hashed, strips where an opaque write has touched
+    /// inset `k` of the frame's border (bit `i` of `insets[k]` for strip
+    /// `i`). Inset 0 is the edge itself, then one and two buffer pixels in.
+    /// A border punch folds into a strip only when it would erase something
+    /// there. Reset when the hashes are.
+    insets: [u16; 3],
 }
 
 /// How a [`Canvas`] carries out drawing calls.
@@ -237,7 +244,8 @@ fn colour(c: Rgba) -> u64 {
 /// row of pixels or of a sprite by its columns, then that many pixels'
 /// bytes; a whole row of a sprite's art by its columns, then the row's
 /// hash (`Sprite::row_hash`); a blend by its column and scale, its colour,
-/// its alpha, then what is beneath each of its pixels in the strip.
+/// its alpha, then what is beneath each of its pixels in the strip; a
+/// punch of the border by which insets, one word.
 const FILLED: u64 = 1;
 const PIXELS: u64 = 2;
 const SPRITE: u64 = 3;
@@ -245,6 +253,17 @@ const SPRITE_FLIPPED: u64 = 4;
 const BLENDED: u64 = 5;
 const SPRITE_ROW: u64 = 6;
 const SPRITE_ROW_FLIPPED: u64 = 7;
+const PUNCH: u64 = 8;
+
+/// How many buffer pixels of the frame's edge count as its border. A
+/// collapse's outline sits on the middle one; a hit's flash uses all three.
+const BORDER: i32 = 3;
+
+/// Whether `bytes` holds an opaque pixel. RGBA8, length a multiple of 4.
+#[inline]
+fn any_opaque(bytes: &[u8]) -> bool {
+    bytes.as_chunks::<4>().0.iter().any(|p| p[3] != 0)
+}
 
 /// The columns of one display row that may hold paint, as a mask of column
 /// tiles: bit `t` for display columns `t * tw..(t + 1) * tw`, where `tw` is
@@ -359,6 +378,7 @@ impl Canvas {
             kept_ok: false,
             redrawn: 0,
             redrawn_all: true,
+            insets: [0; 3],
         };
         canvas.lay_strips();
         canvas
@@ -445,6 +465,11 @@ impl Canvas {
         if pass.folds() {
             // One pixel is a fill of one pixel, and is told the same.
             self.fold_rows(FILLED, y, y + 1, &[pair(x, x + 1), colour(c)]);
+            // A later punch only hears about pixels that were painted.
+            // `fill_detail` notes its own; this write does not go through it.
+            if c != [0, 0, 0, 0] {
+                self.note_display_pixel(x, y);
+            }
         }
         match pass {
             Pass::Probe => return,
@@ -485,10 +510,18 @@ impl Canvas {
         if pass.folds() {
             for row in y0..y1 {
                 let src_off = (row - y) as usize * src_stride + src_x * 4;
+                let bytes = &rgba[src_off..src_off + count * 4];
+                // A row of nothing but transparent pixels is not drawn
+                // (`blit_rgba_rows` skips it), so it is not folded: moving
+                // it must not redraw a strip it never paints.
+                if !any_opaque(bytes) {
+                    continue;
+                }
                 let i = self.strip_of(row);
                 let h = fold(self.probe[i], head(PIXELS, row, row + 1));
                 let h = fold(h, pair(x0, x1));
-                self.probe[i] = fold_bytes(h, &rgba[src_off..src_off + count * 4]);
+                self.probe[i] = fold_bytes(h, bytes);
+                self.note_opaque_run(x0, row, bytes);
             }
         }
         match pass {
@@ -516,7 +549,6 @@ impl Canvas {
         y1: i32,
         rgba: &[u8],
     ) {
-        self.mark(x0, x1, y0, y1);
         let dst_stride = self.pixel_w() as usize * 4;
         let src_stride = w as usize * 4;
         let src_x = (x0 - x) as usize;
@@ -524,6 +556,12 @@ impl Canvas {
         for row in y0..y1 {
             let src_off = (row - y) as usize * src_stride + src_x * 4;
             let src = &rgba[src_off..src_off + count * 4];
+            // A clear row is not paint. Marking it would make a two-pixel
+            // move dirty a strip whose pixels did not change.
+            if !any_opaque(src) {
+                continue;
+            }
+            self.mark(x0, x1, row, row + 1);
             let dst_off = row as usize * dst_stride + x0 as usize * 4;
             if src.iter().skip(3).step_by(4).all(|&a| a != 0) {
                 self.px[dst_off..dst_off + count * 4].copy_from_slice(src);
@@ -587,6 +625,11 @@ impl Canvas {
         let pass = self.writing();
         if pass.folds() {
             self.fold_rows(FILLED, py0, py1, &[pair(px0, px1), colour(c)]);
+            // Anything but transparent black: the punch erases whatever
+            // is not, whatever its alpha (as `put_detail` notes).
+            if c != [0, 0, 0, 0] {
+                self.note_opaque_display_rect(px0, px1, py0, py1);
+            }
         }
         match pass {
             Pass::Draw | Pass::Both => self.fill_rows(px0, px1, py0, py1, c),
@@ -644,6 +687,7 @@ impl Canvas {
             }
             Pass::Probe => {
                 self.probe = [PROBE_SEED; STRIPS];
+                self.insets = [0; 3];
                 self.cleared = true;
                 return;
             }
@@ -651,6 +695,7 @@ impl Canvas {
                 // (Folded again in debug builds, to check against the
                 // probe: see `kept`.)
                 self.probe = [PROBE_SEED; STRIPS];
+                self.insets = [0; 3];
                 return self.clear_strips(mask);
             }
             Pass::Both => {
@@ -658,6 +703,7 @@ impl Canvas {
                 // old hashes vouch for nothing.
                 self.kept_ok = false;
                 self.probe = [PROBE_SEED; STRIPS];
+                self.insets = [0; 3];
                 self.cleared = true;
             }
         }
@@ -743,6 +789,9 @@ impl Canvas {
                     self.probe[i] = fold(self.probe[i], colour(under(px, py)));
                 }
             }
+            // The blend writes an opaque pixel, so a later punch of the
+            // border has to know it was there.
+            self.note_opaque_display_rect(x * s, (x + 1) * s, y * s, (y + 1) * s);
         }
         match pass {
             Pass::Draw | Pass::Both => self.blend_rows(x, c, alpha, &under, y * s, (y + 1) * s),
@@ -836,6 +885,218 @@ impl Canvas {
         for j in y..y + h {
             self.put(x, j, c);
             self.put(x + w - 1, j, c);
+        }
+    }
+
+    /// Clear the frame's border insets in `which` (bit `k` for inset `k`,
+    /// 0 on the edge and then one and two buffer pixels in) wherever
+    /// something opaque was drawn there, so the outline layer shows
+    /// through. Inset `k` is the rectangle outline
+    /// `rect_outline(k, k, w - 2k, h - 2k)`.
+    ///
+    /// Hashed, a strip gets one record — kind [`PUNCH`], then which insets
+    /// — only when an earlier opaque write this frame touched that inset
+    /// in it. A flash then leaves a strip whose border was already clear
+    /// with the hash it had. Drawn, pixels that are already clear are left
+    /// alone, and so are their written columns. The same record is folded
+    /// on every hashing pass, the clipped one included, so a debug build's
+    /// check sees the frame it probed.
+    pub(crate) fn punch_border(&mut self, which: u8) {
+        let which = which & ((1u8 << BORDER) - 1);
+        if which == 0 {
+            return;
+        }
+        let pass = self.writing();
+        if pass.folds() {
+            let mut hit = 0u16;
+            for k in 0..BORDER as usize {
+                if which & (1u8 << (k as u32)) != 0 {
+                    hit |= self.insets[k];
+                }
+            }
+            for i in 0..STRIPS {
+                if hit & (1 << i) == 0 {
+                    continue;
+                }
+                let (y0, y1) = self.strip_rows[i];
+                let h = fold(self.probe[i], head(PUNCH, y0, y1));
+                self.probe[i] = fold(h, which as u64);
+            }
+        }
+        if !matches!(pass, Pass::Probe) {
+            self.erase_border(which);
+        }
+    }
+
+    /// Whether display rectangle `px0..px1`, `py0..py1` meets the border.
+    fn span_meets_border(&self, px0: i32, px1: i32, py0: i32, py1: i32) -> bool {
+        let m = BORDER * self.scale;
+        let (pw, ph) = (self.pixel_w(), self.pixel_h());
+        px0 < m || px1 > pw - m || py0 < m || py1 > ph - m
+    }
+
+    /// Note an opaque display rectangle for [`punch_border`](Self::punch_border).
+    fn note_opaque_display_rect(&mut self, px0: i32, px1: i32, py0: i32, py1: i32) {
+        if px1 <= px0 || py1 <= py0 || !self.span_meets_border(px0, px1, py0, py1) {
+            return;
+        }
+        let s = self.scale;
+        let (pw, ph) = (self.pixel_w(), self.pixel_h());
+        let (px0, px1) = (px0.max(0), px1.min(pw));
+        let (py0, py1) = (py0.max(0), py1.min(ph));
+        if px1 <= px0 || py1 <= py0 {
+            return;
+        }
+        // Buffer pixels the rectangle covers, the last one included.
+        self.note_opaque_buffer_rect(px0 / s, py0 / s, (px1 - 1) / s + 1, (py1 - 1) / s + 1);
+    }
+
+    /// `bytes` is a run of RGBA8 starting at display column `x0` of `row`.
+    fn note_opaque_run(&mut self, x0: i32, row: i32, bytes: &[u8]) {
+        let x1 = x0 + (bytes.len() / 4) as i32;
+        if !self.span_meets_border(x0, x1, row, row + 1) {
+            return;
+        }
+        for (n, px) in bytes.as_chunks::<4>().0.iter().enumerate() {
+            if px[3] != 0 {
+                self.note_display_pixel(x0 + n as i32, row);
+            }
+        }
+    }
+
+    /// Opaque samples of one sprite row. `bytes` is source columns `i0..`
+    /// in order; `flipped` mirrors them about a region `w` wide whose
+    /// destination left is `dx0`.
+    fn note_sprite_row(
+        &mut self,
+        dx0: i32,
+        w: i32,
+        i0: i32,
+        row: i32,
+        bytes: &[u8],
+        flipped: bool,
+    ) {
+        for (n, px) in bytes.as_chunks::<4>().0.iter().enumerate() {
+            if px[3] == 0 {
+                continue;
+            }
+            let i = i0 + n as i32;
+            let x = if flipped { dx0 + w - 1 - i } else { dx0 + i };
+            self.note_display_pixel(x, row);
+        }
+    }
+
+    fn note_display_pixel(&mut self, px: i32, py: i32) {
+        let s = self.scale;
+        if px < 0 || py < 0 || px >= self.pixel_w() || py >= self.pixel_h() {
+            return;
+        }
+        self.note_buffer_pixel(px / s, py / s);
+    }
+
+    /// Buffer rectangle `x0..x1`, `y0..y1`, opaque throughout. Only the
+    /// border of it can meet an inset, so the middle is not walked.
+    fn note_opaque_buffer_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+        let (bw, bh) = (self.w, self.h);
+        let (x0, x1) = (x0.max(0), x1.min(bw));
+        let (y0, y1) = (y0.max(0), y1.min(bh));
+        let inside = x0 >= BORDER && y0 >= BORDER && x1 <= bw - BORDER && y1 <= bh - BORDER;
+        if x1 <= x0 || y1 <= y0 || inside {
+            return;
+        }
+        for by in y0..y1 {
+            if by < BORDER || by >= bh - BORDER {
+                for bx in x0..x1 {
+                    self.note_buffer_pixel(bx, by);
+                }
+            } else {
+                for bx in x0..x1.min(BORDER) {
+                    self.note_buffer_pixel(bx, by);
+                }
+                for bx in x0.max(bw - BORDER)..x1 {
+                    self.note_buffer_pixel(bx, by);
+                }
+            }
+        }
+    }
+
+    fn note_buffer_pixel(&mut self, bx: i32, by: i32) {
+        let (bw, bh) = (self.w, self.h);
+        if !(0..bw).contains(&bx) || !(0..bh).contains(&by) {
+            return;
+        }
+        let s = self.scale;
+        let strips = self.strips_of_rows(by * s, (by + 1) * s);
+        for k in 0..BORDER {
+            if bw <= 2 * k || bh <= 2 * k {
+                continue;
+            }
+            let edge_x = bx == k || bx == bw - 1 - k;
+            let edge_y = by == k || by == bh - 1 - k;
+            let in_x = (k..bw - k).contains(&bx);
+            let in_y = (k..bh - k).contains(&by);
+            if (edge_y && in_x) || (edge_x && in_y) {
+                self.insets[k as usize] |= strips;
+            }
+        }
+    }
+
+    fn strips_of_rows(&self, py0: i32, py1: i32) -> u16 {
+        let (py0, py1) = (py0.max(0), py1.min(self.pixel_h()));
+        if py1 <= py0 {
+            return 0;
+        }
+        let mut mask = 0u16;
+        for i in self.strip_of(py0)..=self.strip_of(py1 - 1) {
+            mask |= 1 << i;
+        }
+        mask
+    }
+
+    fn erase_border(&mut self, which: u8) {
+        let (bw, bh) = (self.w, self.h);
+        for k in 0..BORDER {
+            if which & (1u8 << (k as u32)) == 0 || bw <= 2 * k || bh <= 2 * k {
+                continue;
+            }
+            self.erase_buffer_span(k, bw - k, k);
+            self.erase_buffer_span(k, bw - k, bh - 1 - k);
+            for by in (k + 1)..(bh - k - 1) {
+                self.erase_buffer_span(k, k + 1, by);
+                self.erase_buffer_span(bw - 1 - k, bw - k, by);
+            }
+        }
+    }
+
+    fn erase_buffer_span(&mut self, bx0: i32, bx1: i32, by: i32) {
+        let s = self.scale;
+        let (px0, px1) = (bx0 * s, bx1 * s);
+        let (py0, py1) = (by * s, (by + 1) * s);
+        match self.pass {
+            Pass::Clip(mask) => {
+                let (spans, n) = self.clip_rows(mask, py0, py1);
+                for &(a, b) in &spans[..n] {
+                    self.erase_pixels(px0, px1, a, b);
+                }
+            }
+            Pass::Draw | Pass::Both => self.erase_pixels(px0, px1, py0, py1),
+            Pass::Probe => {}
+        }
+    }
+
+    /// Display rectangle to transparent black, and marked written, only
+    /// where it was not already.
+    fn erase_pixels(&mut self, px0: i32, px1: i32, py0: i32, py1: i32) {
+        let stride = self.pixel_w() as usize * 4;
+        for py in py0..py1 {
+            for px in px0..px1 {
+                let i = py as usize * stride + px as usize * 4;
+                if self.px[i..i + 4] == [0, 0, 0, 0] {
+                    continue;
+                }
+                self.px[i..i + 4].fill(0);
+                self.mark(px, px + 1, py, py + 1);
+            }
         }
     }
 
@@ -1059,6 +1320,7 @@ impl Canvas {
         };
         self.kept_was_ok = self.kept_ok;
         self.probe = [PROBE_SEED; STRIPS];
+        self.insets = [0; 3];
         self.cleared = false;
         self.lost = false;
     }
@@ -1798,18 +2060,27 @@ impl Canvas {
                 (false, true) => SPRITE_FLIPPED,
             };
             for j in j0..j1 {
-                let i = self.strip_of(dy0 + j);
-                let h = fold(self.probe[i], head(kind, dy0 + j, dy0 + j + 1));
+                let art = &detail.px[(sy0 + j) as usize * art_stride..][..art_stride];
+                let bytes = &art[((sx0 + i0) * 4) as usize..((sx0 + i1) * 4) as usize];
+                // Decided before `row_hash`: a row with nothing opaque is
+                // not drawn (`blit_detail_rows` skips it), so it is not
+                // folded. The landing shake moves those rows with the
+                // sprite and must not redraw their strips.
+                if !any_opaque(bytes) {
+                    continue;
+                }
+                let row = dy0 + j;
+                let i = self.strip_of(row);
+                let h = fold(self.probe[i], head(kind, row, row + 1));
                 let h = fold(h, pair(x0, x1));
                 self.probe[i] = if whole {
                     fold(h, detail.row_hash(sy0 + j))
                 } else {
-                    let art = &detail.px[(sy0 + j) as usize * art_stride..][..art_stride];
-                    fold_bytes(
-                        h,
-                        &art[((sx0 + i0) * 4) as usize..((sx0 + i1) * 4) as usize],
-                    )
+                    fold_bytes(h, bytes)
                 };
+                if self.span_meets_border(x0, x1, row, row + 1) {
+                    self.note_sprite_row(dx0, w, i0, row, bytes, flipped);
+                }
             }
         }
         match pass {
@@ -1857,11 +2128,17 @@ impl Canvas {
         (x0, x1): (i32, i32),
         flipped: bool,
     ) {
-        self.mark(x0, x1, dy0 + j0, dy0 + j1);
         let stride = self.pixel_w() as usize * 4;
         let art_stride = detail.w as usize * 4;
         for j in j0..j1 {
             let art = &detail.px[(sy0 + j) as usize * art_stride..][..art_stride];
+            let samples = &art[((sx0 + i0) * 4) as usize..((sx0 + i1) * 4) as usize];
+            // As the fold above: a clear row is not paint, and must not be
+            // marked written.
+            if !any_opaque(samples) {
+                continue;
+            }
+            self.mark(x0, x1, dy0 + j, dy0 + j + 1);
             let row = &mut self.px[(dy0 + j) as usize * stride..][..stride];
             for i in i0..i1 {
                 let a = ((sx0 + i) * 4) as usize;
@@ -2006,6 +2283,25 @@ mod tests {
             Columns(i32, i32, i32),
             /// What makes the frame a flat one.
             Fill(u8),
+            /// The outline flash: clear border inset bits
+            /// ([`Canvas::punch_border`]).
+            Punch(u8),
+        }
+
+        impl Op {
+            /// A camera step of `d` pixels, as the landing shake moves the
+            /// world and leaves a border punch where it is.
+            fn shift_x(&mut self, d: i32) {
+                match self {
+                    Op::Put(x, _, _)
+                    | Op::Detail(x, _, _)
+                    | Op::Blend(x, _, _, _)
+                    | Op::Rect(x, _, _, _, _)
+                    | Op::Rgba(x, _, _, _, _)
+                    | Op::Blit(x, _, _, _) => *x += d,
+                    Op::Row(_) | Op::Columns(_, _, _) | Op::Fill(_) | Op::Punch(_) => {}
+                }
+            }
         }
 
         fn op() -> impl Strategy<Value = Op> {
@@ -2022,6 +2318,7 @@ mod tests {
                 1 => (0i32..1000).prop_map(Op::Row),
                 1 => (0i32..208, 0i32..208, 0i32..208).prop_map(|(a, b, w)| Op::Columns(a, b, w)),
                 1 => (1u8..4).prop_map(Op::Fill),
+                2 => (1u8..8).prop_map(Op::Punch),
             ]
         }
 
@@ -2039,13 +2336,15 @@ mod tests {
                         0usize..12,
                         prop::option::of(op()),
                         prop::bool::weighted(0.9),
+                        // A landing shake: the world two pixels either way.
+                        prop::sample::select(vec![-2i32, 0, 0, 0, 2]),
                     ),
                     1..10,
                 ),
             )
                 .prop_map(|(first, edits)| {
                     let mut out = vec![first];
-                    for (at, op, clears) in edits {
+                    for (at, op, clears, shift) in edits {
                         let (_, mut ops) = out.last().unwrap().clone();
                         match op {
                             Some(op) if at < ops.len() => ops[at] = op,
@@ -2055,6 +2354,11 @@ mod tests {
                             }
                             // The same frame again.
                             None => {}
+                        }
+                        if shift != 0 {
+                            for op in &mut ops {
+                                op.shift_x(shift);
+                            }
                         }
                         out.push((clears, ops));
                     }
@@ -2130,6 +2434,7 @@ mod tests {
                         c.copy_columns(&src, a, b, w);
                     }
                     Op::Fill(v) => c.fill(ink(v)),
+                    Op::Punch(which) => c.punch_border(which),
                 }
             }
         }
@@ -2260,6 +2565,183 @@ mod tests {
             frame(&mut c, 42);
             c.kept();
             assert_eq!(c.get(4, 41), [9, 9, 9, 255]);
+        }
+
+        /// Draw `frame` onto `kept` the way a play frame is drawn, and onto
+        /// a fresh canvas. The kept one must match, and (past the first
+        /// frame, when nothing is known yet) the strips it redrew are the
+        /// strips whose pixels changed.
+        fn kept_matches(
+            kept: &mut Canvas,
+            fresh: &mut Canvas,
+            frame: &impl Fn(&mut Canvas),
+        ) -> u16 {
+            let before = kept.bytes().to_vec();
+            frame(fresh);
+            kept.probe();
+            frame(kept);
+            let mask = match kept.probed() {
+                Probed::Strips(0) => 0,
+                Probed::Redrawn(mask) => mask,
+                Probed::Strips(mask) => {
+                    frame(kept);
+                    kept.kept();
+                    mask
+                }
+                Probed::Drawn => ALL_STRIPS,
+                Probed::Lost => {
+                    frame(kept);
+                    ALL_STRIPS
+                }
+            };
+            assert_eq!(kept.bytes(), fresh.bytes(), "the kept canvas differs");
+            for y in 0..fresh.pixel_h() {
+                assert_eq!(kept.written(y), fresh.written(y), "row {y}");
+            }
+            if before.len() == kept.bytes().len() && !before.iter().all(|b| *b == 0) {
+                let stride = kept.pixel_w() as usize * 4;
+                let mut changed = 0u16;
+                for i in 0..STRIPS {
+                    let (y0, y1) = strips::rows(kept.pixel_h(), i);
+                    let rows = y0 as usize * stride..y1 as usize * stride;
+                    if kept.bytes()[rows.clone()] != before[rows] {
+                        changed |= 1 << i;
+                    }
+                }
+                assert_eq!(
+                    mask, changed,
+                    "redrawn {mask:#x}, pixels changed in {changed:#x}"
+                );
+            }
+            mask
+        }
+
+        /// A sprite whose middle rows are opaque and whose top and bottom
+        /// are clear: the clear rows fall in their own strips.
+        fn padded(scale: i32) -> Sprite {
+            let (w, h) = (4, 12);
+            let mut px = vec![0u8; (w * h * 4) as usize];
+            for y in 4..8 {
+                for x in 0..w {
+                    let i = ((y * w + x) * 4) as usize;
+                    px[i..i + 4].copy_from_slice(&[9, 9, 9, 255]);
+                }
+            }
+            let detail = (scale == 4).then(|| {
+                let (w, h) = (w * 4, h * 4);
+                let mut px = vec![0u8; (w * h * 4) as usize];
+                for y in 16..32 {
+                    for x in 0..w {
+                        let i = ((y * w + x) * 4) as usize;
+                        px[i..i + 4].copy_from_slice(&[9, 9, 9, 255]);
+                    }
+                }
+                Box::new(Sprite {
+                    rows: Default::default(),
+                    w,
+                    h,
+                    px,
+                    detail: None,
+                })
+            });
+            Sprite {
+                rows: Default::default(),
+                w,
+                h,
+                px,
+                detail,
+            }
+        }
+
+        #[test]
+        fn a_two_pixel_shift_redraws_only_the_strips_whose_pixels_move() {
+            // 48 buffer rows: at either scale the sprite's clear rows are
+            // strips 0 and 2, and its opaque rows are strip 1.
+            for detailed in [false, true] {
+                let new = || {
+                    if detailed {
+                        Canvas::detailed(40, 48)
+                    } else {
+                        Canvas::new(40, 48)
+                    }
+                };
+                let sprite = padded(if detailed { 4 } else { 1 });
+                let mut kept = new();
+                let mut fresh = new();
+                let frame = |c: &mut Canvas, x: i32, flash: bool| {
+                    c.clear();
+                    // Stays put: one in the sprite's clear top strip, off
+                    // the border (insets 0, 1 and 2), and one lower down.
+                    c.rect(10, 3, 2, 1, [1, 2, 3, 255]);
+                    c.rect(10, 24, 2, 2, [4, 5, 6, 255]);
+                    c.blit(&sprite, x, 0);
+                    if flash {
+                        // The collapse flash: inset 1, where nothing here was
+                        // painted (the rects sit at column 10).
+                        c.punch_border(0b010);
+                    }
+                };
+                kept_matches(&mut kept, &mut fresh, &|c| frame(c, 8, false));
+                assert_eq!(
+                    kept_matches(&mut kept, &mut fresh, &|c| frame(c, 8, false)),
+                    0,
+                    "the same frame draws nothing"
+                );
+                let moved = kept_matches(&mut kept, &mut fresh, &|c| frame(c, 10, false));
+                assert_eq!(
+                    moved,
+                    1 << 1,
+                    "only the opaque rows move, detailed={detailed}"
+                );
+                assert_eq!(
+                    kept_matches(&mut kept, &mut fresh, &|c| frame(c, 10, true)),
+                    0,
+                    "a flash over a clear border changes no strip"
+                );
+                // Paint the border, then flash: only that strip is cleared.
+                let border = |c: &mut Canvas| {
+                    frame(c, 10, false);
+                    c.put(1, 1, [8, 0, 0, 255]);
+                };
+                kept_matches(&mut kept, &mut fresh, &border);
+                let flashed = kept_matches(&mut kept, &mut fresh, &|c| {
+                    frame(c, 10, false);
+                    c.put(1, 1, [8, 0, 0, 255]);
+                    c.punch_border(0b010);
+                });
+                assert_eq!(flashed, 1 << 0, "the flash clears only the painted border");
+                assert_eq!(kept.get(1, 1), [0, 0, 0, 0]);
+                assert_eq!(
+                    kept.get(10, 24),
+                    [4, 5, 6, 255],
+                    "the rest of the frame stays"
+                );
+            }
+        }
+
+        /// A display pixel on the border is not a `fill_detail`. The punch
+        /// has to hear about it, or a kept strip keeps the pixel the fresh
+        /// canvas cleared.
+        #[test]
+        fn a_detail_pixel_on_the_border_is_cleared_by_the_punch() {
+            let ink = [60u8, 215, 1, 255];
+            let mut kept = Canvas::detailed(52, 12);
+            let mut fresh = Canvas::detailed(52, 12);
+            // Display (4, 12) is buffer column 1, the outline's inset, on a
+            // 4x canvas. The put beside it is not on that inset.
+            let frame = |c: &mut Canvas, punch: bool| {
+                c.clear();
+                c.put_detail(4, 12, ink);
+                if punch {
+                    c.punch_border(2);
+                }
+                c.put(2, 0, ink);
+            };
+            kept_matches(&mut kept, &mut fresh, &|c| frame(c, false));
+            let mask = kept_matches(&mut kept, &mut fresh, &|c| frame(c, true));
+            assert_eq!(mask, 1 << 3, "only the border pixel's strip is cleared");
+            assert_eq!(kept.get_detail(4, 12), [0, 0, 0, 0]);
+            assert_eq!(fresh.get_detail(4, 12), [0, 0, 0, 0]);
         }
 
         #[test]

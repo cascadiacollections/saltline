@@ -34,9 +34,12 @@
 //!    landing shake included, is a different source rectangle on the GPU and
 //!    no upload at all.
 //! 3. **Outline**: the alert outline a collapse flashes around the buffer
-//!    ([`Backdrop::outline`]), a texture drawn once and shown or not. It is
-//!    one pixel wide but touches every row, so drawn into the frame it would
-//!    send the whole frame up every time it blinked.
+//!    ([`Backdrop::outline`]), and the three-pixel edge a versus hit flashes
+//!    ([`Backdrop::outline_backed`]). A texture drawn once and shown or not.
+//!    It touches every row, so drawn into the overlay it would redraw every
+//!    strip whenever it blinked. The overlay is cleared only on the border
+//!    pixels something has already painted, which is what lets the layer
+//!    show through; a clear border stays as it was.
 //! 4. **Overlay**: everything else, drawn by the CPU into the frame's canvas
 //!    as before, but over transparent pixels instead of over the sky. It is
 //!    still uploaded in strips (`strips`), and most of it is transparent, so
@@ -157,7 +160,7 @@ pub struct Backdrop {
     /// canvas's own size and scale, which it is copied into whole.
     flat_sky: Kept<(SkyKey, i32, i32, i32)>,
     ground: Kept<GroundKey>,
-    outline: Kept<(i32, i32, Rgba)>,
+    outline: Kept<OutlineKey>,
     /// The overlay pixels that put the ground's edge columns right. See
     /// `edge_patches`.
     patches: Vec<Patch>,
@@ -197,6 +200,36 @@ impl Default for Backdrop {
             patch_key: None,
             ground_tops: Vec::new(),
             shown: None,
+        }
+    }
+}
+
+/// What the outline layer was drawn from: its size and which flash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutlineKey {
+    /// One pixel of `colour` just inside the edge.
+    Line { w: i32, h: i32, colour: Rgba },
+    /// Backing, `colour`, backing, from the edge inward: a versus hit.
+    Backed {
+        w: i32,
+        h: i32,
+        colour: Rgba,
+        backing: Rgba,
+    },
+}
+
+impl OutlineKey {
+    fn size(self) -> (i32, i32) {
+        match self {
+            OutlineKey::Line { w, h, .. } | OutlineKey::Backed { w, h, .. } => (w, h),
+        }
+    }
+
+    /// Which border insets this flash paints, bit `k` for inset `k`.
+    fn insets(self) -> u8 {
+        match self {
+            OutlineKey::Line { .. } => 0b010,
+            OutlineKey::Backed { .. } => 0b111,
         }
     }
 }
@@ -499,23 +532,47 @@ impl Backdrop {
     /// as `Canvas::rect_outline(1, 1, w - 2, h - 2, colour)` would. Flat, or
     /// with no backdrop this frame, that is what it does. Layered, the
     /// outline layer is shown instead, and the overlay's pixels under the
-    /// outline are cleared, as the outline would have painted over them:
-    /// only what is painted after this shows over it (see the module docs).
+    /// outline are cleared where something was drawn, as the outline would
+    /// have painted over them: only what is painted after this shows over
+    /// it (see the module docs). A border nothing painted is left alone, so
+    /// the flash does not redraw those strips.
     pub fn outline(&mut self, canvas: &mut Canvas, colour: Rgba) {
         let (w, h) = (canvas.w, canvas.h);
-        let Some(shown) = self.shown.as_mut() else {
-            canvas.rect_outline(1, 1, w - 2, h - 2, colour);
+        self.paint_outline(canvas, OutlineKey::Line { w, h, colour });
+    }
+
+    /// [`outline`](Self::outline) for a versus hit: backing, `colour`,
+    /// backing, one pixel each from the edge inward.
+    pub fn outline_backed(&mut self, canvas: &mut Canvas, colour: Rgba, backing: Rgba) {
+        let (w, h) = (canvas.w, canvas.h);
+        self.paint_outline(
+            canvas,
+            OutlineKey::Backed {
+                w,
+                h,
+                colour,
+                backing,
+            },
+        );
+    }
+
+    fn paint_outline(&mut self, canvas: &mut Canvas, key: OutlineKey) {
+        let (w, h) = key.size();
+        if let Some(shown) = self.shown.as_mut() {
+            shown.outline = true;
+        } else {
+            paint_outline_on(canvas, key);
             return;
-        };
-        shown.outline = true;
-        canvas.rect_outline(1, 1, w - 2, h - 2, [0; 4]);
+        }
+        // Only where the border was painted: a clear one is already what
+        // the punch would write, and folding it would redraw every strip.
+        canvas.punch_border(key.insets());
         self.outline.match_scale(canvas);
-        let key = (w, h, colour);
         if self.outline.key != Some(key) {
             let layer = &mut self.outline.canvas;
             layer.resize(w, h);
             layer.clear();
-            layer.rect_outline(1, 1, w - 2, h - 2, colour);
+            paint_outline_on(layer, key);
             self.outline.key = Some(key);
             self.outline.version += 1;
         }
@@ -912,6 +969,25 @@ impl Backdrop {
 
 /// What [`Backdrop::composite`] puts where no layer is drawn.
 const UNDRAWN: Rgba = [255, 0, 255, 255];
+
+/// The outline `key` describes, drawn into `canvas` as the flat frame
+/// draws it. Order matters where the lines share a pixel: backing, then
+/// the inner backing, then the colour on top.
+fn paint_outline_on(canvas: &mut Canvas, key: OutlineKey) {
+    let (w, h) = key.size();
+    match key {
+        OutlineKey::Line { colour, .. } => {
+            canvas.rect_outline(1, 1, w - 2, h - 2, colour);
+        }
+        OutlineKey::Backed {
+            colour, backing, ..
+        } => {
+            canvas.rect_outline(0, 0, w, h, backing);
+            canvas.rect_outline(2, 2, w - 4, h - 4, backing);
+            canvas.rect_outline(1, 1, w - 2, h - 2, colour);
+        }
+    }
+}
 
 /// `c` if it is painted, `None` if transparent.
 fn opaque(c: Rgba) -> Option<Rgba> {
