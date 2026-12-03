@@ -1752,8 +1752,11 @@ impl Game {
                     // A run this edition ended at its cap is finished too,
                     // though it has shells in hand: its score was on its
                     // way when the app went, and it is not to be continued.
-                    let capped = saved
-                        .reconstruct()
+                    let capped = self
+                        .tier
+                        .is_shareware()
+                        .then(|| saved.reconstruct())
+                        .flatten()
                         .filter(|r| self.tier.run_capped(r.screens_cleared));
                     match capped {
                         Some(run) => finished.push((saved, run)),

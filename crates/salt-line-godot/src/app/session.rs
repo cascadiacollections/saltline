@@ -349,15 +349,23 @@ impl Game {
         // So is one left during the clear of this edition's last screen: the
         // clear, played out, would have ended and scored it.
         let plain = self.play.challenge.is_none() && self.play.custom_challenge.is_none();
-        let at_cap = self.play.run.as_ref().is_some_and(|r| {
-            r.phase == Phase::Cleared && self.tier.run_capped(r.screens_cleared + 1)
-        });
-        if plain && at_cap {
+        // The clear is resolved on a copy first: how many screens it counts
+        // is the run's business (a supply screen walked through counts too).
+        let resolved = self
+            .play
+            .run
+            .as_ref()
+            .filter(|r| plain && self.tier.is_shareware() && r.phase == Phase::Cleared)
+            .map(|r| {
+                let mut r = r.clone();
+                r.resolve_clear();
+                r
+            })
+            .filter(|r| self.tier.run_capped(r.screens_cleared));
+        if let Some(run) = resolved {
             self.play.anim = None;
             self.play.clear_hold = 0.0;
-            if let Some(r) = self.play.run.as_mut() {
-                r.resolve_clear();
-            }
+            self.play.run = Some(run);
             self.finish_run();
             return;
         }
