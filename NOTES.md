@@ -924,7 +924,13 @@ fills the sky and redraws the ground each frame.
     run's shakes and flashes. A kept-canvas test does the same for a
     two-pixel shift and for a flash that clears only the border it
     changes, and the proptest draws the punch and shifts frames by those
-    2 px. Not yet re-measured on a phone.
+    2 px. Measured on the A16, 4 interleaved runs a
+    build, against main at #206: process time on updated frames 1.34 →
+    1.23 ms and its p95 3.73 → 3.11 ms; on frozen frames 0.80 → 0.76 ms
+    and p95 1.66 → 1.30 ms, below the 1.46 ms it was before the strips
+    were kept; software render 0.60 → 0.54 ms (p95 1.29 → 0.97); GL
+    thread instructions per frame 2.57M → 2.45M. GPU check exact on all
+    three scenes.
 - **Strip insets, and reading less of a changed strip (December 2026).**
   With the strips kept, the upload was most of what was left of the GL
   thread's own work, and most of it for nothing: on the 20 s autopilot run
