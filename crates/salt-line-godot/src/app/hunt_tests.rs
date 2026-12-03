@@ -50,6 +50,7 @@ struct Monkey {
     log: Vec<String>,
     /// The files as the adapter would have left them.
     disk: Disk,
+    draft_late: usize,
     /// Frames spent in each state, to see what the search reaches.
     seen: std::collections::BTreeMap<String, usize>,
 }
@@ -96,6 +97,7 @@ impl Monkey {
             held: Vec::new(),
             log: Vec::new(),
             disk: Disk::default(),
+            draft_late: 0,
             seen: Default::default(),
         }
     }
@@ -145,6 +147,48 @@ impl Monkey {
                 had_run,
                 "CONTINUE after a relaunch"
             );
+            // CONTINUE is the run that was being played, clear resolved.
+            if let (Some(saved), true) = (
+                self.g.run_file.resumable.as_ref(),
+                old.run_file.run_persist && old.run_file.resumable.is_none(),
+            ) {
+                let mut was = old.play.run.clone().unwrap();
+                was.resolve_clear();
+                let now = saved.reconstruct().expect("the kept run rebuilds");
+                assert_eq!(
+                    salt_line_sim::replay::state_hash(&now),
+                    salt_line_sim::replay::state_hash(&was),
+                    "CONTINUE is another run"
+                );
+            }
+        }
+        // RESUME MATCH is the match that was on screen or suspended.
+        let was = old
+            .versus
+            .live
+            .as_ref()
+            .filter(|vs| vs.kept && !old.spectating())
+            .map(|vs| crate::match_log::state_hash(&vs.duel));
+        if let Some(was) = was {
+            let saved = self.g.saved_match.as_ref().expect("RESUME MATCH is offered");
+            let now = VersusPlay::rebuild(saved).expect("the kept match rebuilds");
+            assert_eq!(
+                crate::match_log::state_hash(&now.duel),
+                was,
+                "RESUME MATCH is another match"
+            );
+        } else if !old.spectating() {
+            assert_eq!(
+                self.g.saved_match.is_some(),
+                old.saved_match.is_some(),
+                "RESUME MATCH after a relaunch"
+            );
+        }
+        // Every game listed can be watched.
+        if old.tier == crate::tier::Tier::Full {
+            for r in &self.g.history.file.records {
+                assert!(r.check().is_ok(), "a listed replay is refused: {:?}", r.check().err());
+            }
         }
         self.down.clear();
         self.buttons.clear();
@@ -152,10 +196,16 @@ impl Monkey {
 
     /// Memory and disk agree whenever the player is the one playing.
     fn check_disk(&mut self) {
-        let g = &self.g;
-        if g.spectating() {
+        if self.g.spectating() {
             return;
         }
+        let mut late = self.draft_late;
+        self.check_disk_with(&mut late);
+        self.draft_late = late;
+    }
+
+    fn check_disk_with(&self, draft_late: &mut usize) {
+        let g = &self.g;
         assert_eq!(self.disk.run, g.run_file_text(), "the run file");
         let live = g.versus.live.as_ref().filter(|vs| vs.kept);
         let expected = match live {
@@ -177,10 +227,12 @@ impl Monkey {
                 None if !e.pending_discard => {
                     assert_eq!(self.disk.draft, "", "a draft file with no draft")
                 }
-                Some(ed) if e.unsaved() && !ed.stroking() => {
-                    assert!(!self.disk.draft.is_empty(), "an unsaved draft not on disk")
+                // A pasted draft is written the frame after the paste.
+                Some(ed) if e.unsaved() && !ed.stroking() && self.disk.draft.is_empty() => {
+                    *draft_late += 1;
+                    assert!(*draft_late < 3, "an unsaved draft not on disk");
                 }
-                _ => {}
+                _ => *draft_late = 0,
             }
         }
         if !g.history.unsaved && !g.history.file.records.is_empty() {
@@ -707,5 +759,70 @@ fn a_shareware_run_that_ends_at_the_cap_can_be_watched() {
         "WATCH refused the run just played: {:?} (check: {:?})",
         g.status,
         record.check().err()
+    );
+}
+
+/// BUG 4 (minor). SAVE MAP on a custom challenge's result screen writes
+/// the layout into the first free slot every time it is pressed, with no
+/// check that a slot already holds it: a second press, or SAVE MAP on a
+/// map that was opened from a slot in the first place, fills the 32 slots
+/// with copies of one map, each reported as `SAVED TO SLOT n`.
+#[test]
+fn save_map_on_a_challenge_result_saves_the_map_once() {
+    let layout = salt_line_sim::challenge::layout(salt_line_sim::challenge::ALL[0]);
+    let code = layout.to_code().unwrap();
+    let mut g = game();
+    g.start_custom_challenge(layout);
+    g.finish_run();
+    assert_eq!(g.mode, Mode::GameOver, "the challenge's result screen");
+    for _ in 0..2 {
+        // SAVE MAP, and the slot file written as the adapter would.
+        for e in press(&mut g, Key::W) {
+            if let Effect::Store(why @ Store::Layouts { .. }) = e {
+                g.stored(why, true);
+            }
+        }
+    }
+    let copies = (1..=crate::layouts_file::MAX_SLOTS)
+        .filter(|s| g.layouts.slots.get(*s).is_some_and(|e| e.code == code))
+        .count();
+    assert_eq!(copies, 1, "slots holding the one map");
+}
+
+/// BUG 5 (minor: power, nothing wrong on screen). `Game::busy` is what
+/// makes the adapter draw and upload every frame (`frame::Redraw::due`).
+/// It counts a run's shot replay and clear hold whatever the mode, so a run
+/// paused with a shell in the air (which is what focus loss does), or quit
+/// to the title from there, keeps a frozen screen redrawing at the idle
+/// frame rate for as long as it is left: `step` only walks the replay in
+/// `Mode::Playing`, so `play.anim` never ends. Versus has the guard
+/// (`&& !v.paused`); the run does not.
+#[test]
+fn a_frozen_shot_does_not_keep_the_pause_plate_or_the_title_redrawing() {
+    let mut g = game();
+    g.start_run(42, false);
+    g.tick(FRAME, &idle());
+    press(&mut g, Key::Space);
+    assert!(g.play.anim.is_some(), "a shell in the air");
+    press(&mut g, Key::Escape);
+    assert_eq!(g.mode, Mode::Paused);
+    // Any note has gone; nothing is held; nothing on the plate moves.
+    for _ in 0..60 {
+        g.tick(0.1, &idle());
+    }
+    assert_eq!(g.status_time, 0.0);
+    let paused_busy = g.busy();
+    // Quit to the title: the run is kept, its replay frozen with it.
+    press(&mut g, Key::R);
+    assert_eq!(g.mode, Mode::Title);
+    for _ in 0..60 {
+        g.tick(0.1, &idle());
+    }
+    assert_eq!(g.mode, Mode::Title, "no idle demo yet");
+    assert_eq!(g.status_time, 0.0);
+    assert!(
+        !paused_busy && !g.busy(),
+        "still drawing every frame: paused {paused_busy}, title {}",
+        g.busy()
     );
 }
