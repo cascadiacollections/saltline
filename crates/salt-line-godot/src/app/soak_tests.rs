@@ -705,20 +705,14 @@ fn run_until(g: &mut Game, delta: f64, limit: usize, done: impl Fn(&Game) -> boo
     panic!("not reached within {limit} frames (mode {:?})", g.mode);
 }
 
-/// BUG 1. The shareware cap is only checked when a clear is resolved on
-/// screen (`step`). A run paused during the clear hold of its last allowed
-/// screen and quit to the title (or an app closed then) comes back through
-/// CONTINUE with the clear already resolved by the rebuild, so the cap is
-/// never checked: the run plays on past `SHAREWARE_SCREENS`, and can do so
-/// again on every later clear.
-#[test]
-fn a_shareware_run_continued_from_its_last_clear_still_ends_at_the_cap() {
+/// A shareware game played by the autopilot to the clear hold of the cap's
+/// last screen, the autopilot then off.
+fn at_the_last_clear() -> Game {
     let cap = crate::tier::SHAREWARE_SCREENS;
     let mut g = game();
     g.tier = crate::tier::Tier::Shareware;
     g.start_run(777, false);
     g.dev.auto = true;
-    // The autopilot plays to the clear hold of the cap's last screen.
     run_until(&mut g, 0.05, 60_000, |g| {
         let run = g.play.run.as_ref().unwrap();
         g.mode != Mode::Playing
@@ -728,21 +722,59 @@ fn a_shareware_run_continued_from_its_last_clear_still_ends_at_the_cap() {
     });
     assert_eq!(g.mode, Mode::Playing, "the autopilot ran out of shells");
     g.dev.auto = false;
-    // Pause, quit to the title, CONTINUE.
+    g
+}
+
+/// The cap is checked when a clear is played out. A run left during the
+/// clear of its last screen is ended and scored there and then: kept for
+/// CONTINUE it would play on past the cap, or lose its score to the next
+/// run started.
+#[test]
+fn a_shareware_run_quit_during_its_last_clear_is_scored_at_the_cap() {
+    let cap = crate::tier::SHAREWARE_SCREENS;
+    let mut g = at_the_last_clear();
     press(&mut g, Key::Escape);
     assert_eq!(g.mode, Mode::Paused);
     press(&mut g, Key::R);
-    assert_eq!(g.mode, Mode::Title);
-    assert!(g.run_file.resumable.is_some(), "the run is kept");
-    press(&mut g, Key::Enter);
-    // Whatever CONTINUE shows, the run must end at the cap.
-    g.dev.auto = true;
-    run_until(&mut g, 0.05, 60_000, |g| g.mode == Mode::GameOver);
-    let run = g.play.run.as_ref().unwrap();
+    assert_eq!(g.mode, Mode::GameOver);
+    assert!(g.run_file.resumable.is_none(), "nothing to continue");
+    assert_eq!(g.play.run.as_ref().unwrap().screens_cleared, cap);
+    assert_eq!(g.history.file.records.len(), 1, "and it is kept to watch");
+}
+
+/// The app killed during that clear leaves the run's line on disk. The next
+/// launch scores it; it is not offered as a run to continue.
+#[test]
+fn a_shareware_run_found_at_its_cap_at_launch_is_scored_not_continued() {
+    let g = at_the_last_clear();
+    let line = resume::Saved::of(g.play.run.as_ref().unwrap(), false).to_line();
+    let mut next = game();
+    next.tier = crate::tier::Tier::Shareware;
+    next.saved_run(SavedRun::Found(line.clone()));
+    assert!(next.run_file.resumable.is_none());
+    assert_eq!(next.run_file.unscored.len(), 1);
     assert_eq!(
-        run.screens_cleared, cap,
-        "a shareware run ends after {cap} cleared screens"
+        next.run_file.unscored[0].entry.screens,
+        crate::tier::SHAREWARE_SCREENS
     );
+    // The full game has no cap: there it is a run to continue.
+    let mut full = game();
+    full.saved_run(SavedRun::Found(line));
+    assert!(full.run_file.resumable.is_some() && full.run_file.unscored.is_empty());
+}
+
+/// Whatever else offers such a run, CONTINUE itself ends it at the cap.
+#[test]
+fn a_shareware_run_continued_at_its_cap_ends_there() {
+    let g = at_the_last_clear();
+    let saved = resume::Saved::of(g.play.run.as_ref().unwrap(), false);
+    let mut next = game();
+    next.tier = crate::tier::Tier::Shareware;
+    next.run_file.resumable = Some(saved);
+    next.continue_run();
+    assert_eq!(next.mode, Mode::GameOver);
+    let run = next.play.run.as_ref().unwrap();
+    assert_eq!(run.screens_cleared, crate::tier::SHAREWARE_SCREENS);
 }
 
 /// BUG 3. A shareware run that reaches the cap ends with shells in hand

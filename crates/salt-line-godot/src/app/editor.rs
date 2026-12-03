@@ -694,7 +694,6 @@ impl Game {
         } else {
             Mode::VersusSetup
         };
-        self.refresh_ground();
         self.apply_buffer_size();
         if back_to_match && self.saved_match.is_some() {
             self.resume_match();
@@ -717,6 +716,9 @@ impl Game {
         self.editor.test = None;
         self.editor.toast = None;
         self.input.touch.cancel_drag();
+        // A slot saved over or emptied here is not the ground a match set
+        // up before still holds.
+        self.refresh_ground();
     }
 
     /// Start a one-gun map as a challenge from the editor's pages. If it
