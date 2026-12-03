@@ -830,6 +830,10 @@ fills the sky and redraws the ground each frame.
   and its cycles did not fall: the saving moved into drawing more strip
   quads, outside the timer. Judge strip changes by whole-thread counters
   (`simpleperf stat --per-thread`), not `process` alone.
+  `just android-simpleperf stat` takes that measurement on the installed
+  profiling build, and `record` the per-function profile of the thread
+  (`tools/android_simpleperf.py`, which says how: attach with `--app`, and
+  name Salt Line's frames from an unstripped library of the same build).
 - **Written columns as tiles (December 2026).** A simpleperf profile of
   the A16's GL thread (profiling build, first updated phase) put 11% of it
   in `memcmp` (the strip comparison) and 6% in `memset` (the overlay's

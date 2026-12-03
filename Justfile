@@ -235,6 +235,13 @@ android-profile: android-profile-apk
 android-profile-run *args:
     python3 tools/android_profile_run.py --adb "{{ adb }}" {{ args }}
 
+# Count (`stat`) or sample (`record`) the installed profiling build's GL thread
+# with simpleperf: what NOTES §11 asks of a rendering change, and where the
+# time goes. For `record`, build with symbols kept first:
+# `CARGO_PROFILE_RELEASE_STRIP=none just android-profile-apk`.
+android-simpleperf *args:
+    python3 tools/android_simpleperf.py --adb "{{ adb }}" {{ args }}
+
 # Follow the profiling build's timing output on the attached device.
 android-profile-log:
     "{{ adb }}" logcat --pid="$("{{ adb }}" shell pidof com.cascadiacollections.saltline.profile)"
