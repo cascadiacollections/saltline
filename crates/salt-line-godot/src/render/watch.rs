@@ -291,10 +291,13 @@ impl Painter<'_> {
             // A match's end is its own result plate; a run's is this.
             if let Some(run) = self.g.play.run.as_ref() {
                 let screens = run.score().0;
-                let lines = [
-                    "OUT OF SHELLS".to_string(),
-                    format!("{screens} SCREENS CLEARED"),
-                ];
+                // A shareware run's record stops at the cap, shells in hand.
+                let how = if crate::tier::ended_at_cap(run) {
+                    "END OF SHAREWARE"
+                } else {
+                    "OUT OF SHELLS"
+                };
+                let lines = [how.to_string(), format!("{screens} SCREENS CLEARED")];
                 let pw = lines
                     .iter()
                     .map(|l| crate::font::small_width(l) as i32)

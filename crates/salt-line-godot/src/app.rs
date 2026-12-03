@@ -1416,7 +1416,15 @@ impl Game {
     /// what only it can see: a stick or key held. Feeds `frame::Redraw::due`,
     /// the other half of the dirty-flag redraw.
     pub fn busy(&self) -> bool {
-        self.play.anim.is_some()
+        // A shell in the air or a clear held moves only while the run is
+        // played or watched; paused (a watch too), or left for the title,
+        // it is still.
+        let live = match &self.watch {
+            Some(w) => !w.paused,
+            None => self.mode == Mode::Playing || self.demo.is_some(),
+        };
+        let run_moving = live && (self.play.anim.is_some() || self.play.clear_hold > 0.0);
+        run_moving
             || self.versus.live.as_ref().is_some_and(|v| {
                 // The AI's barrel swings to its aim; its plate and the
                 // player's are still, and redraw when they move on.
@@ -1424,7 +1432,6 @@ impl Game {
                     && !v.paused
             })
             || self.editor.testing_in_flight()
-            || self.play.clear_hold > 0.0
             || self.status_time > 0.0
             || self.quit_armed.is_some()
             || self.dev.auto
@@ -1737,28 +1744,44 @@ impl Game {
         // One line a run: finished runs whose score never reached the board,
         // then the run to continue, if there is one.
         let mut stale = None;
+        let mut finished = Vec::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             match resume::judge(Some(line)) {
                 Found::Nothing => {}
-                Found::Continue(saved) => self.run_file.resumable = Some(saved),
-                Found::Finished(saved, run) => {
-                    let (screens, shells, shots) = run.score();
-                    let entry = Entry {
-                        seed: saved.seed,
-                        screens,
-                        shells,
-                        shots,
-                        daily: saved.daily,
-                    };
-                    self.run_file.unscored.push(Unscored {
-                        entry,
-                        line: saved.to_line(),
-                    });
+                Found::Continue(saved) => {
+                    // A run this edition ended at its cap is finished too,
+                    // though it has shells in hand: its score was on its
+                    // way when the app went, and it is not to be continued.
+                    let capped = self
+                        .tier
+                        .is_shareware()
+                        .then(|| saved.reconstruct())
+                        .flatten()
+                        .filter(|r| self.tier.run_capped(r.screens_cleared));
+                    match capped {
+                        Some(run) => finished.push((saved, run)),
+                        None => self.run_file.resumable = Some(saved),
+                    }
                 }
+                Found::Finished(saved, run) => finished.push((saved, *run)),
                 Found::Discard(why) => {
                     stale.get_or_insert(why);
                 }
             }
+        }
+        for (saved, run) in finished {
+            let (screens, shells, shots) = run.score();
+            let entry = Entry {
+                seed: saved.seed,
+                screens,
+                shells,
+                shots,
+                daily: saved.daily,
+            };
+            self.run_file.unscored.push(Unscored {
+                entry,
+                line: saved.to_line(),
+            });
         }
         let rewrite = !self.run_file.unscored.is_empty()
             || (stale.is_some() && self.run_file.resumable.is_some());
@@ -2243,6 +2266,8 @@ mod demo_tests;
 mod disk_tests;
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod soak_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

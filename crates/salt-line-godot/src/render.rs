@@ -1312,7 +1312,9 @@ impl Painter<'_> {
             self.draw_play_controls(&loadout);
         }
 
-        if phase == Phase::Drafting {
+        // A watched shareware run ends on its last clear: no draft follows.
+        let watch_over = self.g.watch.as_ref().is_some_and(|w| w.ended);
+        if phase == Phase::Drafting && !watch_over {
             self.render_draft(&offers, &loadout);
         }
         if self.g.mode == Mode::Paused {

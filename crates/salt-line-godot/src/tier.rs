@@ -15,6 +15,13 @@
 /// Cleared screens a shareware run gets: three drafts' worth.
 pub const SHAREWARE_SCREENS: u32 = 12;
 
+/// Whether `run` stands where a shareware run ends: the cap's last screen
+/// cleared and nothing played since. The edition scores the run there, shells
+/// in hand, so a record that stops there is whole in either edition.
+pub fn ended_at_cap(run: &salt_line_sim::run::RunState) -> bool {
+    run.screens_cleared == SHAREWARE_SCREENS && run.phase == salt_line_sim::run::Phase::Drafting
+}
+
 /// The note shown when the shareware build is asked for a full-game feature.
 pub const FULL_GAME_ONLY: &str = "FULL GAME ONLY";
 

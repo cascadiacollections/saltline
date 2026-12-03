@@ -1042,6 +1042,8 @@ impl Game {
         match phase {
             Phase::Over(_) => self.watch_end(),
             Phase::Cleared => self.play.clear_hold = CLEAR_HOLD,
+            // A shareware run's record stops at the cap, before the draft.
+            Phase::Drafting if next.is_none() && crate::tier::ended_at_cap(run) => self.watch_end(),
             Phase::Drafting => {
                 let Some(e) = next.filter(|e| e.angle_ticks == DRAFT_MARK) else {
                     return self.watch_diverged();
@@ -1173,11 +1175,9 @@ impl Game {
         let matched = match &w.show {
             Watchable::Run(replay, score, _) => {
                 w.cursor == replay.log.len()
-                    && self
-                        .play
-                        .run
-                        .as_ref()
-                        .is_some_and(|r| r.is_over() && r.score() == *score)
+                    && self.play.run.as_ref().is_some_and(|r| {
+                        (r.is_over() || crate::tier::ended_at_cap(r)) && r.score() == *score
+                    })
             }
             Watchable::Duel(saved, winner, rounds) => {
                 w.cursor == saved.log.len()
