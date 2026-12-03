@@ -985,6 +985,20 @@ fills the sky and redraws the ground each frame.
     other GPU has run the patched engine.
   - racer, which sends its whole frame as one texture every frame, gained
     more from the same patch: upload 0.400 → 0.263 ms (its NOTES).
+- **The GPU check on an Adreno (December 2026).** On a Galaxy S24 (Adreno
+  750; a 1492×720 frame drawn 2232.28 pixels wide from x = 107.72) the
+  check failed `run` and `versus` on every engine, pinned and patched
+  alike: a few pixels a frame one step of a gradient off. Each was a pixel
+  centre just past a texel edge (pixel 390 is 189.0008 texels in) that the
+  GPU drew from the texel before it. The check called a centre a tie only
+  within 1e-4 of a texel of an edge; a GPU places it less exactly than
+  that. A tie is now anything within 1/256 of a pixel of an edge
+  (`profiling::EDGE`), three times the miss measured. With it the S24 is
+  exact on all three scenes, skipping 19 584 of the frame's 2.4 million
+  pixels where it skipped 6 696. The cost is at scales under 1.008 pixels
+  a texel, where a few texels in a row can now go uncompared; no screen
+  met so far is scaled by so little. Nothing a player sees changed: the
+  picture was right, to a texel edge's width.
 - **Rejected: uploading the overlay as 8-bit palette indices** (PR #200).
   The strip pass timer fell 6%, but GL thread CPU time did not, and it
   needed the sprite art cut to 256 colours, a 256 KB lookup table and an
