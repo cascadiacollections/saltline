@@ -265,6 +265,7 @@ persisted replays and produce a cross-platform digest.
 | W | D-pad up (run over, match won) | WATCH | Watch the run or match just finished |
 | S | Y (REPLAYS list, a replay's end) | the star beside a row; STAR at a replay's end | Star a replay to keep it for good, or take its star off (see below) |
 | D | D-pad down (on Controls) | IDLE DEMO | Start the demo by itself after 30 s on the title (on by default) |
+| — | — | VIBRATION (on Controls) | On a phone, feel the recoil, each landing and a collapse (on by default) |
 | U | RB (on Controls) | SEASONAL | Cycle automatic, off, Halloween, Thanksgiving and Christmas target art |
 | C | X | COPY SEED | Copy the seed (on the run-over screen) |
 | R | Y | SAME SEED AGAIN | Replay the same seed |

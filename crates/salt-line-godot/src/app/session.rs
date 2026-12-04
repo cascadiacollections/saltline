@@ -35,6 +35,18 @@ impl Game {
     /// Ask for `sound`.
     pub(super) fn play(&mut self, sound: Sound) {
         self.fx.push(Effect::Play(sound));
+        // Felt as well as heard, when somebody is playing.
+        if self.haptics_on() && !self.in_demo() && !self.watching() {
+            if let Some(h) = crate::haptics::Haptic::of(sound) {
+                self.fx.push(Effect::Pulse(h));
+            }
+        }
+    }
+
+    /// The game is felt through the phone (Controls, VIBRATION). On until
+    /// the player turns it off.
+    pub(crate) fn haptics_on(&self) -> bool {
+        self.save.haptics.unwrap_or(true)
     }
 
     /// Ask for the players' volume to follow the save's.

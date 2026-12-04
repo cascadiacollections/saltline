@@ -14,12 +14,13 @@
 //! challenge <index> <shells_left>
 //! custom_challenge <layout_digest> <shells_left>
 //! seasonal <token>
+//! haptics 1
 //! bind fire SPACE A
 //! run <seed> <screens> <shells> <shots> <daily>
 //! ```
 //!
 //! `version`, `volume`, `muted`, `title_music` and `learned` are always written. Optional
-//! settings (`touch_aim`, `arc_hint`, `last_arc`, `idle_demo`, `controller`, `seasonal`) appear
+//! settings (`touch_aim`, `arc_hint`, `last_arc`, `idle_demo`, `controller`, `seasonal`, `haptics`) appear
 //! only once the player has chosen a value. There is one `challenge` line per bundled challenge
 //! cleared and one `custom_challenge` line per custom layout cleared (each keeping the most
 //! shells left over), one `bind` line per overridden action, and one `run` line per board
@@ -208,6 +209,9 @@ pub struct Save {
     pub custom_challenges: Vec<(u64, u8)>,
     /// Cosmetic target skins. Missing or malformed settings use Auto.
     pub seasonal: Option<crate::seasonal::Seasonal>,
+    /// The game is felt through the phone (`haptics.rs`). `None` until the
+    /// player toggles VIBRATION in Controls, which reads as on.
+    pub haptics: Option<bool>,
     /// The file on disk was written by a newer build than this one. The save
     /// is treated as empty and, more importantly, is never overwritten — a
     /// player who downgrades for one session should not lose their board.
@@ -287,6 +291,7 @@ impl Default for Save {
             challenges: Vec::new(),
             custom_challenges: Vec::new(),
             seasonal: None,
+            haptics: None,
             from_the_future: false,
         }
     }
@@ -356,6 +361,13 @@ impl Save {
                 }
                 Some("controller") => {
                     save.controller = match it.next() {
+                        Some("1") => Some(true),
+                        Some("0") => Some(false),
+                        _ => None,
+                    }
+                }
+                Some("haptics") => {
+                    save.haptics = match it.next() {
                         Some("1") => Some(true),
                         Some("0") => Some(false),
                         _ => None,
@@ -456,6 +468,9 @@ impl Save {
         }
         if let Some(season) = self.seasonal {
             out.push_str(&format!("seasonal {}\n", season.token()));
+        }
+        if let Some(on) = self.haptics {
+            out.push_str(&format!("haptics {}\n", on as u8));
         }
         for (action, key, pad) in &self.bindings {
             out.push_str(&format!("bind {action} {key} {pad}\n"));
@@ -805,6 +820,21 @@ mod tests {
     }
 
     #[test]
+    fn the_haptics_setting_defaults_for_old_saves_and_is_saved_once_toggled() {
+        let old = Save::parse("version 2\nvolume 70\n");
+        assert_eq!(old.haptics, None);
+        assert!(!old.serialize().contains("haptics"));
+        for on in [true, false] {
+            let chosen = Save {
+                haptics: Some(on),
+                ..Save::default()
+            };
+            assert_eq!(Save::parse(&chosen.serialize()).haptics, Some(on));
+        }
+        assert_eq!(Save::parse("haptics maybe\n").haptics, None);
+    }
+
+    #[test]
     fn the_idle_demo_setting_defaults_for_old_saves_and_is_saved_once_toggled() {
         // A save from before the demo has no line: not chosen, so the
         // game's default (on) applies, and nothing new is written for it.
@@ -900,7 +930,7 @@ mod tests {
 
             #[test]
             fn any_line_soup_parses_without_panicking(
-                lines in prop::collection::vec("(version|unlocked|volume|muted|title_music|learned|touch_aim|arc_hint|last_arc|idle_demo|controller|challenge|custom_challenge|bind|run)( [^\\n ]{0,24}){0,6}", 0..30)
+                lines in prop::collection::vec("(version|unlocked|volume|muted|title_music|learned|touch_aim|arc_hint|last_arc|idle_demo|controller|haptics|challenge|custom_challenge|bind|run)( [^\\n ]{0,24}){0,6}", 0..30)
             ) {
                 let _ = Save::parse(&lines.join("\n"));
             }

@@ -293,6 +293,8 @@ pub enum Action {
     Star,
     AimMode,
     ArcHint,
+    /// Controls, touch: VIBRATION on or off.
+    Haptics,
     /// A seed keypad key: types its character.
     Type(char),
     /// The seed keypad's DEL.
@@ -455,6 +457,7 @@ impl Action {
             | Self::DroneTrial
             | Self::AimMode
             | Self::ArcHint
+            | Self::Haptics
             | Self::Type(_)
             | Self::Delete
             | Self::Edit(_)

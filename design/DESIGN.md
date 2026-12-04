@@ -1733,6 +1733,12 @@ versus duel.
   like LAST ARC: `idle_demo` in the save, written only once chosen, so every
   save from before the demo reads as on. No `VERSION` bump: older builds skip
   the line.
+- **VIBRATION: ON/OFF** beside it on a touchscreen's Controls (December
+  2026): the phone pulses with the recoil, each landing, a collapse, and a
+  versus hit or win (`haptics.rs`). `haptics` in the save, written only once
+  chosen and read as on; no `VERSION` bump. The demo and a watched replay
+  are never felt, and mute does not silence it. Phones only for now: a
+  controller does not rumble.
 - **Any input ends it** and returns to the title: any key (read by the game or
   not), a pad button, an analog trigger, the stick, the back gesture, a tap.
   That input is spent: no action is read on the frame it arrives, and touches

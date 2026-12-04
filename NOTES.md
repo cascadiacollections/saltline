@@ -1430,3 +1430,30 @@ this x86-64 machine; CI compares them on the other platforms.
 **Public signatures.** Added: `Screen::fire_traces`, `Screen::apply_traces`,
 `solver::first_solution`, `dmath::dir_from_ticks_computed`. None changed or
 removed; `Screen::apply_shot` keeps its signature and behaviour.
+
+## Haptics (December 2026)
+
+On a phone the game is felt where it is heard. `haptics.rs` maps a sound to
+a pulse (recoil 60 ms at 0.9, terrain 80 ms at 0.5, structure 120 ms at 0.8,
+ricochet 25 ms at 0.4, airburst 70 ms at 0.7, collapse 300 ms at full, a
+versus hit 150 ms at 0.9, a win 160 ms at 0.6) and `Game::play` sends it
+beside the sound as `Effect::Pulse`. The whistle, drafts, the low-shell
+warning, menus and music have none.
+
+- **Never when the game is shown, not played**: the attract demo, a watched
+  replay (and its skips), the soak benchmark and the profiling build.
+- **One pulse a batch of effects**, the strongest: a new pulse cuts the
+  last one off (`Input.vibrate_handheld`).
+- **Setting.** VIBRATION on a touchscreen's Controls, sharing a row with
+  IDLE DEMO because the screen was full. `haptics` in the save, written only
+  once chosen, read as on; no `VERSION` bump. Mute does not silence it.
+- **Permission.** The three Android presets ask for `VIBRATE`, a normal
+  permission with no prompt.
+- **Phones only.** A controller does not rumble yet, and a keyboard-and-pad
+  Controls screen has no row for it.
+- **Checked on the Pixel 10** (Android 17) through `dumpsys
+  vibrator_manager`, with a profiling build made before that build was
+  excluded: recoil (60 ms, 0.90) and collapse (300 ms, 1.00) were played at
+  the amplitude asked for, shot after shot. How it feels in the hand has not
+  been judged, the Controls button has not been seen on a device, and iOS
+  has not been run. The numbers are first guesses.

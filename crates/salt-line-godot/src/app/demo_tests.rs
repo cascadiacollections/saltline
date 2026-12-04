@@ -188,6 +188,21 @@ fn the_idle_demo_comes_only_from_the_title() {
 }
 
 #[test]
+fn the_demo_is_never_felt() {
+    let mut g = game();
+    g.tick(FRAME, &keys(&[Key::D]));
+    assert!(g.in_demo() && g.haptics_on());
+    let mut shots = 0;
+    for _ in 0..(60 * 90) {
+        for e in g.tick(FRAME, &idle()) {
+            assert!(!matches!(e, Effect::Pulse(_)), "the demo pulsed the phone");
+            shots += usize::from(e == Effect::Play(Sound::Fire));
+        }
+    }
+    assert!(shots > 0, "the demo fired in ninety seconds");
+}
+
+#[test]
 fn the_idle_demo_can_be_turned_off_in_controls_and_is_saved() {
     let mut g = game();
     assert!(g.idle_demo_on(), "on by default, an old save included");

@@ -793,7 +793,14 @@ impl Painter<'_> {
                 } else {
                     "IDLE DEMO: OFF"
                 };
-                y = self.menu_row(y, Action::Demo, "", demo, fg);
+                let buzz = if self.g.haptics_on() {
+                    "VIBRATION: ON"
+                } else {
+                    "VIBRATION: OFF"
+                };
+                // Two to a row: the screen has no room for another.
+                self.menu_row_at(y, Action::Demo, demo, fg, -w / 4);
+                y = self.menu_row_at(y, Action::Haptics, buzz, fg, w / 4);
                 let aim = match self.g.touch_aim() {
                     TouchAim::Buttons => "AIM: BUTTONS",
                     TouchAim::Drag => "AIM: DRAG",
@@ -2607,6 +2614,7 @@ mod tests {
             g.save.seasonal = Some(crate::seasonal::Seasonal::Thanksgiving);
             let (canvas, buttons) = draw(&g);
             assert!(actions(&buttons).contains(&Action::Seasonal));
+            assert!(actions(&buttons).contains(&Action::Haptics));
             assert!(actions(&buttons).contains(&Action::Back));
             for button in &buttons {
                 assert!(

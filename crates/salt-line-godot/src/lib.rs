@@ -73,6 +73,7 @@ pub mod engine_validation;
 pub mod font;
 pub mod frame;
 pub mod game;
+pub mod haptics;
 pub mod history;
 pub mod icons;
 pub mod input;
