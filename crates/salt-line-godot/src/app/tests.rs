@@ -1652,6 +1652,64 @@ fn button(action: Action) -> Button {
     }
 }
 
+fn pulses(fx: &[Effect]) -> Vec<crate::haptics::Haptic> {
+    fx.iter()
+        .filter_map(|e| match e {
+            Effect::Pulse(h) => Some(*h),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_shot_is_felt_as_it_is_heard_unless_vibration_is_off() {
+    use crate::haptics::Haptic;
+    for on in [None, Some(true), Some(false)] {
+        let mut g = playing(1);
+        g.save.haptics = on;
+        let mut fx = tick(&mut g, keys(&[Key::Space]));
+        assert!(fx.contains(&Effect::Play(Sound::Fire)));
+        fx.extend(run_until(&mut g, 4000, |g| g.play.anim.is_none()));
+        let heard: Vec<Haptic> = fx
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Play(s) => Haptic::of(*s),
+                _ => None,
+            })
+            .collect();
+        assert!(heard.len() >= 2, "the shot fired and ended: {heard:?}");
+        if on == Some(false) {
+            assert_eq!(pulses(&fx), vec![]);
+        } else {
+            assert_eq!(pulses(&fx), heard, "on by default");
+        }
+    }
+}
+
+#[test]
+fn the_vibration_toggle_is_saved_and_gives_a_sample_when_turned_on() {
+    let mut g = game();
+    g.mode = Mode::Controls;
+    assert!(g.haptics_on());
+    let tap = |g: &mut Game| {
+        g.set_buttons(&[button(Action::Haptics)]);
+        g.events(&[Event::FingerDown {
+            index: 0,
+            x: 5.0,
+            y: 5.0,
+        }]);
+        g.events(&[Event::FingerUp { index: 0 }]);
+        tick(g, idle())
+    };
+    let fx = tap(&mut g);
+    assert_eq!(g.save.haptics, Some(false));
+    assert_eq!(pulses(&fx), vec![], "turning it off is not felt");
+    let fx = tap(&mut g);
+    assert_eq!(g.save.haptics, Some(true));
+    assert_eq!(pulses(&fx).len(), 1);
+    assert!(g.save.serialize().contains("haptics 1\n"));
+}
+
 #[test]
 fn touch_settings_cycle_and_are_written_on_leaving() {
     let mut g = game();

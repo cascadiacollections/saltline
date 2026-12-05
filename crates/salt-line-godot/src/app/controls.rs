@@ -326,6 +326,17 @@ impl Game {
                     self.settings.touch();
                     self.play(Sound::Ui);
                 }
+                if self.input.touch.pressed(Action::Haptics) {
+                    let on = !self.haptics_on();
+                    self.save.haptics = Some(on);
+                    self.settings.touch();
+                    self.play(Sound::Ui);
+                    if on {
+                        // A sample, so turning it on can be felt.
+                        self.fx
+                            .push(Effect::Pulse(crate::haptics::Haptic::Structure));
+                    }
+                }
                 if self.action_pressed(Action::LastArc) {
                     self.save.last_arc = Some(!self.last_arc_on());
                     self.settings.touch();

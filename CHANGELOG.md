@@ -70,6 +70,9 @@ unsigned (macOS and Windows will warn before they run).
 
 ### Added
 
+- On a phone the game can be felt: a pulse for the recoil, each landing, a
+  ricochet, an airburst and a collapse, and for a versus hit or win.
+  VIBRATION in Controls turns it off. The demo and replays are never felt.
 - COPY CODE on a challenge's result screen puts its layout's share code on
   the clipboard. Paste it in the editor (PASTE A CODE) to test-fire, change
   or pass it on.

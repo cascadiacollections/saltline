@@ -951,7 +951,7 @@ impl Game {
         let kept: Vec<Effect> = self
             .fx
             .drain(from..)
-            .filter(|e| !matches!(e, Effect::Play(_)))
+            .filter(|e| !matches!(e, Effect::Play(_) | Effect::Pulse(_)))
             .collect();
         self.fx.extend(kept);
         self.fx.push(Effect::Redraw);

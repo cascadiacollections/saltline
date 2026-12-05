@@ -107,6 +107,7 @@
 //! | Effect | Emitted by | Adapter action | Feedback via `stored()` | Dropped after panic |
 //! |---|---|---|---|---|
 //! | `Play(Sound)` | firing, landing and collapse (`app/play.rs`), a versus shot landing or hitting and a round or match won (`app/versus.rs`), a draft offered or taken, menu choices, the low-shell warning | `play()` on that sound's `AudioStreamPlayer` | no | no |
+//! | `Pulse(Haptic)` | [`Game::play`], beside the `Play` of a sound that has a pulse (`haptics.rs`), when VIBRATION is on and the game is being played, not shown; turning VIBRATION on, as a sample | `Input.vibrate_handheld` on a phone, the strongest of the frame only; nothing elsewhere | no | no |
 //! | `Volume(dB)` | mute, the Controls volume (the node sets it once itself at launch) | `set_volume_db` on every player | no | no |
 //! | `TitleMusic(on)` | the title music toggle and transitions to/from the title | start or stop the looping title player | no | no |
 //! | `Redraw` | any status note, a buffer change, pausing, and [`Game::tick`] when the frame's [`FrameState`] changed | `frame::Redraw::mark` | no | no |
@@ -514,6 +515,9 @@ impl Store {
 pub enum Effect {
     /// Play this sound from the start.
     Play(Sound),
+    /// Pulse the phone once (`haptics.rs`). Only with VIBRATION on, and
+    /// never for the attract demo or a replay being watched.
+    Pulse(crate::haptics::Haptic),
     /// Set every sound player's volume, in dB.
     Volume(f32),
     /// Start or stop the dedicated looping title player.
@@ -719,6 +723,8 @@ pub struct FrameState {
         Option<ArcHint>,
         u32,
     ),
+    /// The VIBRATION setting.
+    haptics: Option<bool>,
     /// The attract demo running, and the IDLE DEMO setting.
     demo: (bool, Option<bool>),
     /// A watch (paused, speed, ended, entry), the REPLAYS list's chosen
@@ -2079,6 +2085,7 @@ impl Game {
                 self.save.arc_hint,
                 self.save.learned,
             ),
+            haptics: self.save.haptics,
             demo: (self.demo.is_some(), self.save.idle_demo),
             watch: (
                 self.watch_fingerprint(),

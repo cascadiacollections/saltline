@@ -922,6 +922,8 @@ impl SaltLine {
 
     /// Carry out what the core asked for, in the order it asked.
     fn apply(&mut self, fx: Vec<Effect>) {
+        // One pulse a batch, the strongest: a new one cuts the last off.
+        let mut pulse: Option<crate::haptics::Haptic> = None;
         for effect in fx {
             // Nothing is written after a panic, even what was queued before
             // it. See `app`'s module docs.
@@ -929,6 +931,7 @@ impl SaltLine {
                 continue;
             }
             match effect {
+                Effect::Pulse(h) => pulse = Some(crate::haptics::stronger(pulse, h)),
                 Effect::Play(sound) => {
                     if let Some(player) =
                         self.audio.get_mut(sound as usize).and_then(Option::as_mut)
@@ -1110,6 +1113,18 @@ impl SaltLine {
                     }
                 }
             }
+        }
+        // A phone, and a person holding it: the soak benchmark and the
+        // profiling build drive the gun themselves, and a motor running
+        // through a capture would change what it measures.
+        let held = self.g.display.mobile && self.bench.is_none() && !cfg!(feature = "profiling");
+        if let Some(h) = pulse.filter(|_| held) {
+            let p = h.pulse();
+            Input::singleton()
+                .vibrate_handheld_ex()
+                .duration_ms(p.ms)
+                .amplitude(p.strength)
+                .done();
         }
     }
 }
