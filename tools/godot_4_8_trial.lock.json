@@ -1,21 +1,21 @@
 {
   "trial": {
-    "id": "4.8-rc1",
-    "godot": "4.8-rc1",
-    "editor_version": "4.8.rc1",
-    "commit": "7c97c297793ce4711679491d34693a5719a79ebe",
-    "commit_prefix": "7c97c2977",
-    "version_status": "rc1",
+    "id": "4.8-rc2",
+    "godot": "4.8-rc2",
+    "editor_version": "4.8.rc2",
+    "commit": "5ba7e0ac415f3c73859c42241a0c4c174f7d29a1",
+    "commit_prefix": "5ba7e0ac4",
+    "version_status": "rc2",
     "source_tag_on_godotengine_godot": false,
-    "builds_release": "https://github.com/godotengine/godot-builds/releases/download/4.8-rc1",
+    "builds_release": "https://github.com/godotengine/godot-builds/releases/download/4.8-rc2",
     "artifacts": {
       "editor_linux_x86_64": {
-        "name": "Godot_v4.8-rc1_linux.x86_64.zip",
-        "sha512": "474c3e41c53a1f4a77960c6cba8a0297f7ea0fb8090f392aabf5c38221eba085b078dc5a063702117bacd32ec98a702833c958e0952801b9124c075ce4e61ce6"
+        "name": "Godot_v4.8-rc2_linux.x86_64.zip",
+        "sha512": "1f1ec6b7e20b77a9600094bf91477e1a6010f90a1db41606543ef735d54ea08f5b87573ed150836e42b8788d34fa0425fcaf60ed5e5b3aba927be945bccc4e66"
       },
       "export_templates": {
-        "name": "Godot_v4.8-rc1_export_templates.tpz",
-        "sha512": "26185f9cc76ef720adecb20e3f9d695721bcd160bc30ccef9890de7569a8697a19197906f835c236fcd424c85fe0e26d5fd5cfd05e304d6eec4a1b93595c14f1"
+        "name": "Godot_v4.8-rc2_export_templates.tpz",
+        "sha512": "2e371b880b91f8806beda708d865b25bc2e1c941abb83be2f4fda4bc4150b9e0509bcbac3aac1918d0a6504439b275a6c940e5506d6e7e6c54849ed49a973b88"
       }
     }
   },
@@ -43,6 +43,6 @@
     "profile_drops": ["module_regex_enabled"],
     "profile_sets": {"rendering_device": false},
     "modules_added_since_4_7_2": ["texture_streaming", "tilemap", "visionos_xr"],
-    "key": "021e1f0675cbf2c3"
+    "key": "1164caee7c9ad9dd"
   }
 }
