@@ -50,6 +50,9 @@ class LockAndProfileTests(unittest.TestCase):
         presets = (ROOT / "export_presets.cfg").read_text(encoding="utf-8")
         found = re.search(r'^application/additional_plist_content="(.*?)"$', presets, re.M | re.S)
         assert found is not None, "no additional_plist_content in the iOS preset"
+        # One line: tools/godot_template.py reads the presets with configparser,
+        # which rejects continuation lines that start with "<".
+        self.assertNotIn("\n", found.group(1))
         doc = f'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{found.group(1)}</dict></plist>'
         models = plistlib.loads(doc.encode("utf-8"))["godot_cmdline_models"]
         compat = ["--rendering-method", "gl_compatibility"]
