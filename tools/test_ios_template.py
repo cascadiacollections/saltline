@@ -24,12 +24,19 @@ def tiny_zip(path: Path, payload: bytes) -> None:
 
 
 class LockAndProfileTests(unittest.TestCase):
-    def test_the_android_key_is_unchanged_and_ios_is_unpinned(self):
+    def test_the_android_key_stays_put_when_ios_is_pinned(self):
         lock = json.loads((ROOT / "tools" / "godot_templates.lock.json").read_text(encoding="utf-8"))
         self.assertEqual(gt.key(), lock["key"])
         self.assertEqual(lock["key"], "c381d799fc6864ef")
+        self.assertEqual(
+            lock["files"]["libgodot.android.template_release.arm64.so"],
+            "45fc761468406b9243665a14866a8652657495288478fde6e04c3c80ceaba702",
+        )
         self.assertEqual(lock["ios"]["archive"], "ios.zip")
-        self.assertIsNone(lock["ios"]["sha256"])
+        self.assertEqual(
+            lock["ios"]["sha256"],
+            "3030f8b08669bd4aec19a2a23407425dc1481201cf6bbb901d0a14794f0c3472",
+        )
         # iOS build helpers must stay out of the Android key.
         for name in ("build_ios", "prepare_ios", "repack_ios", "ios_profile"):
             self.assertNotIn(getattr(gt, name), gt.RECIPE)
@@ -235,9 +242,11 @@ class PrepareTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("official", proc.stderr.lower())
-        self.assertIn("not Salt Line's stripped", proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        # The lock pins ios.zip, so a dry run names that digest and the
+        # official fallback. It does not warn that nothing is pinned.
+        self.assertIn("3030f8b08669bd4aec19a2a23407425dc1481201cf6bbb901d0a14794f0c3472", proc.stdout)
+        self.assertIn("official", proc.stdout.lower())
         self.assertFalse(out.exists())
 
 
