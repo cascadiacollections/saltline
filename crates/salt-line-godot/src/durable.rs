@@ -33,6 +33,14 @@
 //! in [`pick`] catch. The run files (`resume`) make the same choice through
 //! [`pick_by`], with their own test of a sound copy (`resume::sound`).
 //!
+//! On Apple platforms both flushes are `F_BARRIERFSYNC`, not the
+//! `F_FULLFSYNC` that `sync_all` issues there ([`flush`]). The full flush
+//! empties the drive's whole cache and took about 10 ms a save on an iPhone,
+//! on the main thread, at every shot that rewrites the run files: a dropped
+//! frame or two each time. What steps 2 and 4 need is order, the data before
+//! the rename and the rename before anything after it, and a barrier gives
+//! that. A power cut can then lose the newest save, but never tear one.
+//!
 //! # The read: which copy to trust
 //!
 //! [`pick`] looks at both files and prefers, in order: a *sound* main, a
@@ -66,7 +74,7 @@ use std::path::Path;
 /// Replace `main` with `text`, never leaving a half-written file in its place.
 ///
 /// The new contents go to `temp` in full and are flushed to the device
-/// (`sync_all`) before `temp` is renamed over `main`. Without the flush a
+/// ([`flush`]) before `temp` is renamed over `main`. Without the flush a
 /// journalling filesystem may commit the rename before the data, and a crash
 /// then leaves an empty save where the old one was. On Unix `rename` is
 /// atomic by POSIX. On Windows `std` calls `MoveFileExW` or
@@ -82,16 +90,40 @@ pub fn write_atomic(main: &Path, temp: &Path, text: &str) -> io::Result<()> {
     {
         let mut f = File::create(temp)?;
         f.write_all(text.as_bytes())?;
-        f.sync_all()?;
+        flush(&f)?;
     }
     fs::rename(temp, main)?;
     #[cfg(unix)]
     if let Some(dir) = main.parent() {
         if let Ok(d) = File::open(dir) {
-            let _ = d.sync_all();
+            let _ = flush(&d);
         }
     }
     Ok(())
+}
+
+/// Flush `f` to the device, for [`write_atomic`]: `sync_all`, except on
+/// Apple platforms, where that is `F_FULLFSYNC` and this is
+/// `F_BARRIERFSYNC` (module docs). A filesystem that refuses the barrier
+/// gets `sync_all` after all.
+fn flush(f: &File) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::ffi::c_int;
+        use std::os::fd::AsRawFd;
+
+        /// `<sys/fcntl.h>`: fsync and a write barrier to the drive.
+        const F_BARRIERFSYNC: c_int = 85;
+        extern "C" {
+            fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+        }
+        // SAFETY: the descriptor is open for as long as `f` is borrowed, and
+        // F_BARRIERFSYNC takes no third argument.
+        if unsafe { fcntl(f.as_raw_fd(), F_BARRIERFSYNC) } != -1 {
+            return Ok(());
+        }
+    }
+    f.sync_all()
 }
 
 /// Which copy of the save to read.

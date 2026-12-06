@@ -157,6 +157,30 @@ pub mod device {
         }
     }
 
+    /// End the process at once, for iOS, which ignores `SceneTree::quit`.
+    ///
+    /// Not `std::process::exit`: that runs the C++ static destructors while
+    /// Godot's render and audio threads are still running, and one of them
+    /// then locks a destroyed mutex. libc++ throws `mutex lock failed`, and
+    /// the app dies on SIGABRT with a crash report instead of exiting.
+    /// `_exit` ends the process without running anything, so whatever must
+    /// outlive the process (the save, the run files, the benchmark's CSV)
+    /// has to be written first.
+    #[cfg(target_os = "ios")]
+    pub fn exit_now() -> ! {
+        use std::io::Write;
+
+        extern "C" {
+            fn _exit(status: std::ffi::c_int) -> !;
+        }
+        // `_exit` skips stdio's buffers too; flush the log lines first.
+        let _ = std::io::stdout().flush();
+        // SAFETY: `_exit` takes any status and never returns. It runs no
+        // destructors or handlers, so it cannot reach the torn-down state
+        // that `exit` does.
+        unsafe { _exit(0) }
+    }
+
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     mod apple {
         //! `[[NSProcessInfo processInfo] thermalState]` through the

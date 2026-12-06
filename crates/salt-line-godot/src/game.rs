@@ -907,16 +907,18 @@ impl SaltLine {
 
 impl SaltLine {
     /// End the app. iOS ignores `SceneTree::quit` (apps there are meant to
-    /// be closed from the home screen), so there the process exits itself,
-    /// after the writes a close would make: no `EXIT_TREE` follows. After a
-    /// panic `apply` still writes nothing.
+    /// be closed from the home screen), so there the process exits itself
+    /// (`perf::device::exit_now`), after the writes a close would make: no
+    /// `EXIT_TREE` follows. After a panic `apply` still writes nothing.
     fn quit(&mut self) {
-        if cfg!(target_os = "ios") {
+        #[cfg(target_os = "ios")]
+        {
             let pending = std::mem::take(&mut self.events);
             let fx = self.g.closing(&pending);
             self.apply(fx);
-            std::process::exit(0);
+            perf::device::exit_now();
         }
+        #[cfg(not(target_os = "ios"))]
         self.base().get_tree().quit();
     }
 
