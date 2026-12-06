@@ -856,12 +856,32 @@ def ios_profile(dest: Path) -> Path:
     return dest
 
 
-def scons_release(src: Path, jobs: int, flags: list[str], profile: Path) -> None:
+def platform_patches(platform: str) -> list[Path]:
+    """Patches only one platform's engine takes: tools/godot_patches/<platform>/
+    (docs/godot-templates.md). `patches()` does not look in the folders, so
+    neither the Android key nor the Android build sees them, and a change to
+    one moves only the key of the platform it is for."""
+    return sorted((PATCHES / platform).glob("*.patch"))
+
+
+def apply_patches(src: Path, todo: list[Path], reverse: bool = False) -> None:
+    for patch in reversed(todo) if reverse else todo:
+        run(["git", "apply", *(["--reverse"] if reverse else []), "--whitespace=nowarn", str(patch)], cwd=src)
+
+
+def scons_release(src: Path, jobs: int, flags: list[str], profile: Path, platform: str = "") -> None:
+    """A release build from the patched source: the shared patches, then
+    the platform's own (`platform_patches`) on top, taken off in reverse."""
+    extra = platform_patches(platform) if platform else []
     fetch_source(src)
     check_profile(src)
     patch_source(src)
     try:
-        run([*SCONS, f"-j{jobs}", *flags, f"build_profile={profile}"], cwd=src)
+        apply_patches(src, extra)
+        try:
+            run([*SCONS, f"-j{jobs}", *flags, f"build_profile={profile}"], cwd=src)
+        finally:
+            apply_patches(src, extra, reverse=True)
     finally:
         patch_source(src, reverse=True)
 
@@ -917,7 +937,7 @@ def repack_ios(official: Path, library: Path, dest: Path) -> None:
 def build_ios(src: Path, out: Path, jobs: int, optimize: str, official_zip: Path | None) -> None:
     profile = ios_profile(out / "godot_build_profile.ios.json")
     flags = [*release_flags("ios", "arm64", optimize), "simulator=no"]
-    scons_release(src, jobs, flags, profile)
+    scons_release(src, jobs, flags, profile, platform="ios")
     library = one_product(
         src,
         lambda name: "template_release" in name and name.endswith(".a") and "simulator" not in name and "ios" in name,

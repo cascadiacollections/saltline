@@ -1,0 +1,45 @@
+iOS: create the GL ES context whenever the OpenGL layer is used
+
+GDTOpenGLLayer created its EAGLContext only when the
+rendering/renderer/rendering_method setting read "gl_compatibility". The
+layer itself is only made for the opengl3 driver (GDTViewIOS), but that
+driver can come from --rendering-method gl_compatibility or from
+rendering_device/fallback_to_opengl3 while the setting still reads
+"mobile". The context was then nil, framebuffer creation failed
+("failed to make complete framebuffer object 0") and the app died on
+SIGSEGV. With this patch the layer always creates its context.
+
+Against Godot 4.7.2-stable. Checked on an iPhone 18 Pro, iOS 27: with the
+project setting at "gl_compatibility", the unpatched engine already runs
+Compatibility (60 fps, about half Mobile's video memory); this makes the
+command-line switch and the Metal fallback reach the same path.
+
+diff --git a/platform/ios/display_layer_ios.mm b/platform/ios/display_layer_ios.mm
+index 554c159..54be21f 100644
+--- a/platform/ios/display_layer_ios.mm
++++ b/platform/ios/display_layer_ios.mm
+@@ -92,14 +92,16 @@ - (void)initializeDisplayLayer {
+ 			kEAGLDrawablePropertyColorFormat,
+ 			nil];
+ 
+-	// Create GL ES 3 context
+-	if (GLOBAL_GET("rendering/renderer/rendering_method") == "gl_compatibility") {
+-		context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
+-		NSLog(@"Setting up an OpenGL ES 3.0 context.");
+-		if (!context) {
+-			NSLog(@"Failed to create OpenGL ES 3.0 context!");
+-			return;
+-		}
++	// Create GL ES 3 context. This layer only exists for the opengl3 driver
++	// (GDTViewIOS), so create it unconditionally: the project setting still
++	// reads "mobile" when the driver came from --rendering-method or from
++	// rendering_device/fallback_to_opengl3, and a nil context then fails
++	// framebuffer creation and crashes.
++	context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
++	NSLog(@"Setting up an OpenGL ES 3.0 context.");
++	if (!context) {
++		NSLog(@"Failed to create OpenGL ES 3.0 context!");
++		return;
+ 	}
+ 
+ 	if (![EAGLContext setCurrentContext:context]) {
