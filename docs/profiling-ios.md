@@ -33,7 +33,7 @@ just ios-launch --rendering-method gl_compatibility
 
 To ship it, set the `.ios` line to `"gl_compatibility"`.
 
-On iOS 27 Compatibility does not start: on an iPhone 18 Pro (December 2026) OpenGL ES fails to create its framebuffer (`failed to make complete framebuffer object 0`) and the app dies on SIGSEGV. So `rendering_device/fallback_to_opengl3` is no safety net there either, and Mobile is the only renderer to benchmark until that changes.
+Compatibility runs on iOS when the project selects it, that is when the `.ios` line says `"gl_compatibility"`. On an iPhone 18 Pro (December 2026) Salt Line held a steady 60 fps on it (GL is capped at 60 Hz even on a 120 Hz screen; Mobile ran at 120) with about half the video memory, 51 MiB against 107. Selected any other way it crashes: Godot 4.7.2's `GDTOpenGLLayer` creates its GL context only when the `rendering/renderer/rendering_method` setting reads `gl_compatibility`. Chosen by `--rendering-method gl_compatibility` or by `rendering_device/fallback_to_opengl3`, the setting still reads `mobile`, so there is no context, framebuffer creation fails (`failed to make complete framebuffer object 0`), and the app dies on SIGSEGV. Until the engine is patched, the `ios-launch`/`ios-bench` renderer switch and the Metal fallback do not work on iOS; to compare, change the `.ios` line and rebuild.
 
 Compatibility used about 190 MiB less memory on desktop (`docs/rendering-footprint.md`), and the SE has only 3 GB. Run the benchmark on both renderers before deciding.
 
