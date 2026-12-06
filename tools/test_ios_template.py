@@ -33,10 +33,10 @@ class LockAndProfileTests(unittest.TestCase):
             "45fc761468406b9243665a14866a8652657495288478fde6e04c3c80ceaba702",
         )
         self.assertEqual(lock["ios"]["archive"], "ios.zip")
-        self.assertEqual(
-            lock["ios"]["sha256"],
-            "3030f8b08669bd4aec19a2a23407425dc1481201cf6bbb901d0a14794f0c3472",
-        )
+        # Null between a lock change that clears the pin and the pin of the
+        # rebuilt zip (docs/godot-templates.md), else a sha256.
+        sha = lock["ios"]["sha256"]
+        self.assertTrue(sha is None or (isinstance(sha, str) and len(sha) == 64), sha)
         # iOS build helpers must stay out of the Android key.
         for name in ("build_ios", "prepare_ios", "repack_ios", "ios_profile"):
             self.assertNotIn(getattr(gt, name), gt.RECIPE)
@@ -243,9 +243,11 @@ class PrepareTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        # The lock pins ios.zip, so a dry run names that digest and the
-        # official fallback. It does not warn that nothing is pinned.
-        self.assertIn("3030f8b08669bd4aec19a2a23407425dc1481201cf6bbb901d0a14794f0c3472", proc.stdout)
+        # When the lock pins ios.zip, a dry run names that digest beside the
+        # official fallback.
+        lock = json.loads((ROOT / "tools" / "godot_templates.lock.json").read_text(encoding="utf-8"))
+        if lock["ios"]["sha256"]:
+            self.assertIn(lock["ios"]["sha256"], proc.stdout)
         self.assertIn("official", proc.stdout.lower())
         self.assertFalse(out.exists())
 
