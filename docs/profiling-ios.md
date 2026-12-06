@@ -19,7 +19,7 @@ You also need Godot 4.7.2 with its export templates, Xcode signed in to the team
 | Debug | `just ios` | The perf overlay, Instruments with symbols. Rust is unoptimised (opt-level 1), so don't trust its frame times. |
 | Release | `just ios release` | Benchmarks and Game Performance traces. No overlay. |
 
-Both export through `ios-project`. The iOS preset is arm64-only, iPhone and iPad, with `min_ios_version` 16.0. The Rust library is built for `aarch64-apple-ios` with the same deployment target (`ios-lib`, `tools/testflight.py`). `salt_line.gdextension` maps `ios.debug` and `ios.release` to `target/aarch64-apple-ios/{debug,release}`.
+Both export through `ios-project`. The iOS preset is arm64-only, iPhone and iPad, with `min_ios_version` 16.0. The Rust library is built for `aarch64-apple-ios` with the same deployment target (`ios-lib`, `tools/testflight.py`). `salt_line.gdextension` maps `ios.debug` and `ios.release` to `target/aarch64-apple-ios/{debug,release}`. A release export runs `prepare-ios` first, so it uses `build/godot-templates/ios.zip` and says when that zip is still the official template (`docs/godot-templates.md`). Debug does not.
 
 ## Renderer
 
