@@ -15,6 +15,9 @@ APP = "SaltLine"
 CRATE = "salt-line-godot"
 LIB = "libsalt_line_godot"
 BUNDLE = "com.cascadiacollections.saltline"
+# The iOS preset's application/min_ios_version (Justfile ios_min). The Rust
+# binary is linked at this floor.
+IOS_MIN = "16.0"
 
 def run(*args, **kwargs):
     subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True, **kwargs)
@@ -23,6 +26,25 @@ def default_build_number():
     now = datetime.datetime.now(datetime.timezone.utc)
     days = (now.date() - datetime.date(2020, 1, 1)).days
     return f"{days}.{now.hour}.{now.minute}"
+
+def align_framework_minimum_os(project):
+    # Godot 4.7.2 wraps the dylib with MinimumOSVersion 15.0, its platform
+    # floor, and ignores the preset. The binary is linked at IOS_MIN. App
+    # Store Connect rejects a plist floor below the binary's minimum.
+    frameworks = list(project.rglob(f"{LIB}.framework"))
+    if not frameworks:
+        raise RuntimeError("Export is missing the iOS GDExtension framework")
+    for framework in frameworks:
+        info = framework / "Info.plist"
+        if not info.is_file():
+            raise RuntimeError(f"{framework} has no Info.plist")
+        with info.open("rb") as f:
+            metadata = plistlib.load(f)
+        previous = metadata.get("MinimumOSVersion")
+        metadata["MinimumOSVersion"] = IOS_MIN
+        with info.open("wb") as f:
+            plistlib.dump(metadata, f)
+        print(f"{info.relative_to(project)}: MinimumOSVersion {previous} -> {IOS_MIN}", flush=True)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -53,8 +75,7 @@ def main():
         return
     cargo = subprocess.check_output(["rustup", "which", "cargo"], cwd=ROOT, text=True).strip()
     rustc = subprocess.check_output(["rustup", "which", "rustc"], cwd=ROOT, text=True).strip()
-    # The iOS preset's application/min_ios_version (Justfile ios_min).
-    env = dict(os.environ, RUSTC=rustc, IPHONEOS_DEPLOYMENT_TARGET="16.0")
+    env = dict(os.environ, RUSTC=rustc, IPHONEOS_DEPLOYMENT_TARGET=IOS_MIN)
     run("rustup", "target", "add", "aarch64-apple-ios")
     run(cargo, "build", "-p", CRATE, env=env)
     run(cargo, "build", "--release", "-p", CRATE, "--target", "aarch64-apple-ios", env=env)
@@ -64,8 +85,7 @@ def main():
     project.mkdir()
     run("bash", "tools/godot_headless.sh", "--frame-delay", "800", "--import")
     run("bash", "tools/godot_headless.sh", "--export-release", "iOS", project / f"{APP}.ipa")
-    if not list(project.rglob(f"{LIB}.framework")):
-        raise RuntimeError("Export is missing the iOS GDExtension framework")
+    align_framework_minimum_os(project)
     info = project / APP / f"{APP}-Info.plist"
     with info.open("rb") as f:
         metadata = plistlib.load(f)
