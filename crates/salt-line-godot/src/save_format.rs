@@ -499,9 +499,18 @@ impl Save {
     /// it did not make the cut. Persisting is the caller's job: the core
     /// asks the node for it with `app::Effect::Store`.
     pub fn place(&mut self, entry: Entry) -> Option<usize> {
+        // The stable sort puts the new entry after every one that ranks
+        // with it or above. Counted, not searched for: an equal entry
+        // already on the board (the same seed played to the same result)
+        // is not this one.
+        let at = self
+            .scores
+            .iter()
+            .filter(|e| e.rank() >= entry.rank())
+            .count();
         self.scores.push(entry);
         self.sort();
-        self.scores.iter().position(|e| *e == entry)
+        (at < self.scores.len()).then_some(at)
     }
 
     /// The top of the board, if there is one.
@@ -582,6 +591,27 @@ mod tests {
             s.place(entry(100 + i, 0, 0));
         }
         assert_eq!(s.place(entry(1, 0, 0)), None);
+        assert_eq!(s.scores.len(), KEEP);
+    }
+
+    /// The same seed played to the same result twice (a deterministic sim
+    /// makes that easy) is two equal entries. The newer one ranks below
+    /// its twin, so `place` reports the place below; on a full board where
+    /// the twin is last, the newer one is cut and `place` says so.
+    #[test]
+    fn a_repeated_result_reports_its_own_place() {
+        let mut s = Save::default();
+        s.place(entry(9, 1, 5));
+        s.place(entry(3, 0, 10));
+        assert_eq!(s.place(entry(3, 0, 10)), Some(2), "below its twin");
+        assert_eq!(s.place(entry(9, 1, 5)), Some(1));
+
+        let mut s = Save::default();
+        for i in 0..KEEP as u32 {
+            s.place(entry(100 - i, 0, 0));
+        }
+        let last = *s.scores.last().unwrap();
+        assert_eq!(s.place(last), None, "the twin of the last place is cut");
         assert_eq!(s.scores.len(), KEEP);
     }
 
