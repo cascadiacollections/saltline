@@ -481,6 +481,35 @@ impl Canvas {
         self.px[i..i + 4].copy_from_slice(&c);
     }
 
+    /// Paint display pixels `x..` of row `y` from `rgba`, packed RGBA8, as
+    /// a [`Canvas::put_detail`] of each pixel left to right would.
+    ///
+    /// On a plain drawing pass, with the whole run on the buffer, that is
+    /// one bounds check, one dirty mark and one copy for the run, which is
+    /// what makes a detailed ground layer affordable: a world of it is
+    /// millions of pixels, redrawn whole on every new screen. Any other pass
+    /// folds or clips pixel by pixel, so it goes through `put_detail`.
+    pub fn put_detail_row(&mut self, x: i32, y: i32, rgba: &[u8]) {
+        debug_assert_eq!(rgba.len() % 4, 0, "a row of whole pixels");
+        let n = (rgba.len() / 4) as i32;
+        if self.pass == Pass::Draw
+            && x >= 0
+            && y >= 0
+            && x + n <= self.pixel_w()
+            && y < self.pixel_h()
+        {
+            if n > 0 {
+                self.mark(x, x + n, y, y + 1);
+                let i = ((y * self.pixel_w() + x) * 4) as usize;
+                self.px[i..i + rgba.len()].copy_from_slice(rgba);
+            }
+            return;
+        }
+        for (k, &c) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            self.put_detail(x + k as i32, y, c);
+        }
+    }
+
     /// Paint a display-pixel rectangle from tightly packed RGBA8.
     ///
     /// `rgba` is `w` by `h`, row by row. A source pixel with alpha 0 is left
@@ -1652,17 +1681,13 @@ pub fn draw_terrain(canvas: &mut Canvas, view: &View, field: &Heightfield, pal: 
                 } else {
                     2
                 };
+                // The column's four texels in a row are adjacent in the
+                // board: `world_x * 4` mod 64 is a multiple of 4, at most 60.
+                let tx = (world_x * 4).rem_euclid(64) as usize;
                 for dy in 0..4 {
-                    for dx in 0..4 {
-                        let tx = (world_x * 4 + dx).rem_euclid(64) as usize;
-                        let ty = (view.world_row(y) * 4 - dy).rem_euclid(64) as usize;
-                        let at = (material * 64 * 64 + ty * 64 + tx) * 4;
-                        canvas.put_detail(
-                            sx * 4 + dx,
-                            y * 4 + dy,
-                            DETAIL_SOIL[at..at + 4].try_into().unwrap(),
-                        );
-                    }
+                    let ty = (view.world_row(y) * 4 - dy).rem_euclid(64) as usize;
+                    let at = (material * 64 * 64 + ty * 64 + tx) * 4;
+                    canvas.put_detail_row(sx * 4, y * 4 + dy, &DETAIL_SOIL[at..at + 16]);
                 }
             } else {
                 canvas.put(sx, y, c);
@@ -2955,6 +2980,26 @@ mod tests {
                 prop_assert!(written_bounds_the_paint(&fast));
                 fast.clear();
                 prop_assert!(fast.bytes().iter().all(|&b| b == 0));
+            }
+
+            /// `put_detail_row` paints, marks and redraws exactly what a
+            /// `put_detail` of each pixel would, on the buffer or off it.
+            #[test]
+            fn put_detail_row_is_put_detail_along_the_row(
+                x in -24i32..220, y in -3i32..148, n in 0usize..24, shade in any::<u8>(),
+            ) {
+                let rgba: Vec<u8> = (0..n * 4).map(|i| shade.wrapping_add(i as u8) | 1).collect();
+                let mut fast = Canvas::detailed(52, 36);
+                let mut slow = Canvas::detailed(52, 36);
+                fast.put_detail_row(x, y, &rgba);
+                for (k, c) in rgba.as_chunks::<4>().0.iter().enumerate() {
+                    slow.put_detail(x + k as i32, y, *c);
+                }
+                prop_assert!(fast.bytes() == slow.bytes());
+                for py in 0..fast.pixel_h() {
+                    prop_assert_eq!(fast.written(py), slow.written(py));
+                }
+                prop_assert_eq!(fast.take_redrawn(), slow.take_redrawn());
             }
 
             /// `rect` paints exactly the pixels `put` would, one by one.

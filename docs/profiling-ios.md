@@ -33,6 +33,8 @@ just ios-launch --rendering-method gl_compatibility
 
 To ship it, set the `.ios` line to `"gl_compatibility"`.
 
+On iOS 27 Compatibility does not start: on an iPhone 18 Pro (December 2026) OpenGL ES fails to create its framebuffer (`failed to make complete framebuffer object 0`) and the app dies on SIGSEGV. So `rendering_device/fallback_to_opengl3` is no safety net there either, and Mobile is the only renderer to benchmark until that changes.
+
 Compatibility used about 190 MiB less memory on desktop (`docs/rendering-footprint.md`), and the SE has only 3 GB. Run the benchmark on both renderers before deciding.
 
 ## Perf overlay (debug builds)
