@@ -41,6 +41,20 @@ class LockAndProfileTests(unittest.TestCase):
         for name in ("build_ios", "prepare_ios", "repack_ios", "ios_profile"):
             self.assertNotIn(getattr(gt, name), gt.RECIPE)
 
+    def test_the_ios_preset_starts_compatibility_on_the_iphone_se(self):
+        # ios/0002 reads godot_cmdline_models from Info.plist; the preset's
+        # additional_plist_content must parse as plist keys of the root dict.
+        import plistlib
+        import re
+
+        presets = (ROOT / "export_presets.cfg").read_text(encoding="utf-8")
+        found = re.search(r'^application/additional_plist_content="(.*?)"$', presets, re.M | re.S)
+        self.assertIsNotNone(found)
+        doc = f'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{found.group(1)}</dict></plist>'
+        models = plistlib.loads(doc.encode("utf-8"))["godot_cmdline_models"]
+        compat = ["--rendering-method", "gl_compatibility"]
+        self.assertEqual(models, {"iPhone12,8": compat, "iPhone14,6": compat})
+
     def test_ios_profile_keeps_metal_and_the_rest_of_the_cuts(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = gt.ios_profile(Path(tmp) / "godot_build_profile.ios.json")
