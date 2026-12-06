@@ -62,6 +62,12 @@ second. See RELEASING.md for the release steps.
   `custom_build` version string. `STRIPPED_ENGINE=off` still exports the
   official template and skips that check. The iOS job records the Xcode
   and iPhoneOS SDK versions.
+- For developers: stricter Rust lints. `salt-line-sim` forbids unsafe code
+  and warns on `unwrap()` outside tests and bins. Every unsafe block in
+  `salt-line-godot` carries a SAFETY comment and holds one unsafe
+  operation. `dbg!`, `todo!`, `unimplemented!` and `mem::forget` fail CI,
+  and so does a stale `Cargo.lock` (clippy runs `--locked`). Python tooling
+  moves to uv 0.13.13 and ty 1.2.0.
 
 ## [0.2.0] - 2026-10-09
 

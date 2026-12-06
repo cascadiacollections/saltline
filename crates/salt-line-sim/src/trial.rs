@@ -274,8 +274,8 @@ impl Replay {
         let mut trial = Trial::new(self.seed);
         let mut commands = self.commands.iter().peekable();
         while !trial.finished() {
-            while commands.peek().is_some_and(|c| c.tick == trial.tick) {
-                trial.fire(commands.next().unwrap().shot);
+            while let Some(c) = commands.next_if(|c| c.tick == trial.tick) {
+                trial.fire(c.shot);
             }
             trial.step();
         }

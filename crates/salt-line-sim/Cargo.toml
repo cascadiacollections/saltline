@@ -22,3 +22,6 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 [[bench]]
 name = "sim"
 harness = false
+
+[lints]
+workspace = true

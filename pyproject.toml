@@ -22,5 +22,5 @@ package = false
 # devcontainer and the Justfile recipes have no use for a type checker.
 [dependency-groups]
 lint = [
-    "ty>=0.0.91",
+    "ty>=1.2.0",
 ]

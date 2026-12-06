@@ -10,6 +10,25 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/cascadiacollections/saltline"
 
+# Lints both crates inherit ([lints] workspace = true). CI runs clippy with
+# -D warnings, so "warn" fails the build there and stays a warning locally.
+# salt-line-sim adds `forbid(unsafe_code)` and `warn(clippy::unwrap_used)` in
+# its lib.rs.
+[workspace.lints.rust]
+# An `unsafe fn` body is not one big unsafe block: each unsafe operation
+# inside needs its own block and SAFETY comment.
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Every unsafe block says why it is sound, one unsafe operation per block.
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+# Debugging leftovers that must not ship.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+mem_forget = "warn"
+
 [profile.release]
 lto = true
 codegen-units = 1
