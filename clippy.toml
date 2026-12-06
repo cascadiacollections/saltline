@@ -1,0 +1,3 @@
+# Tests may unwrap, expect and panic: a failing test is the point.
+# salt-line-sim warns on unwrap_used in library code (src/lib.rs).
+allow-unwrap-in-tests = true

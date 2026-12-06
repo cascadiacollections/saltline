@@ -34,6 +34,13 @@
 //! Comments cite "brief M1" to "brief M6": milestones of the brief the first
 //! build was written against, which is no longer in the repository.
 
+// The sim has no unsafe code and must not grow any: it is pure, deterministic
+// logic, and Miri and the fuzzer rely on that.
+#![forbid(unsafe_code)]
+// Library code says why a value is present (`expect`) or handles its absence;
+// bins and tests may unwrap (clippy.toml).
+#![warn(clippy::unwrap_used)]
+
 pub mod ballistics; // M1 — integration, collision
 pub mod challenge; // DESIGN §13.12 — bundled one-gun challenges
 pub mod codec; // bits, base32 and CRC for share codes (DESIGN §13.7, §9.7)

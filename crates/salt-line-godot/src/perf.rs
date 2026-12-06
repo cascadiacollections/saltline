@@ -185,24 +185,40 @@ pub mod device {
         }
 
         pub fn thermal_state() -> Option<isize> {
-            // SAFETY: objc_msgSend is called through the signature of each
-            // method sent (arm64 requires the cast); `processInfo` returns
-            // the shared instance and `thermalState` an NSInteger.
-            unsafe {
-                let class = objc_getClass(c"NSProcessInfo".as_ptr());
-                if class.is_null() {
-                    return None;
-                }
-                let send_id: unsafe extern "C" fn(Id, Sel) -> Id =
-                    std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-                let info = send_id(class, sel_registerName(c"processInfo".as_ptr()));
-                if info.is_null() {
-                    return None;
-                }
-                let send_int: unsafe extern "C" fn(Id, Sel) -> isize =
-                    std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-                Some(send_int(info, sel_registerName(c"thermalState".as_ptr())))
+            // objc_msgSend is called through the exact signature of each
+            // method sent: arm64 requires the cast, and calling it as variadic
+            // or with another signature is undefined behaviour.
+            //
+            // SAFETY: the transmute only changes the function pointer's type,
+            // to the signature of `+[NSProcessInfo processInfo]` (id, SEL) -> id.
+            let send_id: unsafe extern "C" fn(Id, Sel) -> Id =
+                unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+            // SAFETY: as above, for `-[NSProcessInfo thermalState]`
+            // (id, SEL) -> NSInteger, which is isize on every Apple target.
+            let send_int: unsafe extern "C" fn(Id, Sel) -> isize =
+                unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+
+            // SAFETY: a NUL-terminated C string literal; returns nil if the
+            // class is not loaded, which is checked.
+            let class = unsafe { objc_getClass(c"NSProcessInfo".as_ptr()) };
+            if class.is_null() {
+                return None;
             }
+            // SAFETY: a NUL-terminated C string literal; selectors are
+            // interned and never freed.
+            let process_info = unsafe { sel_registerName(c"processInfo".as_ptr()) };
+            // SAFETY: `class` is the non-nil NSProcessInfo class and
+            // `processInfo` a class method with this signature. The result is
+            // the shared instance, not owned, so it is not released.
+            let info = unsafe { send_id(class, process_info) };
+            if info.is_null() {
+                return None;
+            }
+            // SAFETY: as for `processInfo` above.
+            let thermal_state = unsafe { sel_registerName(c"thermalState".as_ptr()) };
+            // SAFETY: `info` is a non-nil NSProcessInfo instance and
+            // `thermalState` an instance method with this signature.
+            Some(unsafe { send_int(info, thermal_state) })
         }
 
         #[cfg(target_os = "ios")]
