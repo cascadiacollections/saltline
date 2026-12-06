@@ -260,6 +260,12 @@ android-log:
 # The iOS preset's application/min_ios_version; the library is built for the same floor.
 ios_min := "16.0"
 
+# Stripped iOS release template into build/godot-templates/ios.zip (docs/godot-templates.md).
+# macOS with Xcode. prepare-ios uses this local zip until ios.sha256 is set.
+# The godot-templates-ios workflow publishes the same zip; lock --release pins it.
+ios-template:
+    python3 tools/godot_template.py build-ios
+
 # Build the GDExtension for iOS.
 ios-lib profile="debug":
     rustup target add aarch64-apple-ios
@@ -274,6 +280,11 @@ ios-lib profile="debug":
 ios-project profile="debug": build (ios-lib profile)
     #!/usr/bin/env bash
     set -euo pipefail
+    # Release exports name build/godot-templates/ios.zip. prepare-ios fills that
+    # path and says when the zip is still the official template.
+    if [ "{{ profile }}" = "release" ]; then
+        python3 tools/godot_template.py prepare-ios
+    fi
     team="${IOS_TEAM:-$(sed -n 's/^application\/app_store_team_id="\(.*\)"$/\1/p' export_presets.cfg)}"
     if [ -z "$team" ]; then
         echo "error: set application/app_store_team_id in the iOS preset of export_presets.cfg" >&2

@@ -5,5 +5,9 @@
   "release": "godot-templates-4.7.2-c381d799fc6864ef",
   "files": {
     "libgodot.android.template_release.arm64.so": "45fc761468406b9243665a14866a8652657495288478fde6e04c3c80ceaba702"
+  },
+  "ios": {
+    "archive": "ios.zip",
+    "sha256": null
   }
 }

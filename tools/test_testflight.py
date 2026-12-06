@@ -1,5 +1,6 @@
 """The TestFlight export declares the same iOS floor the Rust binary is linked at."""
 import plistlib
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,6 +77,57 @@ class FrameworkMinimumOSTests(unittest.TestCase):
         just = (testflight.ROOT / "Justfile").read_text(encoding="utf-8")
         self.assertIn(f'ios_min := "{testflight.IOS_MIN}"', just)
         self.assertEqual(testflight.IOS_MIN, "16.0")
+
+
+def macho_with_uuid(uuid: bytes) -> bytes:
+    header = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 1, 24, 0, 0)
+    command = struct.pack("<II", 0x1B, 24) + uuid
+    return header + command
+
+
+class RustDsymTests(unittest.TestCase):
+    def test_release_env_keeps_debug_info_for_dsymutil(self):
+        env = testflight.ios_release_env({"RUSTC": "/rustc", "OTHER": "1"})
+        self.assertEqual(env["CARGO_PROFILE_RELEASE_DEBUG"], "true")
+        self.assertEqual(env["CARGO_PROFILE_RELEASE_STRIP"], "none")
+        self.assertEqual(env["RUSTC"], "/rustc")
+        self.assertEqual(env["OTHER"], "1")
+
+    def test_uuid_round_trip_and_a_mismatch(self):
+        uuid = bytes(range(16))
+        data = macho_with_uuid(uuid)
+        self.assertEqual(testflight.macho_uuids(data), [uuid.hex()])
+        self.assertEqual(testflight.macho_uuids(b"not a macho"), [])
+        self.assertEqual(
+            testflight.format_uuid(uuid.hex()),
+            "00010203-0405-0607-0809-0A0B0C0D0E0F",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "libsalt_line_godot"
+            binary.write_bytes(data)
+            dsym = root / "libsalt_line_godot.framework.dSYM"
+            dwarf = testflight.dsym_dwarf(dsym, binary.name)
+            dwarf.parent.mkdir(parents=True)
+            dwarf.write_bytes(data)
+            self.assertEqual(testflight.matching_uuids(binary, dsym), [uuid.hex()])
+            dwarf.write_bytes(macho_with_uuid(bytes(range(16, 32))))
+            with self.assertRaises(RuntimeError) as raised:
+                testflight.matching_uuids(binary, dsym)
+            self.assertIn("do not match", str(raised.exception))
+
+    def test_install_puts_the_dsym_where_the_archive_uploads_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dsym = root / "libsalt_line_godot.framework.dSYM"
+            dwarf = testflight.dsym_dwarf(dsym, "libsalt_line_godot")
+            dwarf.parent.mkdir(parents=True)
+            dwarf.write_bytes(b"dwarf")
+            archive = root / "SaltLine.xcarchive"
+            archive.mkdir()
+            testflight.install_dsyms(archive, [dsym])
+            copied = archive / "dSYMs" / dsym.name / "Contents" / "Resources" / "DWARF" / "libsalt_line_godot"
+            self.assertEqual(copied.read_bytes(), b"dwarf")
 
 
 if __name__ == "__main__":

@@ -337,6 +337,43 @@ microseconds for pinned. These single captures do not establish a speed
 improvement and do not measure deferred GPU completion. Local evidence is
 in `build/phone-official-profile.log` and `build/phone-pinned-profile.log`.
 
+## iOS
+
+The iOS release preset's `custom_template/release` is
+`./build/godot-templates/ios.zip`. Godot does not fall back to the editor's
+installed templates when that path is set. `prepare-ios` fills the path
+before `just ios release` and `just testflight`:
+
+1. A zip whose sha256 is `ios.sha256` in `tools/godot_templates.lock.json`,
+   from a local file or from the `godot-templates-<version>-<key>` release.
+2. Else a local zip from `just ios-template` (`ios-stripped.zip`, or
+   `ios.zip` marked local).
+3. Else the official 4.7.2 `ios.zip`, with a warning that names the stock
+   file. `prepare-ios --require` makes that an error. `STRIPPED_ENGINE=off`
+   forces the official template the same way the Android job does.
+
+The lock's `ios.sha256` is null until a build is pinned, so today's release
+export still uses the official template, and it says so. Debug exports
+(`just ios`, the CI iOS job) leave `custom_template/debug` empty and keep
+the official debug template.
+
+`just ios-template` needs a Mac with Xcode. It builds the same profile as
+Android except `metal` stays on: the iOS renderer is Mobile, and Godot
+applies a profile after the command line, so `"metal": false` cannot be
+overridden with `metal=yes`. The static library replaces
+`libgodot.ios.release.xcframework/ios-arm64/libgodot.a` inside the official
+`ios.zip` (sha512-pinned export templates). That build is not part of the
+Android key.
+
+`.github/workflows/godot-templates-ios.yml` does the same build on
+`macos-latest` and, on `main`, uploads `ios.zip` onto the existing Android
+template release. It does not run on pull requests, and it does not replace
+an `ios.zip` once `ios.sha256` is set. Pin the upload with
+`python3 tools/godot_template.py lock --release` (it checks the iOS
+workflow's attestation) and open a pull request with the lock file. The
+lock format matches racer: `ios.archive` is `ios.zip` and `ios.sha256` is
+the hex digest or null.
+
 ## Not covered yet
 
 - **Desktop.** The script builds a Linux x86_64 template, but the workflow
@@ -344,8 +381,9 @@ in `build/phone-official-profile.log` and `build/phone-pinned-profile.log`.
   templates.
   Measured locally, the Linux release template falls from 73,519,416 B to
   17,349,728 B (gzip −9: 28.3 MB to 6.6 MB), and an export on it starts and
-  renders. Windows (x64, ARM64), macOS and iOS would need their own runners
-  or cross toolchains; the profile itself carries over unchanged.
+  renders. Windows (x64, ARM64) and macOS would need their own runners
+  or cross toolchains; the profile itself carries over unchanged. iOS is
+  the section above.
 - **Linux glibc.** Official templates are built against glibc 2.28. A
   template built on the CI runner needs that runner's glibc (2.39 on
   `ubuntu-latest`; a Fedora 44 build needs 2.43). Shipping it would mean

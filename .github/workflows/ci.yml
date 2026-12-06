@@ -542,6 +542,8 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_release_version.py -v
       - name: test the TestFlight framework minimum OS
         run: python3 -m unittest discover -s tools -p test_testflight.py -v
+      - name: test the iOS export template selection
+        run: python3 -m unittest discover -s tools -p test_ios_template.py -v
       # ty's version comes from uv.lock and Dependabot bumps it in its own
       # group, so a release with new diagnostics turns only that PR red. This
       # job gates releases, so do not merge that PR red.
@@ -1523,6 +1525,11 @@ jobs:
           cargo build -p salt-line-godot --target aarch64-apple-ios
       - name: import assets
         run: bash tools/godot_headless.sh --frame-delay 800 --import
+      # Release exports name build/godot-templates/ios.zip. This copy is the
+      # official template until ios.sha256 is pinned, and the step says so.
+      # Debug export does not open it; the file keeps the preset valid.
+      - name: resolve the iOS release template
+        run: python3 tools/godot_template.py prepare-ios
       - name: export the Xcode project
         run: |
           set -eu

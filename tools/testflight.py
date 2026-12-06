@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Build a signed iOS archive; optionally upload for TestFlight testing."""
+"""Build a signed iOS archive; optionally upload for TestFlight testing.
+
+The release export's custom template is resolved first
+(tools/godot_template.py prepare-ios): a pinned or locally built stripped
+ios.zip, or the official Godot 4.7.2 template with a warning. The iOS Rust
+library is built with debug info, then dsymutil writes a dSYM and the
+shipped binary is stripped. The dSYM is copied into the archive so
+uploadSymbols sends it to App Store Connect.
+"""
 import argparse
 import datetime
 import os
@@ -26,6 +34,108 @@ def default_build_number():
     now = datetime.datetime.now(datetime.timezone.utc)
     days = (now.date() - datetime.date(2020, 1, 1)).days
     return f"{days}.{now.hour}.{now.minute}"
+
+def prepare_ios_template(dry_run):
+    args = ["python3", "tools/godot_template.py", "prepare-ios"]
+    if dry_run:
+        args.append("--dry-run")
+    run(*args)
+
+def ios_release_env(base):
+    """Release build that still has debug info, so dsymutil can read it.
+
+    The shipped framework binary is stripped afterwards. Cargo's default
+    release profile has debug = "none", which would leave nothing to
+    symbolicate.
+    """
+    env = dict(base)
+    env["CARGO_PROFILE_RELEASE_DEBUG"] = "true"
+    env["CARGO_PROFILE_RELEASE_STRIP"] = "none"
+    return env
+
+# Mach-O 64-bit, little endian. LC_UUID is what dsymutil and Apple match.
+_MH_MAGIC_64 = 0xFEEDFACF
+_LC_UUID = 0x1B
+
+def macho_uuids(data):
+    """UUIDs (lowercase hex) from a thin little-endian 64-bit Mach-O.
+
+    An empty list means the file is not that kind of Mach-O or has no
+    LC_UUID. strip does not change the UUID, so the stripped binary and
+    the dSYM's DWARF file must agree.
+    """
+    if len(data) < 32 or int.from_bytes(data[:4], "little") != _MH_MAGIC_64:
+        return []
+    ncmds = int.from_bytes(data[16:20], "little")
+    sizeofcmds = int.from_bytes(data[20:24], "little")
+    offset = 32
+    end = min(len(data), 32 + sizeofcmds)
+    found = []
+    for _ in range(ncmds):
+        if offset + 8 > end:
+            break
+        cmd = int.from_bytes(data[offset:offset + 4], "little")
+        cmdsize = int.from_bytes(data[offset + 4:offset + 8], "little")
+        if cmdsize < 8 or offset + cmdsize > len(data):
+            break
+        if cmd == _LC_UUID and cmdsize >= 24:
+            found.append(data[offset + 8:offset + 24].hex())
+        offset += cmdsize
+    return found
+
+def format_uuid(hex32):
+    text = hex32.upper()
+    return f"{text[0:8]}-{text[8:12]}-{text[12:16]}-{text[16:20]}-{text[20:32]}"
+
+def dsym_dwarf(dsym, binary_name):
+    return dsym / "Contents" / "Resources" / "DWARF" / binary_name
+
+def matching_uuids(binary, dsym):
+    """Fail unless the stripped binary and the dSYM name the same UUIDs."""
+    dwarf = dsym_dwarf(dsym, binary.name)
+    if not dwarf.is_file():
+        raise RuntimeError(f"{dsym} has no DWARF file {binary.name}")
+    binary_ids = macho_uuids(binary.read_bytes())
+    dwarf_ids = macho_uuids(dwarf.read_bytes())
+    if not binary_ids or binary_ids != dwarf_ids:
+        raise RuntimeError(
+            f"dSYM UUIDs {dwarf_ids or ['missing']} do not match "
+            f"{binary.name} UUIDs {binary_ids or ['missing']}"
+        )
+    return binary_ids
+
+def install_dsyms(archive, dsyms):
+    dest_root = archive / "dSYMs"
+    dest_root.mkdir(parents=True, exist_ok=True)
+    for dsym in dsyms:
+        dest = dest_root / dsym.name
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(dsym, dest)
+        print(f"Archive dSYM: {dest.relative_to(archive)}", flush=True)
+
+def capture_rust_dsym(framework):
+    """Write a dSYM for the gdext framework, then strip debug info from it.
+
+    dsymutil must run before strip. The UUID check is the proof the dSYM
+    still names the binary that will ship.
+    """
+    binary = framework / LIB
+    if not binary.is_file():
+        raise RuntimeError(f"{framework} has no {LIB}")
+    dsym = framework.with_name(framework.name + ".dSYM")
+    if dsym.exists():
+        shutil.rmtree(dsym)
+    run("dsymutil", binary, "-o", dsym)
+    # -S drops debug info; -x drops local symbols. Exports stay, so the
+    # dynamic linker can still find the gdext entry point.
+    run("strip", "-x", "-S", binary)
+    uuids = matching_uuids(binary, dsym)
+    print(
+        f"{dsym.name}: UUID {format_uuid(uuids[0])} matches the stripped binary",
+        flush=True,
+    )
+    return dsym
 
 def align_framework_minimum_os(project):
     # Godot 4.7.2 wraps the dylib with MinimumOSVersion 15.0, its platform
@@ -72,13 +182,17 @@ def main():
     run("xcodebuild", "-version")
     print(f"{APP}: {BUNDLE}; team {team}; build {args.build_number}", flush=True)
     if args.check:
+        prepare_ios_template(dry_run=True)
         return
+    # Resolve ios.zip before the Rust build so a missing template fails first.
+    # The release preset names this path; without it Godot stops.
+    prepare_ios_template(dry_run=False)
     cargo = subprocess.check_output(["rustup", "which", "cargo"], cwd=ROOT, text=True).strip()
     rustc = subprocess.check_output(["rustup", "which", "rustc"], cwd=ROOT, text=True).strip()
     env = dict(os.environ, RUSTC=rustc, IPHONEOS_DEPLOYMENT_TARGET=IOS_MIN)
     run("rustup", "target", "add", "aarch64-apple-ios")
     run(cargo, "build", "-p", CRATE, env=env)
-    run(cargo, "build", "--release", "-p", CRATE, "--target", "aarch64-apple-ios", env=env)
+    run(cargo, "build", "--release", "-p", CRATE, "--target", "aarch64-apple-ios", env=ios_release_env(env))
     stage = ROOT / "build" / "testflight" / args.build_number
     stage.mkdir(parents=True, exist_ok=False)
     project = stage / "project"
@@ -86,6 +200,7 @@ def main():
     run("bash", "tools/godot_headless.sh", "--frame-delay", "800", "--import")
     run("bash", "tools/godot_headless.sh", "--export-release", "iOS", project / f"{APP}.ipa")
     align_framework_minimum_os(project)
+    dsyms = [capture_rust_dsym(framework) for framework in sorted(project.rglob(f"{LIB}.framework"))]
     info = project / APP / f"{APP}-Info.plist"
     with info.open("rb") as f:
         metadata = plistlib.load(f)
@@ -102,6 +217,7 @@ def main():
         "-archivePath", archive, "-allowProvisioningUpdates", f"DEVELOPMENT_TEAM={team}",
         f"PRODUCT_BUNDLE_IDENTIFIER={BUNDLE}", "CODE_SIGN_STYLE=Automatic", "CODE_SIGN_IDENTITY=Apple Development",
         "PROVISIONING_PROFILE_SPECIFIER=", "archive")
+    install_dsyms(archive, dsyms)
     print(f"Archive: {archive}", flush=True)
     if args.upload:
         options = stage / "ExportOptions.plist"
