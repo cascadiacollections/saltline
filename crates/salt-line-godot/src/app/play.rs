@@ -302,6 +302,9 @@ impl Game {
                         self.play.angle_ticks = 900;
                         self.play.power_ticks = 600;
                         self.play.last_arc.clear();
+                        // A new course warns of low shells again, as one
+                        // started from the title does.
+                        self.play.low_shell_warned = false;
                         self.play.last_seed =
                             self.play.run.as_ref().map(|r| r.run_seed).unwrap_or(0);
                         self.new_preview();

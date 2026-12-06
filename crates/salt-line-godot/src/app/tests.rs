@@ -499,6 +499,25 @@ fn a_challenge_leaves_the_run_kept_for_continue() {
     assert!(!fx.iter().any(is_run_write), "nothing overwrote it: {fx:?}");
 }
 
+/// Every course starts with fewer than ten shells, so its first shot sounds
+/// the low-shell warning, as it does for a course picked from the title.
+/// The next course, reached by clearing one, must warn too: the flag is
+/// per course, not per sitting.
+#[test]
+fn the_low_shell_warning_sounds_again_on_the_next_course() {
+    let warned = |fx: &[Effect]| fx.contains(&Effect::Play(Sound::LowShell));
+    let mut g = game();
+    g.start_challenge(0);
+    g.dev.auto = true;
+    let first = run_until(&mut g, 10_000, |g| g.play.challenge == Some(1));
+    assert!(warned(&first), "course 1 warned");
+    assert!(!g.play.low_shell_warned, "re-armed for course 2");
+    let second = run_until(&mut g, 10_000, |g| {
+        g.play.run.as_ref().is_some_and(|r| !r.log.is_empty())
+    });
+    assert!(warned(&second), "course 2 warned on its first shot");
+}
+
 #[test]
 fn a_failed_challenge_retries_itself_not_a_seeded_run() {
     let mut g = game();
