@@ -1035,10 +1035,30 @@ impl Editor {
                 l.mirror_left();
                 if l.guns.len() == 2 {
                     // The left gun stays, pulled back if its mirror would
-                    // stand too close.
+                    // stand too close: to the nearest column it can stand
+                    // on, as a dragged gun stops at the last one, or to
+                    // the limit if there is none (the verdict says so).
                     let n = l.width() as u16;
-                    l.guns[0] = l.guns[0].min((n - 1 - MIN_GUN_GAP) / 2);
-                    l.guns[1] = n - 1 - l.guns[0];
+                    let limit = (n - 1 - MIN_GUN_GAP) / 2;
+                    let at = |g: u16| {
+                        let mut m = l.clone();
+                        m.guns = vec![g, n - 1 - g];
+                        m
+                    };
+                    let seated = |g: u16| {
+                        !check_placement(&at(g))
+                            .iter()
+                            .any(|p| matches!(p, Problem::GunNotSeated(_)))
+                    };
+                    let left = if l.guns[0] <= limit {
+                        l.guns[0]
+                    } else {
+                        (GUN_EDGE_MARGIN..=limit)
+                            .rev()
+                            .find(|&g| seated(g))
+                            .unwrap_or(limit)
+                    };
+                    l.guns = at(left).guns;
                 }
             });
         }
