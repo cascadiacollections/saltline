@@ -133,6 +133,17 @@ Each patch says at its top what it does and why. There is one:
 | --- | --- |
 | `0001-gles3-update-2d-textures-in-place` | `RenderingServer.texture_2d_update()` writes into the texture's storage (`glTexSubImage2D`) instead of giving it new storage on every call (`glTexImage2D`). The frame's strips, insets and layers go up through that call. On a Galaxy A16 the strip pass went from 0.50 to 0.43 ms a frame (NOTES §11, "The engine's upload, patched"). |
 
+`tools/godot_patches/<platform>/*.patch` are for one platform's engine
+only. `patches()` and CI's `patches` input do not look in the folders, so
+the Android key and the Android build never see them, and a change to one
+moves only that platform's key. `scons_release(..., platform=...)` applies
+them on top of the shared patches and takes them off first. Only `ios/`
+exists; `build-ios` applies it, and the iOS key hashes it.
+
+| Patch | What it does |
+| --- | --- |
+| `ios/0001-ios-gles-context-for-any-opengl3-driver` | `GDTOpenGLLayer` creates its GL ES context whenever the opengl3 driver runs. Godot 4.7.2 created it only when the `rendering_method` setting read `gl_compatibility`, so `--rendering-method gl_compatibility` and `rendering_device/fallback_to_opengl3` crashed on a nil context (`docs/profiling-ios.md`). |
+
 Only the stripped Android engine carries them, and the Linux engine the
 `engine-validation` workflow compares replays on. Every other platform, and
 an Android export that falls back to the official engine, runs unpatched

@@ -246,5 +246,45 @@ class VerifyAndroid(unittest.TestCase):
             self.assertIn(f"{len(engine)} bytes (stored)", proc.stdout)
 
 
+class PlatformPatches(unittest.TestCase):
+    """tools/godot_patches/<platform>/: one platform's engine only."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        (self.dir / "0001-shared.patch").write_text("shared")
+        (self.dir / "ios").mkdir()
+        (self.dir / "ios" / "0001-ios.patch").write_text("ios")
+
+    def test_a_platform_patch_is_outside_the_shared_set_and_the_android_key(self) -> None:
+        with mock.patch.object(godot_template, "PATCHES", self.dir):
+            before = godot_template.key()
+            self.assertEqual([p.name for p in godot_template.patches()], ["0001-shared.patch"])
+            self.assertEqual([p.name for p in godot_template.platform_patches("ios")], ["0001-ios.patch"])
+            self.assertEqual(godot_template.platform_patches("android"), [])
+            (self.dir / "ios" / "0001-ios.patch").write_text("changed")
+            self.assertEqual(godot_template.key(), before)
+
+    def test_an_ios_release_applies_shared_then_its_own_and_takes_them_off_in_reverse(self) -> None:
+        calls = []
+
+        def run(cmd, cwd=None):
+            if cmd[:2] == ["git", "apply"]:
+                calls.append(("off" if "--reverse" in cmd else "on", Path(cmd[-1]).name))
+            else:
+                calls.append(("scons",))
+
+        with mock.patch.object(godot_template, "PATCHES", self.dir), \
+                mock.patch.object(godot_template, "run", side_effect=run), \
+                mock.patch.object(godot_template, "fetch_source"), \
+                mock.patch.object(godot_template, "check_profile"):
+            godot_template.scons_release(self.dir, 1, [], self.dir / "profile.json", platform="ios")
+        self.assertEqual(calls, [
+            ("on", "0001-shared.patch"), ("on", "0001-ios.patch"), ("scons",),
+            ("off", "0001-ios.patch"), ("off", "0001-shared.patch"),
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
