@@ -1,0 +1,81 @@
+iOS: launch arguments per device model
+
+Info.plist already carries godot_cmdline, launch arguments for every
+device. This adds godot_cmdline_models, a dictionary from a device model
+(hw.machine, such as "iPhone14,6") to arguments for that model only. A
+game uses it to start the Compatibility renderer on iPhone SE models and
+keep Mobile on the rest:
+
+    <key>godot_cmdline_models</key>
+    <dict>
+      <key>iPhone14,6</key>
+      <array><string>--rendering-method</string><string>gl_compatibility</string></array>
+    </dict>
+
+The model arguments go after argv[0] and before the launch arguments, so
+an argument given at launch (a benchmark's --rendering-method) still
+wins. At most 16 are taken from one model. --rendering-method
+gl_compatibility needs 0001 (the GL ES context).
+
+Against Godot 4.7.2-stable.
+
+diff --git a/drivers/apple_embedded/main_utilities.mm b/drivers/apple_embedded/main_utilities.mm
+index a1b3410..0706a92 100644
+--- a/drivers/apple_embedded/main_utilities.mm
++++ b/drivers/apple_embedded/main_utilities.mm
+@@ -31,6 +31,7 @@
+ #include "core/string/ustring.h"
+ 
+ #import <UIKit/UIKit.h>
++#include <sys/utsname.h>
+ #include <unistd.h>
+ 
+ #include <cstdio>
+@@ -71,11 +72,42 @@ int add_cmdline(int p_argc, char **p_args) {
+ 	return p_argc;
+ }
+ 
+-int process_args(int p_argc, char **p_args, char **r_args) {
+-	for (int i = 0; i < p_argc; i++) {
+-		r_args[i] = p_args[i];
++// Info.plist `godot_cmdline_models` maps a device model (hw.machine, such as
++// "iPhone14,6") to arguments for that model. They go before the launch
++// arguments, so an argument given at launch still wins.
++static int add_model_cmdline(int p_argc, char **p_args) {
++	NSDictionary *models = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"godot_cmdline_models"];
++	if (![models isKindOfClass:[NSDictionary class]]) {
++		return p_argc;
++	}
++	struct utsname name;
++	if (uname(&name) != 0) {
++		return p_argc;
++	}
++	NSArray *arr = [models objectForKey:[NSString stringWithUTF8String:name.machine]];
++	if (![arr isKindOfClass:[NSArray class]]) {
++		return p_argc;
++	}
++	// The caller's buffer holds 64 pointers; leave room for the launch
++	// arguments and godot_cmdline.
++	for (NSUInteger i = 0; i < [arr count] && i < 16; i++) {
++		NSString *str = [arr objectAtIndex:i];
++		if (![str isKindOfClass:[NSString class]]) {
++			continue;
++		}
++		p_args[p_argc++] = (char *)[str cStringUsingEncoding:NSUTF8StringEncoding];
+ 	}
+-	r_args[p_argc] = nullptr;
+-	p_argc = add_cmdline(p_argc, r_args);
+ 	return p_argc;
+ }
++
++int process_args(int p_argc, char **p_args, char **r_args) {
++	int argc = 0;
++	r_args[argc++] = p_args[0];
++	argc = add_model_cmdline(argc, r_args);
++	for (int i = 1; i < p_argc; i++) {
++		r_args[argc++] = p_args[i];
++	}
++	r_args[argc] = nullptr;
++	argc = add_cmdline(argc, r_args);
++	return argc;
++}

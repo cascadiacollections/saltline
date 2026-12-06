@@ -143,6 +143,7 @@ exists; `build-ios` applies it, and the iOS key hashes it.
 | Patch | What it does |
 | --- | --- |
 | `ios/0001-ios-gles-context-for-any-opengl3-driver` | `GDTOpenGLLayer` creates its GL ES context whenever the opengl3 driver runs. Godot 4.7.2 created it only when the `rendering_method` setting read `gl_compatibility`, so `--rendering-method gl_compatibility` and `rendering_device/fallback_to_opengl3` crashed on a nil context (`docs/profiling-ios.md`). |
+| `ios/0002-ios-launch-arguments-per-device-model` | Info.plist `godot_cmdline_models` maps a device model (`hw.machine`) to launch arguments for that model. They go before the launch arguments, so `ios-launch`/`ios-bench` still choose the renderer. The iOS preset uses it to start Compatibility on the iPhone SE (2nd and 3rd generation); `docs/profiling-ios.md`. |
 
 Only the stripped Android engine carries them, and the Linux engine the
 `engine-validation` workflow compares replays on. Every other platform, and

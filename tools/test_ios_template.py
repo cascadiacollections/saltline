@@ -33,13 +33,27 @@ class LockAndProfileTests(unittest.TestCase):
             "45fc761468406b9243665a14866a8652657495288478fde6e04c3c80ceaba702",
         )
         self.assertEqual(lock["ios"]["archive"], "ios.zip")
-        self.assertEqual(
-            lock["ios"]["sha256"],
-            "3030f8b08669bd4aec19a2a23407425dc1481201cf6bbb901d0a14794f0c3472",
-        )
+        # Null between a lock change that clears the pin and the pin of the
+        # rebuilt zip (docs/godot-templates.md), else a sha256.
+        sha = lock["ios"]["sha256"]
+        self.assertTrue(sha is None or (isinstance(sha, str) and len(sha) == 64), sha)
         # iOS build helpers must stay out of the Android key.
         for name in ("build_ios", "prepare_ios", "repack_ios", "ios_profile"):
             self.assertNotIn(getattr(gt, name), gt.RECIPE)
+
+    def test_the_ios_preset_starts_compatibility_on_the_iphone_se(self):
+        # ios/0002 reads godot_cmdline_models from Info.plist; the preset's
+        # additional_plist_content must parse as plist keys of the root dict.
+        import plistlib
+        import re
+
+        presets = (ROOT / "export_presets.cfg").read_text(encoding="utf-8")
+        found = re.search(r'^application/additional_plist_content="(.*?)"$', presets, re.M | re.S)
+        assert found is not None, "no additional_plist_content in the iOS preset"
+        doc = f'<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{found.group(1)}</dict></plist>'
+        models = plistlib.loads(doc.encode("utf-8"))["godot_cmdline_models"]
+        compat = ["--rendering-method", "gl_compatibility"]
+        self.assertEqual(models, {"iPhone12,8": compat, "iPhone14,6": compat})
 
     def test_ios_profile_keeps_metal_and_the_rest_of_the_cuts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -243,9 +257,11 @@ class PrepareTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        # The lock pins ios.zip, so a dry run names that digest and the
-        # official fallback. It does not warn that nothing is pinned.
-        self.assertIn("3030f8b08669bd4aec19a2a23407425dc1481201cf6bbb901d0a14794f0c3472", proc.stdout)
+        # When the lock pins ios.zip, a dry run names that digest beside the
+        # official fallback.
+        lock = json.loads((ROOT / "tools" / "godot_templates.lock.json").read_text(encoding="utf-8"))
+        if lock["ios"]["sha256"]:
+            self.assertIn(lock["ios"]["sha256"], proc.stdout)
         self.assertIn("official", proc.stdout.lower())
         self.assertFalse(out.exists())
 

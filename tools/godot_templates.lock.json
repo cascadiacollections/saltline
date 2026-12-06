@@ -8,6 +8,6 @@
   },
   "ios": {
     "archive": "ios.zip",
-    "sha256": "3030f8b08669bd4aec19a2a23407425dc1481201cf6bbb901d0a14794f0c3472"
+    "sha256": null
   }
 }
