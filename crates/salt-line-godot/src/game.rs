@@ -170,6 +170,9 @@ pub struct SaltLine {
     /// The engine's frame cap as the project set it, restored in play.
     project_fps: i32,
     fps_cap: i32,
+    /// Whether the engine is in low-processor mode, which `apply_frame_cap`
+    /// turns on with the menu cap.
+    low_processor: bool,
     /// The project cap tightened by the platform's power policy
     /// (`DevicePower`, set from `platform_services.gd`): the cap in play.
     play_fps: Option<i32>,
@@ -269,6 +272,7 @@ impl INode2D for SaltLine {
             redraw: Redraw::default(),
             project_fps: 0,
             fps_cap: 0,
+            low_processor: false,
             play_fps: None,
             display: DisplayPoll::default(),
             cutout: (0, 0),
@@ -1596,17 +1600,25 @@ impl SaltLine {
     /// `frame::IDLE_FPS`; play keeps the project cap unless the platform's
     /// power policy (`set_platform_fps_cap`) supplies a tighter limit. The demo is watched, not played, and may run unattended
     /// for hours on a phone: 30 frames a second shows a shell's flight well
-    /// enough, at half the work. `Engine` max FPS
-    /// rather than low-processor mode, which would also throttle play and
-    /// the shot replay.
+    /// enough, at half the work.
+    ///
+    /// Where the menu cap applies, low-processor mode is on as well, so a
+    /// frame `Redraw` skips is not presented either: on Android the engine
+    /// then skips the buffer swap, and with it the GPU driver's fixed cost
+    /// for each frame shown, which is most of what a still menu spends.
+    /// The cap still sets the rate when something moves (the engine waits
+    /// for the longer of the two). Play leaves it off, so its frames keep
+    /// the project's pacing.
     fn apply_frame_cap(&mut self) {
-        let cap = frame::frame_cap(
-            self.g.idle() || self.g.in_demo(),
-            self.play_fps.unwrap_or(self.project_fps),
-        );
+        let on_menu = self.g.idle() || self.g.in_demo();
+        let cap = frame::frame_cap(on_menu, self.play_fps.unwrap_or(self.project_fps));
         if cap != self.fps_cap {
             self.fps_cap = cap;
             Engine::singleton().set_max_fps(cap);
+        }
+        if on_menu != self.low_processor {
+            self.low_processor = on_menu;
+            Os::singleton().set_low_processor_usage_mode(on_menu);
         }
     }
 
