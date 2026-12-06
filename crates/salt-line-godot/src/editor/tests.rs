@@ -364,6 +364,43 @@ fn a_name_is_keypad_characters_only() {
     assert_eq!(e.undo_depth(), 1);
 }
 
+/// MIRROR turned on pulls a left gun that stands past the middle back
+/// until its mirror is far enough away, and must not leave it off the
+/// ground there: it stops at the nearest column it can stand on.
+///
+/// The case: MIRROR off, the left gun dragged to column 150, a plateau
+/// sculpted under it (columns 138 to 181, symmetric about the middle).
+/// MIRROR's limit for the left gun is 137, where the chassis would hang
+/// fourteen columns over the drop off the plateau's edge.
+#[test]
+fn mirror_on_keeps_a_pulled_back_left_gun_on_the_ground() {
+    let mut e = blank();
+    e.toggle_mirror();
+    e.move_gun(0, 150);
+    assert_eq!(e.layout().guns[0], 150);
+    for c in 138..=181 {
+        e.draft.layout.heights[c] = height_steps(100.0);
+    }
+    e.changed();
+    let unseated = |e: &Editor| {
+        e.verdict
+            .problems
+            .iter()
+            .any(|(p, _)| matches!(p, Problem::GunNotSeated(_)))
+    };
+    assert!(!unseated(&e), "{:?}", e.verdict.problems);
+
+    e.toggle_mirror();
+    let [l, r] = [e.layout().guns[0], e.layout().guns[1]];
+    assert_eq!(l as usize + r as usize, LAYOUT_WIDTH - 1, "mirrored");
+    assert!(r - l >= MIN_GUN_GAP, "{l} {r}");
+    assert!(!unseated(&e), "at {l}: {:?}", e.verdict.problems);
+    assert_eq!(l, 125, "the nearest column off the plateau's edge");
+    // Still one undoable step, back to the gun on the plateau.
+    assert!(e.undo());
+    assert_eq!(e.layout().guns[0], 150);
+}
+
 // ---------------------------------------------------------------- verdict
 
 /// The right gun at the bottom of a pit walled to the top of the world.
