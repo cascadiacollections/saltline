@@ -1,6 +1,6 @@
 # One texture, two renderers: a Salt Line footprint audit
 
-> **iOS update:** iOS now runs the Mobile renderer (Metal), so Compatibility can be measured against it on the iPhone SE profiling floor. Android and desktop keep Compatibility. See [profiling-ios.md](profiling-ios.md#renderer) for the toggle and the benchmark.
+> **iOS update:** iOS ships Compatibility, the same renderer as Android and desktop. The stripped engine has no glslang, so the Mobile boot splash crashes on a null shader. See [profiling-ios.md](profiling-ios.md#renderer).
 
 > Since #49 the frame is one whole-frame texture with up to twelve strip textures drawn over it, and only the strips that changed are uploaded. Since the layered frame (`backdrop`), the playfield's sky and ground are two more textures under those, uploaded only when they change. The one-texture, one-draw-call description below predates both; the memory findings still apply.
 

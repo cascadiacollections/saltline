@@ -58,6 +58,16 @@ class LockAndProfileTests(unittest.TestCase):
         compat = ["--rendering-method", "gl_compatibility"]
         self.assertEqual(models, {"iPhone12,8": compat, "iPhone14,6": compat})
 
+    def test_ios_ships_compatibility_because_the_blit_shader_needs_glslang(self):
+        # Mobile's boot splash compiles a GLSL blit through glslang. This
+        # profile turns that module off, so the shader object is null and
+        # command_bind_push_constants faults at offset 0x28.
+        project = (ROOT / "project.godot").read_text(encoding="utf-8")
+        self.assertIn('renderer/rendering_method.ios="gl_compatibility"', project)
+        self.assertNotIn('renderer/rendering_method.ios="mobile"', project)
+        committed = json.loads(gt.PROFILE.read_text(encoding="utf-8"))
+        self.assertIs(committed["disabled_build_options"]["module_glslang_enabled"], False)
+
     def test_ios_profile_keeps_metal_and_the_rest_of_the_cuts(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = gt.ios_profile(Path(tmp) / "godot_build_profile.ios.json")

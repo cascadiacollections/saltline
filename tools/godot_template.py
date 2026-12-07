@@ -845,9 +845,11 @@ def ios_profile(dest: Path) -> Path:
     Godot 4.7.2's SConstruct copies a profile's options onto the environment
     after it has read the command line, so `metal=yes` on the scons line
     cannot override `"metal": false`. platform/ios/detect.py defaults Metal
-    on, and Salt Line's iOS renderer is Mobile, which is Metal
-    (project.godot `rendering_method.ios`). Android stays on the committed
-    profile, where Metal is off.
+    on, and the pinned iOS archive was built with it still compiled in.
+    The project does not select that driver: glslang stays stripped, and
+    Mobile's boot blit is then a null shader (project.godot
+    `rendering_method.ios`). Android stays on the committed profile, where
+    Metal is off.
     """
     profile = json.loads(PROFILE.read_text(encoding="utf-8"))
     profile.setdefault("disabled_build_options", {}).pop("metal", None)

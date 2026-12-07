@@ -361,9 +361,10 @@ ios-launch *args:
         --device "${IOS_DEVICE:?set IOS_DEVICE to the iPhone name or UDID}" \
         com.cascadiacollections.saltline {{ args }}
 
-# renderer is mobile or gl_compatibility; the CSV lands in the app's Documents/bench.
+# renderer is gl_compatibility (what ships) or mobile on an official template;
+# the CSV lands in the app's Documents/bench.
 # Soak benchmark on the iPhone (docs/profiling-ios.md): `just ios release` first, then this.
-ios-bench seconds="300" renderer="mobile":
+ios-bench seconds="300" renderer="gl_compatibility":
     just ios-launch --rendering-method {{ renderer }} --salt-bench --salt-bench-seconds {{ seconds }}
 
 # Copy the benchmark CSVs off the iPhone into build/bench.
