@@ -370,9 +370,15 @@ export still uses the official template, and it says so. Debug exports
 the official debug template.
 
 `just ios-template` needs a Mac with Xcode. It builds the same profile as
-Android except `metal` stays on: the iOS renderer is Mobile, and Godot
-applies a profile after the command line, so `"metal": false` cannot be
-overridden with `metal=yes`. The static library replaces
+Android except `metal` stays on. Godot applies a profile after the command
+line, so `"metal": false` cannot be overridden with `metal=yes`, and
+`platform/ios/detect.py` defaults Metal on. The project does not select
+that driver. `module_glslang` stays off, and Mobile compiles the boot-splash
+blit from GLSL through glslang. With the module gone the shader is null and
+`command_bind_push_constants` reads `push_constants.binding` at offset 0x28
+during `set_boot_image_with_stretch`. iOS therefore ships
+`rendering_method.ios=gl_compatibility`, the same renderer as Android. The
+static library replaces
 `libgodot.ios.release.xcframework/ios-arm64/libgodot.a` inside the official
 `ios.zip` (sha512-pinned export templates). That build is not part of the
 Android key.

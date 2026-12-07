@@ -88,12 +88,15 @@ environment/defaults/default_clear_color=Color(0, 0, 0, 1)
 ; Vulkan presentation fails. Keyed to `android`, not `mobile`, so exactly one
 ; override matches on each phone.
 renderer/rendering_method.android="gl_compatibility"
-; iOS profiles the Mobile renderer (Metal) on the low-end floor, the iPhone SE
-; 2nd gen (docs/profiling-ios.md). Compatibility stays one switch away: launch
-; with `--rendering-method gl_compatibility` (`just ios-launch`), or set this
-; line to "gl_compatibility" to ship it. Compare the two with `--salt-bench`
-; before choosing: on desktop Compatibility cost ~190 MiB less
-; (docs/rendering-footprint.md), and the SE has 3 GB.
-renderer/rendering_method.ios="mobile"
+; Compatibility, same as Android and desktop. The stripped iOS archive leaves
+; glslang out. Mobile's boot splash compiles its blit shader from GLSL through
+; that module; with the module gone the shader is null, and
+; RenderingDeviceDriverMetal::command_bind_push_constants reads
+; push_constants.binding (offset 0x28) inside set_boot_image_with_stretch.
+; That is the TestFlight 0.2.0 crash on iPad17,1. The stock engine creates the
+; GLES context when this setting reads gl_compatibility. The stripped
+; template's ios/0001 patch also covers a command-line override
+; (docs/profiling-ios.md).
+renderer/rendering_method.ios="gl_compatibility"
 ; If Metal cannot start, run on OpenGL ES (Compatibility) instead of failing.
 rendering_device/fallback_to_opengl3=true
