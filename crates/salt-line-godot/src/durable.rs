@@ -72,7 +72,7 @@
 //! written over; that rule is `save_format`'s `from_the_future` flag, and
 //! `save::store` enforces it.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -113,9 +113,13 @@ pub fn write_atomic(main: &Path, temp: &Path, text: &str) -> io::Result<()> {
 /// be the set-aside name after power returns, and the next launch throws the
 /// run away. A missing `from` is
 /// [`ErrorKind::NotFound`](io::ErrorKind::NotFound) and `to` is left alone.
+///
+/// The file is opened for write. Windows `FlushFileBuffers` returns access
+/// denied on a read-only handle, and it also refuses the rename while that
+/// handle is still open, so the handle is closed before [`commit_rename`].
 pub fn replace_durable(from: &Path, to: &Path) -> io::Result<()> {
     {
-        let f = File::open(from)?;
+        let f = OpenOptions::new().read(true).write(true).open(from)?;
         flush(&f)?;
     }
     commit_rename(from, to)
