@@ -607,6 +607,20 @@ impl Event {
     }
 }
 
+/// Screen pixels outside the display's safe area, and the same insets once
+/// they have been converted into buffer pixels for the letterbox.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Insets {
+    /// From the left edge.
+    pub left: i32,
+    /// From the right edge.
+    pub right: i32,
+    /// From the top edge.
+    pub top: i32,
+    /// From the bottom edge. On a landscape phone this is the home indicator.
+    pub bottom: i32,
+}
+
 /// One frame of input, as the node saw it: how player input and the
 /// outside world (window, date) reach [`Game::tick`](crate::app::Game::tick).
 /// Filled by the node each frame, or by hand in a test.
@@ -629,6 +643,11 @@ pub struct Intents {
     /// Screen pixels a display cutout takes from the window's left and right
     /// edges: a camera hole on a phone held landscape. Zero on a desktop.
     pub cutout: (i32, i32),
+    /// Screen pixels the safe area takes from the top and bottom: a status
+    /// bar, and the home indicator on a phone held landscape. Zero when the
+    /// safe rect spans the full height, which is a desktop and a phone with
+    /// a home button.
+    pub safe_vertical: (i32, i32),
     /// Days since the Unix epoch, for the daily seed. The clock is read by
     /// the node; nothing in the core or the sim touches system time.
     pub today: u64,

@@ -112,7 +112,7 @@
 //! | `TitleMusic(on)` | the title music toggle and transitions to/from the title | start or stop the looping title player | no | no |
 //! | `Redraw` | any status note, a buffer change, pausing, and [`Game::tick`] when the frame's [`FrameState`] changed | `frame::Redraw::mark` | no | no |
 //! | `RecheckDisplay` | [`Game::tick`], on entering Title or GameOver | `frame::DisplayPoll::invalidate` | no | no |
-//! | `Buffer { w, h, letterbox }` | launch, a run started or continued, a draft taken, a screen change, a versus match started or left, a change of window size or cutout | resize the canvas, set the window's content scale size, offset the node | no | no |
+//! | `Buffer { w, h, letterbox }` | launch, a run started or continued, a draft taken, a screen change, a versus match started or left, a change of window size or safe area | resize the canvas, set the window's content scale size to the buffer plus every inset, offset the node by the left and top insets | no | no |
 //! | `Aspect` | a run started or continued, leaving a resumed run | set the window's content scale aspect | no | no |
 //! | `Clipboard(text)` | COPY SEED, COPY LAST CRASH REPORT, the error screen's COPY REPORT, the editor's COPY CODE, a replay's COPY CODE (on the REPLAYS list and at a replay's end, `app/watch.rs`) | `DisplayServer::clipboard_set` | no | no |
 //! | `ReadClipboard` | the editor's PASTE CODE (`app/editor.rs`), the REPLAYS list's PASTE CODE (`app/watch.rs`) | `DisplayServer::clipboard_get`, handed to [`Game::pasted`], whose effects are applied at once | no (the text comes back through `pasted`) | no |
@@ -528,12 +528,14 @@ pub enum Effect {
     /// scheduled read: between runs the buffer may take a new width.
     RecheckDisplay,
     /// The buffer is `w` by `h`, with `letterbox` buffer pixels of black kept
-    /// clear left and right. Resize the canvas, scale the window's content to
-    /// the whole and offset the node past the left inset.
+    /// clear on each edge. Resize the canvas, scale the window's content to
+    /// the whole, and offset the node past the left and top insets. The
+    /// bottom inset is the home indicator on a phone held landscape; the
+    /// side insets are a camera hole.
     Buffer {
         w: i32,
         h: i32,
-        letterbox: (i32, i32),
+        letterbox: crate::input::Insets,
     },
     /// How the window fits the buffer.
     Aspect(Aspect),
@@ -703,7 +705,7 @@ pub struct FrameState {
     credits_page: usize,
     aim: (i32, i32),
     cam_x: i32,
-    buffer: (i32, i32, (i32, i32)),
+    buffer: (i32, i32, crate::input::Insets),
     devices: (bool, bool),
     run: Option<(u32, Phase, i32, u32, u64, u64)>,
     seed: (usize, Focus),
@@ -835,20 +837,22 @@ pub(crate) struct Display {
     /// and buttons, in buffer pixels, so nothing crowds a phone's rounded
     /// screen corners. Zero on desktop.
     pub(crate) corner_pad: (i32, i32),
-    /// The window in screen pixels, and what a display cutout takes from its
-    /// left and right edges, as the adapter last read them.
+    /// The window in screen pixels, what a display cutout takes from its
+    /// left and right edges, and what the safe area takes from the top and
+    /// bottom, as the adapter last read them.
     pub(crate) window_size: (i32, i32),
     pub(crate) cutout: (i32, i32),
+    pub(crate) safe_vertical: (i32, i32),
     /// The internal buffer's width in buffer pixels: `pick_width`'s 320 to
     /// 400, or a resumed run's recorded width.
     pub(crate) buffer_w: i32,
     /// The internal buffer's height in buffer pixels: 180, or `LONG_LENS_H`
     /// with Long Lens.
     pub(crate) buffer_h: i32,
-    /// Buffer pixels of black kept clear on the left and right for a display
-    /// cutout (a phone's camera hole in landscape). The game node is offset
-    /// past the left one.
-    pub(crate) letterbox: (i32, i32),
+    /// Buffer pixels of black kept clear on each edge: a camera hole on the
+    /// sides, the home indicator along the bottom. The game node is offset
+    /// past the left and top insets.
+    pub(crate) letterbox: crate::input::Insets,
     /// The buffer is at a resumed run's width, not the device's, and the
     /// window letterboxes it (`set_run_width`).
     pub(crate) kept_width: bool,
@@ -1062,9 +1066,10 @@ impl Default for Game {
                 corner_pad: (0, 0),
                 window_size: (0, 0),
                 cutout: (0, 0),
+                safe_vertical: (0, 0),
                 buffer_w: 320,
                 buffer_h: SCREEN_H as i32,
-                letterbox: (0, 0),
+                letterbox: crate::input::Insets::default(),
                 kept_width: false,
                 screen_awake: false,
             },
@@ -1271,7 +1276,7 @@ impl Game {
         before_frame(self);
         let delta = resume::frame_delta(delta);
         self.status_time = (self.status_time - delta).max(0.0);
-        self.poll_display(intents.window, intents.cutout);
+        self.poll_display(intents.window, intents.cutout, intents.safe_vertical);
         // Dirty-flag backstop: fingerprint what the frame shows now, and
         // compare once input and the step have run.
         let before = self.frame_state();
@@ -1687,8 +1692,20 @@ impl Game {
 impl Game {
     /// Size the buffer for the display at launch.
     pub fn fit_display(&mut self, window: (i32, i32), cutout: (i32, i32)) -> Vec<Effect> {
+        self.fit_screen(window, cutout, (0, 0))
+    }
+
+    /// [`fit_display`] with the safe area's top and bottom insets, in screen
+    /// pixels. `(0, 0)` is a home-button phone or a desktop.
+    pub fn fit_screen(
+        &mut self,
+        window: (i32, i32),
+        cutout: (i32, i32),
+        vertical: (i32, i32),
+    ) -> Vec<Effect> {
         self.display.window_size = window;
         self.display.cutout = cutout;
+        self.display.safe_vertical = vertical;
         self.display.buffer_w = self.pick_width();
         self.apply_buffer_size();
         self.take_effects()
@@ -1947,9 +1964,11 @@ impl Game {
     pub(crate) fn pick_width(&self) -> i32 {
         let size = self.display.window_size;
         let (l, r) = self.display.cutout;
+        let (t, b) = self.display.safe_vertical;
         let usable = size.0 - l - r;
-        let aspect = if size.1 > 0 {
-            usable as f64 / size.1 as f64
+        let usable_h = size.1 - t - b;
+        let aspect = if usable_h > 0 {
+            usable as f64 / usable_h as f64
         } else {
             16.0 / 9.0
         };
@@ -1957,24 +1976,30 @@ impl Game {
         buffer_width(want.clamp(SCREEN_W_MIN, SCREEN_W_MAX)) as i32
     }
 
-    /// The cutout in buffer pixels, rounded up so the playfield never reaches
-    /// under it.
-    pub(crate) fn letterbox_now(&self) -> (i32, i32) {
+    /// The safe area in buffer pixels, rounded up so the playfield never
+    /// reaches under a camera hole or the home indicator.
+    pub(crate) fn letterbox_now(&self) -> crate::input::Insets {
         let (l, r) = self.display.cutout;
+        let (t, b) = self.display.safe_vertical;
         let win = self.display.window_size;
         if win.1 <= 0 || self.display.buffer_h <= 0 || self.display.buffer_w <= 0 {
-            return (0, 0);
+            return crate::input::Insets::default();
         }
-        // Buffer pixels per screen pixel: fitted by height, unless the buffer
-        // (with the insets beside it) is too wide for the window, as a resumed
-        // run from a wider device is, and is fitted by width instead.
-        let usable = (win.0 - l - r).max(1) as f64;
-        let scale = (win.1 as f64 / self.display.buffer_h as f64)
-            .min(usable / self.display.buffer_w as f64);
-        (
-            (l as f64 / scale).ceil() as i32,
-            (r as f64 / scale).ceil() as i32,
-        )
+        // Buffer pixels per screen pixel: fitted to the safe rect, by its
+        // height, unless the buffer (with the side insets) is too wide for
+        // that rect, as a resumed run from a wider device is, and is fitted
+        // by width instead.
+        let usable_w = (win.0 - l - r).max(1) as f64;
+        let usable_h = (win.1 - t - b).max(1) as f64;
+        let scale =
+            (usable_h / self.display.buffer_h as f64).min(usable_w / self.display.buffer_w as f64);
+        let px = |screen: i32| (screen.max(0) as f64 / scale).ceil() as i32;
+        crate::input::Insets {
+            left: px(l),
+            right: px(r),
+            top: px(t),
+            bottom: px(b),
+        }
     }
 
     /// The run holds Long Lens, so the buffer is `LONG_LENS_H` tall. Never

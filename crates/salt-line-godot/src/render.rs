@@ -338,43 +338,32 @@ impl Painter<'_> {
             fg,
         );
 
+        let (ex, ey) = self.g.display.corner_pad;
         if simulation.finished() {
             self.centred(65, "TRIAL COMPLETE", alert);
             if self.g.input.touch_active {
-                self.draw_touch_button(
-                    width / 2 - 64,
-                    height - 22,
-                    60,
-                    16,
-                    "REPLAY",
-                    Action::Confirm,
-                );
-                self.draw_touch_button(width / 2 + 4, height - 22, 60, 16, "TITLE", Action::Back);
+                let y = height - 22 - ey;
+                self.draw_touch_button(width / 2 - 64, y, 60, 16, "REPLAY", Action::Confirm);
+                self.draw_touch_button(width / 2 + 4, y, 60, 16, "TITLE", Action::Back);
             } else {
                 self.centred(77, "ENTER / A REPLAY   ESC / B TITLE", fg);
             }
         } else if trial_state.paused {
             self.centred(65, "PAUSED", alert);
             if self.g.input.touch_active {
-                self.draw_touch_button(
-                    width / 2 - 64,
-                    height - 22,
-                    60,
-                    16,
-                    "RESUME",
-                    Action::Confirm,
-                );
-                self.draw_touch_button(width / 2 + 4, height - 22, 60, 16, "TITLE", Action::Back);
+                let y = height - 22 - ey;
+                self.draw_touch_button(width / 2 - 64, y, 60, 16, "RESUME", Action::Confirm);
+                self.draw_touch_button(width / 2 + 4, y, 60, 16, "TITLE", Action::Back);
             } else {
                 self.centred(77, "ENTER / A RESUME   ESC / B TITLE", fg);
             }
         } else if self.g.input.touch_active {
-            let bottom = height - 20;
-            self.draw_touch_button(3, bottom, 28, 16, "<", Action::Left);
-            self.draw_touch_button(33, bottom, 28, 16, ">", Action::Right);
-            self.draw_touch_button(75, bottom, 28, 16, "-", Action::Down);
-            self.draw_touch_button(105, bottom, 28, 16, "+", Action::Up);
-            self.draw_touch_button(width - 48, bottom, 45, 16, "FIRE", Action::Fire);
+            let bottom = height - 20 - ey;
+            self.draw_touch_button(3 + ex, bottom, 28, 16, "<", Action::Left);
+            self.draw_touch_button(33 + ex, bottom, 28, 16, ">", Action::Right);
+            self.draw_touch_button(75 + ex, bottom, 28, 16, "-", Action::Down);
+            self.draw_touch_button(105 + ex, bottom, 28, 16, "+", Action::Up);
+            self.draw_touch_button(width - 48 - ex, bottom, 45, 16, "FIRE", Action::Fire);
             let (edge_x, edge_y) = self.g.display.corner_pad;
             self.draw_touch_button(
                 width - 45 - edge_x,
@@ -2183,7 +2172,7 @@ mod tests {
         let mut g = Game::new(true, Save::default());
         g.fit_display((1334, 750), (0, 0));
         assert_eq!((g.display.buffer_w, g.display.buffer_h), (320, 180));
-        assert_eq!(g.display.letterbox, (0, 0));
+        assert_eq!(g.display.letterbox, crate::input::Insets::default());
         let on_screen = |g: &Game, screen: &str| {
             let (_, buttons) = draw(g);
             assert!(!buttons.is_empty(), "{screen}: no touch buttons drawn");
@@ -2205,6 +2194,31 @@ mod tests {
         g.start_versus();
         g.take_effects();
         on_screen(&g, "versus");
+    }
+
+    #[test]
+    fn trial_touch_controls_clear_the_corner_inset() {
+        let mut g = Game::new(true, Save::default());
+        g.fit_display((1334, 750), (0, 0));
+        g.start_trial(1);
+        let (_, buttons) = draw(&g);
+        let (ex, ey) = g.display.corner_pad;
+        assert!(!buttons.is_empty());
+        for b in &buttons {
+            let r = b.rect;
+            assert!(
+                r.y + r.h <= 180 - ey,
+                "{:?} {r:?} sits in the bottom corner inset",
+                b.action
+            );
+            if r.y + r.h > 140 {
+                assert!(
+                    r.x >= ex && r.x + r.w <= 320 - ex,
+                    "{:?} {r:?} sits in a side corner inset",
+                    b.action
+                );
+            }
+        }
     }
 
     #[test]
@@ -3499,7 +3513,7 @@ mod tests {
         assert!(fx.contains(&Effect::Buffer {
             w: 400,
             h: 180,
-            letterbox: (0, 0)
+            letterbox: crate::input::Insets::default()
         }));
         let (canvas, _) = draw(&g);
         assert_eq!((canvas.w, canvas.h), (400, 180));

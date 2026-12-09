@@ -178,7 +178,9 @@ pub struct SaltLine {
     play_fps: Option<i32>,
     /// When to read the display's safe area again, and what it last said.
     display: DisplayPoll,
-    cutout: (i32, i32),
+    /// Last safe-area insets, in screen pixels. Read on a timer; see
+    /// `poll_display`.
+    safe: crate::input::Insets,
     /// Drawing work kept between frames. See `render::Cache`.
     cache: Cache,
 
@@ -275,7 +277,7 @@ impl INode2D for SaltLine {
             low_processor: false,
             play_fps: None,
             display: DisplayPoll::default(),
-            cutout: (0, 0),
+            safe: crate::input::Insets::default(),
             cache: Cache::default(),
             events: Vec::new(),
             pad_queue: Vec::new(),
@@ -375,11 +377,15 @@ impl INode2D for SaltLine {
         self.project_fps = Engine::singleton().get_max_fps();
         self.fps_cap = self.project_fps;
         let window = self.window_size();
-        self.cutout = self.cutout_px(window);
+        self.safe = self.safe_insets(window);
         // And again on the first frame: on a phone the safe area may not be
         // settled yet while the scene is still coming up.
         self.display.invalidate();
-        let fx = self.g.fit_display(window, self.cutout);
+        let fx = self.g.fit_screen(
+            window,
+            (self.safe.left, self.safe.right),
+            (self.safe.top, self.safe.bottom),
+        );
         self.apply(fx);
         let args = DevArgs::parse(&Self::cmdline_all());
         // Layered at either scale: the layers carry the detailed art too
@@ -980,11 +986,14 @@ impl SaltLine {
                 Effect::RecheckDisplay => self.display.invalidate(),
                 Effect::Buffer { w, h, letterbox } => {
                     self.canvas.resize(w, h);
-                    let (l, r) = letterbox;
                     if let Some(mut window) = self.base().get_window() {
-                        window.set_content_scale_size(Vector2i::new(w + l + r, h));
+                        window.set_content_scale_size(Vector2i::new(
+                            w + letterbox.left + letterbox.right,
+                            h + letterbox.top + letterbox.bottom,
+                        ));
                     }
-                    self.base_mut().set_position(Vector2::new(l as f32, 0.0));
+                    self.base_mut()
+                        .set_position(Vector2::new(letterbox.left as f32, letterbox.top as f32));
                 }
                 Effect::Aspect(aspect) => {
                     let aspect = match aspect {
@@ -1442,16 +1451,37 @@ impl SaltLine {
     fn poll_display(&mut self, delta: f64) {
         let size = self.window_size();
         if self.display.check(size, delta) {
-            self.cutout = self.cutout_px(size);
+            self.safe = self.safe_insets(size);
         }
         self.intents.window = size;
-        self.intents.cutout = self.cutout;
+        self.intents.cutout = (self.safe.left, self.safe.right);
+        self.intents.safe_vertical = (self.safe.top, self.safe.bottom);
     }
 
-    /// Screen pixels a display cutout takes from the left and right edges: a
-    /// camera hole on a phone held landscape. Only asked on mobile, where the
-    /// window is the whole display; on a desktop the "safe area" is the
-    /// monitor's, not the window's.
+    /// Screen pixels outside the display safe area. On a phone held landscape
+    /// the camera hole is a side and the home indicator is the bottom. Only
+    /// asked on mobile, where the window is the whole display; on a desktop
+    /// the "safe area" is the monitor's, not the window's.
+    fn safe_insets(&self, (win_x, win_y): (i32, i32)) -> crate::input::Insets {
+        if !self.g.display.mobile || win_x <= 0 || win_y <= 0 {
+            return crate::input::Insets::default();
+        }
+        let safe = DisplayServer::singleton().get_display_safe_area();
+        if safe.size.x <= 0 || safe.size.y <= 0 {
+            return crate::input::Insets::default();
+        }
+        // A wild rect must not collapse the playfield. A quarter of the
+        // window is more than any camera hole or home indicator.
+        let quarter_x = win_x / 4;
+        let quarter_y = win_y / 4;
+        crate::input::Insets {
+            left: safe.position.x.clamp(0, quarter_x),
+            right: (win_x - safe.position.x - safe.size.x).clamp(0, quarter_x),
+            top: safe.position.y.clamp(0, quarter_y),
+            bottom: (win_y - safe.position.y - safe.size.y).clamp(0, quarter_y),
+        }
+    }
+
     /// One frame's timing, for the overlay and the benchmark (`perf`). The
     /// monitors read here (draw calls, video memory) describe the frame the
     /// renderer last finished, one behind the one just processed.
@@ -1496,19 +1526,6 @@ impl SaltLine {
         }
         let shown = save::on_disk(&path).map_or(path.clone(), |p| p.display().to_string());
         godot_print!("salt-bench: wrote {shown}");
-    }
-
-    fn cutout_px(&self, (win_x, _): (i32, i32)) -> (i32, i32) {
-        if !self.g.display.mobile {
-            return (0, 0);
-        }
-        let safe = DisplayServer::singleton().get_display_safe_area();
-        if safe.size.x <= 0 || safe.size.y <= 0 {
-            return (0, 0);
-        }
-        let l = safe.position.x.clamp(0, win_x / 4);
-        let r = (win_x - safe.position.x - safe.size.x).clamp(0, win_x / 4);
-        (l, r)
     }
 
     /// Once per frame, before the core reads any action: this frame's
@@ -1710,7 +1727,11 @@ impl SaltLine {
             if let Some(run) = self.g.play.run.as_mut().filter(|_| args.seed.is_some()) {
                 run.loadout.take(Modifier::LongLens);
                 run.loadout.take(Modifier::SappersEye);
-                let fx = self.g.fit_display(self.window_size(), self.cutout);
+                let fx = self.g.fit_screen(
+                    self.window_size(),
+                    (self.safe.left, self.safe.right),
+                    (self.safe.top, self.safe.bottom),
+                );
                 self.apply(fx);
             }
         }

@@ -12,6 +12,11 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- On a phone held landscape, only a camera hole was kept clear of the
+  playfield. The home indicator along the bottom was not, so aim, FIRE and
+  the Drone Trial controls sat in the system gesture band. That band is now
+  letterboxed like the camera hole, and the trial's touch row also keeps
+  the same corner inset as the rest of the game.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.
