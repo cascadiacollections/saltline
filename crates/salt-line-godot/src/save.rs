@@ -169,22 +169,44 @@ pub fn remove(user_path: &str) {
     }
 }
 
-/// Where `user://` has no real path: Godot's file API, write-then-rename, but
-/// with no way to flush the data before the rename.
+/// Where `user://` has no real path: Godot's file API, write-then-rename.
+/// There is no fsync. A failed or short write is deleted instead of renamed,
+/// so the old file stays. [`durable::engine_write_committed`] is that decision.
 fn write_via_engine(main: &str, temp: &str, text: &str) -> bool {
     let Some(mut f) = FileAccess::open(temp, ModeFlags::WRITE) else {
         godot_warn!("salt-line: could not write {temp}");
         return false;
     };
-    f.store_string(&GString::from(text));
-    let err = f.get_error();
+    let stored = f.store_string(&GString::from(text));
+    let after_store = f.get_error();
+    // `store_string` only fills the buffer. `flush` is what can fail on a
+    // full disk, and `close` flushes again. Neither returns the error;
+    // `get_error` is what is left after each.
+    f.flush();
+    let after_flush = f.get_error();
+    let length = f.get_length();
     f.close();
-    if err != godot::global::Error::OK {
-        godot_warn!("salt-line: {temp} was not written cleanly; keeping the old file");
+    let after_close = f.get_error();
+    let ok = durable::engine_write_committed(
+        stored,
+        after_store != godot::global::Error::OK || after_flush != godot::global::Error::OK,
+        after_close != godot::global::Error::OK,
+        length,
+        text.len() as u64,
+    );
+    if !ok {
+        godot_warn!(
+            "salt-line: {temp} was not written cleanly (stored={stored}, \
+             store={after_store:?}, flush={after_flush:?}, close={after_close:?}, \
+             length={length}, expected={}); keeping the old file",
+            text.len()
+        );
+        remove(temp);
         return false;
     }
     let Some(mut dir) = DirAccess::open("user://") else {
         godot_warn!("salt-line: could not open user:// to replace {main}");
+        remove(temp);
         return false;
     };
     if dir.rename(temp, main) != godot::global::Error::OK {
