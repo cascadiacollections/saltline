@@ -131,9 +131,13 @@ pub fn write(main: &str, temp: &str, text: &str) -> bool {
 
 /// Move a `user://` file, replacing any file at `to`. Returns whether it
 /// moved; a missing `from` is not worth a warning.
+///
+/// On a real path this is [`durable::replace_durable`]: the file is flushed,
+/// renamed, and the directory is flushed, same as [`write`]. The run, match
+/// and draft restores all come through here.
 pub fn rename(from: &str, to: &str) -> bool {
     if let (Some(f), Some(t)) = (on_disk(from), on_disk(to)) {
-        return match std::fs::rename(&f, &t) {
+        return match durable::replace_durable(&f, &t) {
             Ok(()) => true,
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::NotFound {

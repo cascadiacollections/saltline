@@ -12,6 +12,11 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- Putting a run, match, or map draft back after it was set aside was a
+  plain rename. A power cut before that directory entry reached the disk
+  could look like a crashed rebuild, and the next launch threw the run
+  away. The rename now flushes the file and the directory, the same way a
+  save is written.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.
