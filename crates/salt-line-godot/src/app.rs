@@ -1562,6 +1562,12 @@ impl Game {
     /// waits for focus to come back before it can start again.
     pub fn focus_lost(&mut self, pending: &[Event]) -> Vec<Effect> {
         self.events(pending);
+        // Take them against the screen that is up now. Left queued, the
+        // next frame sees the pause plate, where Back and Confirm resume,
+        // so the tap that paused the game (or Escape, or the system back
+        // gesture) undoes the pause. A shot in the same batch is fired
+        // first, then frozen.
+        self.take_queued_input(pending);
         self.unfocused = true;
         self.demo_unwatched();
         self.input.touch.release_all();
@@ -1576,16 +1582,42 @@ impl Game {
     /// app can be killed: a phone may never resume a paused app. Counted as
     /// out of focus until it resumes (`focus_gained`), so the screen is let
     /// go even on a screen a pause does not freeze (a versus plate, a
-    /// draft).
+    /// draft). Fingers are released too: a pause without a focus-out
+    /// notification would otherwise leave a hold repeating.
     pub fn app_paused(&mut self, pending: &[Event]) -> Vec<Effect> {
         self.events(pending);
+        self.take_queued_input(pending);
         self.unfocused = true;
         self.demo_unwatched();
+        self.input.touch.release_all();
         self.auto_pause();
         self.flush_settings_final();
         self.flush_history_final();
         self.flush_draft();
         self.take_effects()
+    }
+
+    /// Publish the presses `events` just queued and let the current screen
+    /// take them, before a pause can turn Back into resume. `pending` is
+    /// that same batch: the demo reads the list, not the published presses.
+    fn take_queued_input(&mut self, pending: &[Event]) {
+        let intents = Intents {
+            events: pending.to_vec(),
+            ..Intents::default()
+        };
+        let demo = self.in_demo();
+        let watch = self.watching();
+        self.begin_input_frame(0.0, &intents);
+        if demo {
+            if self.demo_interrupted(&intents) {
+                self.stop_demo();
+            }
+        } else if watch {
+            self.handle_watch_input();
+        } else {
+            self.handle_mode_input(0.0);
+        }
+        self.input.back_requested = false;
     }
 
     /// Focus is back: the idle demo may start again once the title has been
