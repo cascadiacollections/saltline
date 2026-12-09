@@ -56,6 +56,9 @@ second. See RELEASING.md for the release steps.
 
 ### Changed
 
+- For developers: `just testflight` requires the pinned iOS template. A
+  missing or mismatched `ios.zip` fails the archive and the upload instead
+  of falling back to the official Godot template.
 - For developers: the Android CI job now fails when the exported APK's
   engine is not the pinned stripped build. It compares the GNU build-id of
   `libgodot_android.so` with the locked template and requires the
