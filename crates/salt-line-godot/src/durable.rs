@@ -182,6 +182,44 @@ pub fn pick_by(main: Option<&str>, temp: Option<&str>, sound: impl Fn(&str) -> b
     }
 }
 
+/// What to do with a pair of files at launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guard {
+    /// Read this copy. [`Pick::Empty`] is a first launch, so writing is safe.
+    Use(Pick),
+    /// A file is present and could not be read, and neither copy yielded
+    /// text. Do not replace it. `read` reports an I/O error and a byte that
+    /// is not UTF-8 the same way it reports a missing file; treating that as
+    /// missing lets the next settings change or score overwrite the board.
+    Keep,
+}
+
+/// [`pick`], plus the case where a file is there and neither copy could be
+/// read. `there` is [`crate::save::exists`]: true when the path can be
+/// stated, whether or not [`crate::save::read`] returned text.
+pub fn guard(main: Option<&str>, main_there: bool, temp: Option<&str>, temp_there: bool) -> Guard {
+    if main.is_none() && temp.is_none() && (main_there || temp_there) {
+        Guard::Keep
+    } else {
+        Guard::Use(pick(main, temp))
+    }
+}
+
+/// [`guard`] with another file's test of soundness, as [`pick_by`].
+pub fn guard_by(
+    main: Option<&str>,
+    main_there: bool,
+    temp: Option<&str>,
+    temp_there: bool,
+    sound: impl Fn(&str) -> bool,
+) -> Guard {
+    if main.is_none() && temp.is_none() && (main_there || temp_there) {
+        Guard::Keep
+    } else {
+        Guard::Use(pick_by(main, temp, sound))
+    }
+}
+
 /// Quiet time after the last settings change before it is written.
 pub const SETTLE: f64 = 0.5;
 
@@ -255,6 +293,24 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_file_that_is_there_but_unreadable_is_not_replaced() {
+        assert_eq!(guard(None, true, None, false), Guard::Keep);
+        assert_eq!(guard(None, false, None, true), Guard::Keep);
+        assert_eq!(guard(None, true, None, true), Guard::Keep);
+        // Nothing on disk: a first launch, and writing is safe.
+        assert_eq!(guard(None, false, None, false), Guard::Use(Pick::Empty));
+        // The other copy could be read, so it is the recovery, as `pick`.
+        assert_eq!(
+            guard(None, true, Some("version 2\n"), false),
+            Guard::Use(Pick::Temp)
+        );
+        assert_eq!(
+            guard(Some("version 2\n"), true, None, true),
+            Guard::Use(Pick::Main)
+        );
     }
 
     #[test]

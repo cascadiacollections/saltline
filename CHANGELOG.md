@@ -12,6 +12,11 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- A save, replay list, or maps file that was on disk but could not be read
+  (a read error, or bytes that are not text) was treated as a missing file.
+  The next settings change, score, or saved map replaced it and the old
+  board was gone. That file is now left as it is, and the game says it
+  could not be read.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.

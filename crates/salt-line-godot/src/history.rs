@@ -668,6 +668,9 @@ pub struct History {
     /// The header is from a newer build: read for what this build
     /// understands, never written.
     pub from_the_future: bool,
+    /// The file was there and could not be read. Never written, so the
+    /// bytes on disk stay for a launch that can read them.
+    pub unreadable: bool,
 }
 
 impl History {
@@ -782,7 +785,7 @@ impl History {
     /// gone) the oldest starred; `None` for a newer build's file, which is
     /// never written.
     pub fn written(&mut self) -> Option<String> {
-        if self.from_the_future {
+        if self.from_the_future || self.unreadable {
             return None;
         }
         let mut text = self.serialize();
