@@ -12,6 +12,10 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- Pausing a shot, a Drone Trial, a versus turn or a replay left the one-shot
+  sounds running over a frozen picture. The flight whistle finished while
+  the shell sat still, so resuming was silent. Those sounds now pause with
+  the picture and continue when it does. Title music is unchanged.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.

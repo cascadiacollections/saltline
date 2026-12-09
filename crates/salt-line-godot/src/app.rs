@@ -110,6 +110,7 @@
 //! | `Pulse(Haptic)` | [`Game::play`], beside the `Play` of a sound that has a pulse (`haptics.rs`), when VIBRATION is on and the game is being played, not shown; turning VIBRATION on, as a sample | `Input.vibrate_handheld` on a phone, the strongest of the frame only; nothing elsewhere | no | no |
 //! | `Volume(dB)` | mute, the Controls volume (the node sets it once itself at launch) | `set_volume_db` on every player | no | no |
 //! | `TitleMusic(on)` | the title music toggle and transitions to/from the title | start or stop the looping title player | no | no |
+//! | `HoldSfx(held)` | [`Game::take_effects`], when a run, trial, match or watch becomes paused or leaves pause | `set_stream_paused` on every player except the title loop, so a frozen shell keeps its whistle | no | no |
 //! | `Redraw` | any status note, a buffer change, pausing, and [`Game::tick`] when the frame's [`FrameState`] changed | `frame::Redraw::mark` | no | no |
 //! | `RecheckDisplay` | [`Game::tick`], on entering Title or GameOver | `frame::DisplayPoll::invalidate` | no | no |
 //! | `Buffer { w, h, letterbox }` | launch, a run started or continued, a draft taken, a screen change, a versus match started or left, a change of window size or cutout | resize the canvas, set the window's content scale size, offset the node | no | no |
@@ -522,6 +523,10 @@ pub enum Effect {
     Volume(f32),
     /// Start or stop the dedicated looping title player.
     TitleMusic(bool),
+    /// Pause or resume every one-shot player. The title loop is not one of
+    /// them. Emitted when a picture freezes or starts moving again, so a
+    /// whistle stays with the shell it belongs to.
+    HoldSfx(bool),
     /// Something visible changed: draw the next frame. See `frame::Redraw`.
     Redraw,
     /// Read the display's safe area again rather than wait for the next
@@ -756,6 +761,8 @@ pub struct Game {
     pub(crate) settings: Debounce,
     /// Told the player this session that their save is from a newer build.
     pub(crate) future_noted: bool,
+    /// One-shot players are paused (`Effect::HoldSfx`). Starts unpaused.
+    sfx_held: bool,
     /// What has been typed in seed entry, at most `SEED_MAX` characters.
     pub(crate) seed_text: String,
     /// The status line (`note`), shown while `status_time` is above zero.
@@ -1053,6 +1060,7 @@ impl Default for Game {
             save: Save::default(),
             settings: Debounce::default(),
             future_noted: false,
+            sfx_held: false,
             seed_text: String::new(),
             status: String::new(),
             status_time: 0.0,
@@ -1157,12 +1165,31 @@ impl Game {
     /// covers the notification paths (`focus_lost`, `app_paused`) as well
     /// as the frame.
     pub fn take_effects(&mut self) -> Vec<Effect> {
+        let hold = self.sfx_held_wanted();
+        if hold != self.sfx_held {
+            self.sfx_held = hold;
+            self.fx.push(Effect::HoldSfx(hold));
+        }
         let awake = self.screen_awake_wanted();
         if awake != self.display.screen_awake {
             self.display.screen_awake = awake;
             self.fx.push(Effect::ScreenAwake(awake));
         }
         std::mem::take(&mut self.fx)
+    }
+
+    /// One-shot sounds pause with a frozen picture: a paused run, trial,
+    /// match or watch. The title loop is [`Game::title_music_playing`].
+    fn sfx_held_wanted(&self) -> bool {
+        if self.watch.as_ref().is_some_and(|w| w.paused) {
+            return true;
+        }
+        match self.mode {
+            Mode::Paused => true,
+            Mode::Trial => self.trial.as_ref().is_some_and(|t| t.paused),
+            Mode::Versus => self.versus.live.as_ref().is_some_and(|v| v.paused),
+            _ => false,
+        }
     }
 
     /// Whether the screen should be held on now (DESIGN §12.4): only while

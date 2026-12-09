@@ -958,6 +958,16 @@ impl SaltLine {
                         }
                     }
                 }
+                Effect::HoldSfx(held) => {
+                    for (index, player) in self.audio.iter_mut().enumerate() {
+                        if index == Sound::Title as usize {
+                            continue;
+                        }
+                        if let Some(player) = player {
+                            player.set_stream_paused(held);
+                        }
+                    }
+                }
                 Effect::TitleMusic(on) => {
                     if let Some(player) = self
                         .audio

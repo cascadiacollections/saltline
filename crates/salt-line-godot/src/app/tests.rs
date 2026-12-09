@@ -1186,6 +1186,20 @@ fn touch_buttons_press_their_actions() {
 // -------------------------------------------------------- focus and pause
 
 #[test]
+fn a_paused_shot_holds_its_sound_until_the_run_resumes() {
+    let mut g = playing(1);
+    let fx = tick(&mut g, keys(&[Key::Space]));
+    assert!(fx.contains(&Effect::Play(Sound::Flight)));
+    assert!(!fx.iter().any(|e| matches!(e, Effect::HoldSfx(_))));
+    let fx = g.focus_lost(&[]);
+    assert_eq!(g.mode, Mode::Paused);
+    assert!(fx.contains(&Effect::HoldSfx(true)));
+    let fx = tick(&mut g, keys(&[Key::Escape]));
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(fx.contains(&Effect::HoldSfx(false)));
+}
+
+#[test]
 fn losing_focus_pauses_a_live_screen() {
     let mut g = playing(1);
     let fx = g.focus_lost(&[]);
