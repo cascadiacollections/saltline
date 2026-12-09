@@ -12,6 +12,10 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- A touch that went down again without an up (the lift was lost) kept the
+  drag that finger already owned. Lifting afterward fired that old pull, and
+  a new down on FIRE spent a second shell in the same moment. The old drag
+  is abandoned and the new touch starts clean.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.
