@@ -292,6 +292,13 @@ impl Game {
         self.history.file = text.map(crate::history::History::parse).unwrap_or_default();
     }
 
+    /// The history file is on disk and could not be read. Nothing is written
+    /// over it (`History::unreadable`).
+    pub fn mark_history_unreadable(&mut self) {
+        self.history.file.unreadable = true;
+        self.note_at_launch("REPLAYS COULD NOT BE READ - LEFT UNCHANGED");
+    }
+
     /// Add a finished run or match to the history, and ask for the file to
     /// be written, unless it is a newer build's.
     fn record_finished(&mut self, record: Record) {

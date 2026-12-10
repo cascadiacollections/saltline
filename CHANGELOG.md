@@ -12,6 +12,34 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- A touch that went down again without an up (the lift was lost) kept the
+  drag that finger already owned. Lifting afterward fired that old pull, and
+  a new down on FIRE spent a second shell in the same moment. The old drag
+  is abandoned and the new touch starts clean.
+- A seed typed in lower case was drawn as capitals, but the run was the
+  hash of the lower-case word. `salt` and `SALT` looked the same and were
+  different worlds, and the on-screen word could not be retyped on the
+  keypad. Typed letters are now stored as the capitals the face draws.
+- Losing focus or the app being paused left a Back, Escape, or the system
+  back gesture queued for the next frame. That frame was already the pause
+  plate, where Back and Confirm resume, so the pause undid itself and the
+  shot that should have stayed frozen advanced. The same press is taken on
+  the screen that was up, then the picture freezes. A finger still held
+  when the app is paused is released, so it does not keep repeating.
+- Pausing a shot, a Drone Trial, a versus turn or a replay left the one-shot
+  sounds running over a frozen picture. The flight whistle finished while
+  the shell sat still, so resuming was silent. Those sounds now pause with
+  the picture and continue when it does. Title music is unchanged.
+- A save, replay list, or maps file that was on disk but could not be read
+  (a read error, or bytes that are not text) was treated as a missing file.
+  The next settings change, score, or saved map replaced it and the old
+  board was gone. That file is now left as it is, and the game says it
+  could not be read.
+- On a phone held landscape, only a camera hole was kept clear of the
+  playfield. The home indicator along the bottom was not, so aim, FIRE and
+  the Drone Trial controls sat in the system gesture band. That band is now
+  letterboxed like the camera hole, and the trial's touch row also keeps
+  the same corner inset as the rest of the game.
 - Putting a run, match, or map draft back after it was set aside was a
   plain rename. A power cut before that directory entry reached the disk
   could look like a crashed rebuild, and the next launch threw the run
@@ -61,6 +89,9 @@ second. See RELEASING.md for the release steps.
 
 ### Changed
 
+- For developers: `just testflight` requires the pinned iOS template. A
+  missing or mismatched `ios.zip` fails the archive and the upload instead
+  of falling back to the official Godot template.
 - For developers: the Android CI job now fails when the exported APK's
   engine is not the pinned stripped build. It compares the GNU build-id of
   `libgodot_android.so` with the locked template and requires the

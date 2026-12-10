@@ -80,13 +80,27 @@ pub fn exists(user_path: &str) -> bool {
 pub fn load() -> Save {
     let main = read(SAVE_PATH);
     let temp = read(TEMP_PATH);
-    let save = match durable::pick(main.as_deref(), temp.as_deref()) {
-        Pick::Main => Save::parse(main.as_deref().unwrap_or_default()),
-        Pick::Temp => {
+    let save = match durable::guard(
+        main.as_deref(),
+        exists(SAVE_PATH),
+        temp.as_deref(),
+        exists(TEMP_PATH),
+    ) {
+        durable::Guard::Keep => {
+            godot_warn!(
+                "salt-line: {SAVE_PATH} is there but could not be read; leaving the file unchanged"
+            );
+            return Save {
+                unreadable: true,
+                ..Save::default()
+            };
+        }
+        durable::Guard::Use(Pick::Main) => Save::parse(main.as_deref().unwrap_or_default()),
+        durable::Guard::Use(Pick::Temp) => {
             godot_warn!("salt-line: {SAVE_PATH} missing or damaged; recovered {TEMP_PATH}");
             Save::parse(temp.as_deref().unwrap_or_default())
         }
-        Pick::Empty => Save::default(),
+        durable::Guard::Use(Pick::Empty) => Save::default(),
     };
     if save.from_the_future {
         godot_warn!(
@@ -99,9 +113,10 @@ pub fn load() -> Save {
 
 /// Persist the save. Returns whether it reached disk.
 pub fn store(save: &Save) -> bool {
-    if save.from_the_future {
-        // Refusing to write is the whole point of the flag: do not overwrite a
-        // newer file with a downgraded build's understanding of it.
+    if save.from_the_future || save.unreadable {
+        // Refusing to write is the whole point of either flag: do not
+        // overwrite a newer file, or one this launch could not read, with an
+        // empty board.
         return false;
     }
     if crate::crash::panicked() {

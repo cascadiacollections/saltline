@@ -139,8 +139,9 @@ impl FakeDisk {
                     } else if fail {
                         self.fail_scores -= 1;
                         false
-                    } else if self.full || g.save.from_the_future {
-                        // `save::store` refuses a newer build's save.
+                    } else if self.full || g.save.from_the_future || g.save.unreadable {
+                        // `save::store` refuses a newer build's save, and one
+                        // this launch could not read.
                         false
                     } else if self.alive() {
                         self.save = Some(g.save_to_store(&why).serialize());

@@ -383,6 +383,13 @@ impl Game {
         self.layouts.set(text.map(Slots::parse).unwrap_or_default());
     }
 
+    /// The slot file is on disk and could not be read. `Slots::damaged`
+    /// already refuses every write.
+    pub fn mark_layouts_unreadable(&mut self) {
+        self.layouts.slots.damaged = true;
+        self.note_at_launch("MAPS COULD NOT BE READ - LEFT UNCHANGED");
+    }
+
     /// At launch, after the match: the draft kept on disk, set aside by the
     /// adapter as the match is. A draft that reads is restored and the
     /// editor will open on it; one from a newer build is put back unread.
