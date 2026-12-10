@@ -775,6 +775,13 @@ impl History {
         s
     }
 
+    /// Whether this file is never written: a newer build's, or one that
+    /// was there and could not be read. A star or a KEEP lasts only until
+    /// the game closes, and the notes must say so.
+    pub fn read_only(&self) -> bool {
+        self.from_the_future || self.unreadable
+    }
+
     /// How many records are starred.
     pub fn stars(&self) -> usize {
         self.records.iter().filter(|r| r.starred).count()
@@ -782,10 +789,10 @@ impl History {
 
     /// The file's text to write now, trimmed to [`MAX_FILE_CHARS`] by
     /// dropping the oldest unstarred records, then (only if those are all
-    /// gone) the oldest starred; `None` for a newer build's file, which is
-    /// never written.
+    /// gone) the oldest starred; `None` for a file that is never written
+    /// ([`History::read_only`]).
     pub fn written(&mut self) -> Option<String> {
-        if self.from_the_future || self.unreadable {
+        if self.read_only() {
             return None;
         }
         let mut text = self.serialize();
