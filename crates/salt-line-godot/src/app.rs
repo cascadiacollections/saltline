@@ -1547,8 +1547,13 @@ impl Game {
             Typed::Enter => self.start_seeded_run(),
             Typed::Escape => self.leave_seed_entry(),
             Typed::Char(c) => {
+                // The face is capitals only, so a lower-case letter draws as
+                // its capital (`font::small_glyph`) while the hash kept the
+                // case. `salt` and `SALT` then looked the same and named
+                // different runs. The keypad already emits capitals; the
+                // editor uppercases too.
                 if self.seed_text.chars().count() < SEED_MAX {
-                    self.seed_text.push(c);
+                    self.seed_text.push(c.to_ascii_uppercase());
                 }
             }
         }

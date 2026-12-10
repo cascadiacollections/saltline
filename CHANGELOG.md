@@ -16,6 +16,10 @@ second. See RELEASING.md for the release steps.
   drag that finger already owned. Lifting afterward fired that old pull, and
   a new down on FIRE spent a second shell in the same moment. The old drag
   is abandoned and the new touch starts clean.
+- A seed typed in lower case was drawn as capitals, but the run was the
+  hash of the lower-case word. `salt` and `SALT` looked the same and were
+  different worlds, and the on-screen word could not be retyped on the
+  keypad. Typed letters are now stored as the capitals the face draws.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.
