@@ -95,9 +95,15 @@ impl Game {
     /// Follow the display: the window size every frame, and the cutout as
     /// the adapter last read it (a platform round trip on a phone, so not
     /// every frame; see `frame::DisplayPoll`).
-    pub(super) fn poll_display(&mut self, window: (i32, i32), cutout: (i32, i32)) {
+    pub(super) fn poll_display(
+        &mut self,
+        window: (i32, i32),
+        cutout: (i32, i32),
+        vertical: (i32, i32),
+    ) {
         self.display.window_size = window;
         self.display.cutout = cutout;
+        self.display.safe_vertical = vertical;
         let want_w = self.pick_width();
         // A resumed match, or a match on a layout, keeps its width as a
         // resumed run does.

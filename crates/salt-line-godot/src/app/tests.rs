@@ -213,7 +213,7 @@ fn the_game_starts_at_the_title_sized_for_the_window() {
             Effect::Buffer {
                 w: 320,
                 h: 180,
-                letterbox: (0, 0)
+                letterbox: crate::input::Insets::default()
             },
             Effect::Redraw
         ]
@@ -1701,18 +1701,76 @@ fn a_camera_cutout_is_letterboxed_and_followed() {
     g.fit_display((2400, 1080), (96, 0));
     // 2304 usable pixels at 6 screen pixels to one.
     assert_eq!((g.display.buffer_w, g.display.buffer_h), (384, 180));
-    assert_eq!(g.display.letterbox, (16, 0));
+    assert_eq!(
+        g.display.letterbox,
+        crate::input::Insets {
+            left: 16,
+            ..crate::input::Insets::default()
+        }
+    );
     // The phone turns round: the hole is on the right now.
     let mut i = idle();
     i.window = (2400, 1080);
     i.cutout = (0, 96);
     let fx = tick(&mut g, i);
-    assert_eq!(g.display.letterbox, (0, 16));
+    assert_eq!(
+        g.display.letterbox,
+        crate::input::Insets {
+            right: 16,
+            ..crate::input::Insets::default()
+        }
+    );
     assert!(fx.contains(&Effect::Buffer {
         w: 384,
         h: 180,
-        letterbox: (0, 16)
+        letterbox: crate::input::Insets {
+            right: 16,
+            ..crate::input::Insets::default()
+        }
     }));
+}
+
+#[test]
+fn a_home_indicator_is_letterboxed_below_the_playfield() {
+    let mut g = Game::new(true, Save::default());
+    // The 2400×1080 phone from the camera-hole case, with 60 screen pixels
+    // of home indicator added to the height. Usable area stays 2304×1080,
+    // six screen pixels to one buffer pixel, so the indicator is 10 rows.
+    g.fit_screen((2400, 1140), (96, 0), (0, 60));
+    assert_eq!((g.display.buffer_w, g.display.buffer_h), (384, 180));
+    assert_eq!(
+        g.display.letterbox,
+        crate::input::Insets {
+            left: 16,
+            bottom: 10,
+            ..crate::input::Insets::default()
+        }
+    );
+    // Turned the other way, and the indicator still along the bottom.
+    let mut i = idle();
+    i.window = (2400, 1140);
+    i.cutout = (0, 96);
+    i.safe_vertical = (0, 60);
+    let fx = tick(&mut g, i);
+    assert_eq!(
+        g.display.letterbox,
+        crate::input::Insets {
+            right: 16,
+            bottom: 10,
+            ..crate::input::Insets::default()
+        }
+    );
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::Buffer {
+            letterbox: crate::input::Insets {
+                right: 16,
+                bottom: 10,
+                ..
+            },
+            ..
+        }
+    )));
 }
 
 #[test]
