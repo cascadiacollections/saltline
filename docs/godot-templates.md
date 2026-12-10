@@ -363,11 +363,13 @@ before `just ios release` and `just testflight`:
 3. Else the official 4.7.2 `ios.zip`, with a warning that names the stock
    file. `prepare-ios --require` makes that an error. `STRIPPED_ENGINE=off`
    forces the official template the same way the Android job does.
+   `just testflight` passes `--require`, so a missing or mismatched pin
+   fails the archive and the upload instead of this fallback. `just ios
+   release` does not pass `--require`.
 
-The lock's `ios.sha256` is null until a build is pinned, so today's release
-export still uses the official template, and it says so. Debug exports
+`ios.sha256` in the lock is the pinned release zip. Debug exports
 (`just ios`, the CI iOS job) leave `custom_template/debug` empty and keep
-the official debug template.
+the official debug template. They do not open the pinned release zip.
 
 `just ios-template` needs a Mac with Xcode. It builds the same profile as
 Android except `metal` stays on. Godot applies a profile after the command
