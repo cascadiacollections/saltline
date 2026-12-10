@@ -150,9 +150,15 @@ impl TouchPad {
             .find(|b| b.rect.contains(x, y))
             .map(|b| b.action);
         // A repeated down for the same index (a lost up event) replaces the
-        // old binding rather than leaving a finger stuck on a button.
+        // old binding rather than leaving a finger stuck on a button. The
+        // drag that index still owns is abandoned, not dropped: the up never
+        // arrived, so firing it would spend a shell the player did not
+        // release, and a new down on FIRE would spend a second one.
         self.fingers.retain(|(i, _)| *i != index);
         self.fingers.push((index, action));
+        if self.drag.as_ref().is_some_and(|d| d.index == index) {
+            self.drag = None;
+        }
         match action {
             Some(a) => self.went_down.push(a),
             None if self.drag.is_none() => {
@@ -492,6 +498,29 @@ mod tests {
         pad.finger_moved(2, 10.0, 10.0);
         pad.finger_moved(1, 140.0, 50.0);
         assert_eq!(pad.drag(), Some(((150.0, 40.0), (140.0, 50.0))));
+    }
+
+    #[test]
+    fn a_repeated_down_abandons_that_fingers_drag() {
+        let mut pad = TouchPad::default();
+        let b = buttons();
+        pad.finger_down(0, 100.0, 50.0, &b);
+        pad.finger_moved(0, 80.0, 70.0);
+        // The up was lost. A new down on FIRE must not also drop the old pull.
+        pad.finger_down(0, 35.0, 5.0, &b);
+        pad.finger_up(0);
+        pad.update(0.016, DELAY, RATE);
+        assert!(pad.pressed(Action::Fire));
+        assert_eq!(pad.dropped(), None, "the abandoned drag does not fire");
+
+        // A new down on open ground starts a fresh drag at that point.
+        pad.finger_down(0, 100.0, 50.0, &b);
+        pad.finger_moved(0, 70.0, 80.0);
+        pad.finger_down(0, 40.0, 40.0, &b);
+        assert_eq!(pad.drag(), Some(((40.0, 40.0), (40.0, 40.0))));
+        // Another finger's drag is left alone.
+        pad.finger_down(1, 45.0, 45.0, &b);
+        assert_eq!(pad.drag().map(|d| d.0), Some((40.0, 40.0)));
     }
 
     #[test]

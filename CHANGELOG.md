@@ -12,6 +12,10 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- A touch that went down again without an up (the lift was lost) kept the
+  drag that finger already owned. Lifting afterward fired that old pull, and
+  a new down on FIRE spent a second shell in the same moment. The old drag
+  is abandoned and the new touch starts clean.
 - A seed typed in lower case was drawn as capitals, but the run was the
   hash of the lower-case word. `salt` and `SALT` looked the same and were
   different worlds, and the on-screen word could not be retyped on the
@@ -60,6 +64,9 @@ second. See RELEASING.md for the release steps.
 
 ### Changed
 
+- For developers: `just testflight` requires the pinned iOS template. A
+  missing or mismatched `ios.zip` fails the archive and the upload instead
+  of falling back to the official Godot template.
 - For developers: the Android CI job now fails when the exported APK's
   engine is not the pinned stripped build. It compares the GNU build-id of
   `libgodot_android.so` with the locked template and requires the

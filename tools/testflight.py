@@ -2,11 +2,11 @@
 """Build a signed iOS archive; optionally upload for TestFlight testing.
 
 The release export's custom template is resolved first
-(tools/godot_template.py prepare-ios): a pinned or locally built stripped
-ios.zip, or the official Godot 4.7.2 template with a warning. The iOS Rust
-library is built with debug info, then dsymutil writes a dSYM and the
-shipped binary is stripped. The dSYM is copied into the archive so
-uploadSymbols sends it to App Store Connect.
+(tools/godot_template.py prepare-ios --require). A missing or mismatched
+pinned ios.zip fails the upload. The official Godot template is not a
+fallback here. The iOS Rust library is built with debug info, then dsymutil
+writes a dSYM and the shipped binary is stripped. The dSYM is copied into
+the archive so uploadSymbols sends it to App Store Connect.
 """
 import argparse
 import datetime
@@ -35,11 +35,15 @@ def default_build_number():
     days = (now.date() - datetime.date(2020, 1, 1)).days
     return f"{days}.{now.hour}.{now.minute}"
 
-def prepare_ios_template(dry_run):
-    args = ["python3", "tools/godot_template.py", "prepare-ios"]
+def prepare_ios_args(dry_run):
+    """Arguments for prepare-ios. --require refuses the official-template fallback."""
+    args = ["python3", "tools/godot_template.py", "prepare-ios", "--require"]
     if dry_run:
         args.append("--dry-run")
-    run(*args)
+    return args
+
+def prepare_ios_template(dry_run):
+    run(*prepare_ios_args(dry_run))
 
 def ios_release_env(base):
     """Release build that still has debug info, so dsymutil can read it.
