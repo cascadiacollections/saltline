@@ -80,13 +80,27 @@ pub fn exists(user_path: &str) -> bool {
 pub fn load() -> Save {
     let main = read(SAVE_PATH);
     let temp = read(TEMP_PATH);
-    let save = match durable::pick(main.as_deref(), temp.as_deref()) {
-        Pick::Main => Save::parse(main.as_deref().unwrap_or_default()),
-        Pick::Temp => {
+    let save = match durable::guard(
+        main.as_deref(),
+        exists(SAVE_PATH),
+        temp.as_deref(),
+        exists(TEMP_PATH),
+    ) {
+        durable::Guard::Keep => {
+            godot_warn!(
+                "salt-line: {SAVE_PATH} is there but could not be read; leaving the file unchanged"
+            );
+            return Save {
+                unreadable: true,
+                ..Save::default()
+            };
+        }
+        durable::Guard::Use(Pick::Main) => Save::parse(main.as_deref().unwrap_or_default()),
+        durable::Guard::Use(Pick::Temp) => {
             godot_warn!("salt-line: {SAVE_PATH} missing or damaged; recovered {TEMP_PATH}");
             Save::parse(temp.as_deref().unwrap_or_default())
         }
-        Pick::Empty => Save::default(),
+        durable::Guard::Use(Pick::Empty) => Save::default(),
     };
     if save.from_the_future {
         godot_warn!(
@@ -99,9 +113,10 @@ pub fn load() -> Save {
 
 /// Persist the save. Returns whether it reached disk.
 pub fn store(save: &Save) -> bool {
-    if save.from_the_future {
-        // Refusing to write is the whole point of the flag: do not overwrite a
-        // newer file with a downgraded build's understanding of it.
+    if save.from_the_future || save.unreadable {
+        // Refusing to write is the whole point of either flag: do not
+        // overwrite a newer file, or one this launch could not read, with an
+        // empty board.
         return false;
     }
     if crate::crash::panicked() {
@@ -131,9 +146,13 @@ pub fn write(main: &str, temp: &str, text: &str) -> bool {
 
 /// Move a `user://` file, replacing any file at `to`. Returns whether it
 /// moved; a missing `from` is not worth a warning.
+///
+/// On a real path this is [`durable::replace_durable`]: the file is flushed,
+/// renamed, and the directory is flushed, same as [`write`]. The run, match
+/// and draft restores all come through here.
 pub fn rename(from: &str, to: &str) -> bool {
     if let (Some(f), Some(t)) = (on_disk(from), on_disk(to)) {
-        return match std::fs::rename(&f, &t) {
+        return match durable::replace_durable(&f, &t) {
             Ok(()) => true,
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::NotFound {
@@ -169,22 +188,44 @@ pub fn remove(user_path: &str) {
     }
 }
 
-/// Where `user://` has no real path: Godot's file API, write-then-rename, but
-/// with no way to flush the data before the rename.
+/// Where `user://` has no real path: Godot's file API, write-then-rename.
+/// There is no fsync. A failed or short write is deleted instead of renamed,
+/// so the old file stays. [`durable::engine_write_committed`] is that decision.
 fn write_via_engine(main: &str, temp: &str, text: &str) -> bool {
     let Some(mut f) = FileAccess::open(temp, ModeFlags::WRITE) else {
         godot_warn!("salt-line: could not write {temp}");
         return false;
     };
-    f.store_string(&GString::from(text));
-    let err = f.get_error();
+    let stored = f.store_string(&GString::from(text));
+    let after_store = f.get_error();
+    // `store_string` only fills the buffer. `flush` is what can fail on a
+    // full disk, and `close` flushes again. Neither returns the error;
+    // `get_error` is what is left after each.
+    f.flush();
+    let after_flush = f.get_error();
+    let length = f.get_length();
     f.close();
-    if err != godot::global::Error::OK {
-        godot_warn!("salt-line: {temp} was not written cleanly; keeping the old file");
+    let after_close = f.get_error();
+    let ok = durable::engine_write_committed(
+        stored,
+        after_store != godot::global::Error::OK || after_flush != godot::global::Error::OK,
+        after_close != godot::global::Error::OK,
+        length,
+        text.len() as u64,
+    );
+    if !ok {
+        godot_warn!(
+            "salt-line: {temp} was not written cleanly (stored={stored}, \
+             store={after_store:?}, flush={after_flush:?}, close={after_close:?}, \
+             length={length}, expected={}); keeping the old file",
+            text.len()
+        );
+        remove(temp);
         return false;
     }
     let Some(mut dir) = DirAccess::open("user://") else {
         godot_warn!("salt-line: could not open user:// to replace {main}");
+        remove(temp);
         return false;
     };
     if dir.rename(temp, main) != godot::global::Error::OK {

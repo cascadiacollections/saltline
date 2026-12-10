@@ -16,7 +16,7 @@ just testflight --upload
 
 The default command creates a signed release archive under `build/testflight/<UTC build number>/`. `--upload` additionally sends it to App Store Connect with `testFlightInternalTestingOnly=true`, so it is limited to internal testers. Build numbers use UTC days since 2020, hour, and minute, fitting Apple’s four/two/two digit limits. Allow a minute between builds or use `--build-number` to provide a higher value. After Apple processes the upload, install through TestFlight using the Apple Account in your internal group. Builds expire after 90 days.
 
-The release export uses `./build/godot-templates/ios.zip`, not whatever iOS template happens to be installed for the editor. `prepare-ios` runs first and prints whether that zip is the pinned stripped template, a local `just ios-template` build, or the official Godot 4.7.2 template. The official case is a warning, not a silent fallback. `just testflight --check` prints the same choice and does not build. While `ios.sha256` in `tools/godot_templates.lock.json` is null, the warning is expected. See [godot-templates.md](godot-templates.md).
+The release export uses `./build/godot-templates/ios.zip`, not whatever iOS template happens to be installed for the editor. `prepare-ios --require` runs first. `just testflight` downloads the release named in `tools/godot_templates.lock.json` when the zip is not already local, then requires its sha256 to match `ios.sha256`. A missing or mismatched pin fails the archive and the upload. It does not fall back to the official Godot template. `just testflight --check` passes the same `--require` and does not download or build, so it fails until a matching zip is already in `build/godot-templates`. See [godot-templates.md](godot-templates.md).
 
 The iOS Rust library is built with debug info, `dsymutil` writes `libsalt_line_godot.framework.dSYM`, and the framework binary is then stripped. The archive's `dSYMs` folder gets that dSYM, and the upload sends symbols (`uploadSymbols`). The script checks the dSYM UUID against the stripped binary before upload. A mismatch fails the build.
 
@@ -29,7 +29,7 @@ Initial upload verified on October 25, 2026: build `2489.23.7`. Apple accepted t
 On a Mac, after this change:
 
 ```sh
-just testflight --check          # prints pinned, local, or official
+just testflight --check          # fails unless the pinned ios.zip is available
 just ios-template                # optional: build the stripped ios.zip (Xcode, a long compile)
 just testflight --upload         # archive, dSYM, upload
 ```

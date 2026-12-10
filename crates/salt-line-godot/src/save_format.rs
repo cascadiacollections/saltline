@@ -216,6 +216,10 @@ pub struct Save {
     /// is treated as empty and, more importantly, is never overwritten — a
     /// player who downgrades for one session should not lose their board.
     pub from_the_future: bool,
+    /// The file was there and could not be read (an I/O error, or bytes that
+    /// are not text). The board in memory is empty and is never written over
+    /// the file, for the same reason as [`Save::from_the_future`].
+    pub unreadable: bool,
 }
 
 impl Save {
@@ -293,6 +297,7 @@ impl Default for Save {
             seasonal: None,
             haptics: None,
             from_the_future: false,
+            unreadable: false,
         }
     }
 }
