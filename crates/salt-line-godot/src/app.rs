@@ -763,6 +763,8 @@ pub struct Game {
     pub(crate) future_noted: bool,
     /// One-shot players are paused (`Effect::HoldSfx`). Starts unpaused.
     sfx_held: bool,
+    /// Told the player this session that the save file could not be read.
+    unreadable_noted: bool,
     /// What has been typed in seed entry, at most `SEED_MAX` characters.
     pub(crate) seed_text: String,
     /// The status line (`note`), shown while `status_time` is above zero.
@@ -1061,6 +1063,7 @@ impl Default for Game {
             settings: Debounce::default(),
             future_noted: false,
             sfx_held: false,
+            unreadable_noted: false,
             seed_text: String::new(),
             status: String::new(),
             status_time: 0.0,
@@ -1140,6 +1143,10 @@ impl Game {
         // buttons comfortably inside the curve without raising the buttons
         // off the ground.
         g.display.corner_pad = if mobile { (10, 6) } else { (0, 0) };
+        if g.save.unreadable {
+            g.note_at_launch("SAVE COULD NOT BE READ - LEFT UNCHANGED");
+            g.unreadable_noted = true;
+        }
         g
     }
 

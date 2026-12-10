@@ -542,7 +542,7 @@ impl Game {
     /// (`save::store`), there is no attempt: the run file is not cleared
     /// only to be written back, and the runs simply stay in it.
     pub(super) fn score_unscored(&mut self, announce: bool) {
-        if self.save.from_the_future {
+        if self.save.from_the_future || self.save.unreadable {
             self.keep_unscored();
             return;
         }
