@@ -665,6 +665,18 @@ fn leaving_the_title_disarms_quit() {
 // ------------------------------------------------------------- seed entry
 
 #[test]
+fn a_lowercase_seed_is_stored_as_the_capitals_it_draws() {
+    let mut g = game();
+    g.open_seed_entry();
+    for c in "salt".chars() {
+        tick(&mut g, typing(Typed::Char(c)));
+    }
+    assert_eq!(g.seed_text, "SALT");
+    tick(&mut g, typing(Typed::Enter));
+    assert_eq!(g.play.last_seed, parse_seed("SALT"));
+}
+
+#[test]
 fn a_typed_seed_starts_that_run() {
     let mut g = game();
     tick(&mut g, keys(&[Key::S]));
@@ -978,6 +990,49 @@ fn quitting_a_run_that_already_ended_scores_it() {
 }
 
 #[test]
+fn an_unreadable_save_is_not_written_over() {
+    let g = Game::new(
+        false,
+        Save {
+            unreadable: true,
+            ..Save::default()
+        },
+    );
+    assert_eq!(g.status, "SAVE COULD NOT BE READ - LEFT UNCHANGED");
+
+    let mut g = playing(1);
+    g.save.unreadable = true;
+    g.finish_run();
+    let fx = g.take_effects();
+    assert!(
+        !fx.iter()
+            .any(|e| matches!(e, Effect::Store(Store::Score { .. }))),
+        "the board is not replaced: {fx:?}"
+    );
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::RunFile(RunFile::Write(_)))),
+        "the finished run stays in the run file: {fx:?}"
+    );
+
+    let mut g = game();
+    g.save.unreadable = true;
+    g.stored(Store::Settings, false);
+    assert_eq!(g.status, "SAVE COULD NOT BE READ - LEFT UNCHANGED");
+    g.status.clear();
+    g.stored(Store::Settings, false);
+    assert_eq!(g.status, "", "one note a session");
+
+    let mut g = game();
+    g.mark_layouts_unreadable();
+    assert!(g.layouts.slots.damaged);
+    assert_eq!(g.status, "MAPS COULD NOT BE READ - LEFT UNCHANGED");
+    g.mark_history_unreadable();
+    assert!(g.history.file.unreadable);
+    assert!(g.history.file.written().is_none());
+}
+
+#[test]
 fn a_board_that_cannot_be_written_keeps_the_run_and_says_so() {
     let mut g = game();
     g.run_file.unscored.push(Unscored {
@@ -1184,6 +1239,20 @@ fn touch_buttons_press_their_actions() {
 }
 
 // -------------------------------------------------------- focus and pause
+
+#[test]
+fn a_paused_shot_holds_its_sound_until_the_run_resumes() {
+    let mut g = playing(1);
+    let fx = tick(&mut g, keys(&[Key::Space]));
+    assert!(fx.contains(&Effect::Play(Sound::Flight)));
+    assert!(!fx.iter().any(|e| matches!(e, Effect::HoldSfx(_))));
+    let fx = g.focus_lost(&[]);
+    assert_eq!(g.mode, Mode::Paused);
+    assert!(fx.contains(&Effect::HoldSfx(true)));
+    let fx = tick(&mut g, keys(&[Key::Escape]));
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(fx.contains(&Effect::HoldSfx(false)));
+}
 
 #[test]
 fn losing_focus_pauses_a_live_screen() {
@@ -2091,6 +2160,85 @@ fn touches_arrive_with_the_frame() {
     );
     assert!(g.input.touch_active);
     assert!(g.play.anim.is_some(), "a tap inside one frame still fires");
+}
+
+#[test]
+fn a_pause_queued_with_focus_loss_stays_paused() {
+    let mut g = playing(1);
+    g.set_buttons(&[Button {
+        rect: crate::touch::Rect::new(0, 0, 20, 20),
+        action: Action::Back,
+    }]);
+    g.focus_lost(&[Event::FingerDown {
+        index: 0,
+        x: 5.0,
+        y: 5.0,
+    }]);
+    assert_eq!(g.mode, Mode::Paused);
+    tick(&mut g, idle());
+    assert_eq!(g.mode, Mode::Paused, "the pause tap must not resume");
+
+    let mut g = playing(1);
+    g.focus_lost(&[Event::key(Key::Escape)]);
+    assert_eq!(g.mode, Mode::Paused);
+    tick(&mut g, idle());
+    assert_eq!(g.mode, Mode::Paused, "Escape must not resume");
+
+    let mut g = playing(1);
+    g.focus_lost(&[Event::Back]);
+    assert_eq!(g.mode, Mode::Paused);
+    tick(&mut g, idle());
+    assert_eq!(g.mode, Mode::Paused, "the back gesture must not resume");
+}
+
+#[test]
+fn a_shot_queued_with_focus_loss_is_frozen_in_the_air() {
+    let mut g = playing(1);
+    g.set_buttons(&[Button {
+        rect: crate::touch::Rect::new(0, 0, 20, 20),
+        action: Action::Fire,
+    }]);
+    let shells = g.play.run.as_ref().unwrap().shells;
+    g.focus_lost(&[Event::FingerDown {
+        index: 0,
+        x: 5.0,
+        y: 5.0,
+    }]);
+    assert_eq!(g.mode, Mode::Paused);
+    assert!(
+        g.play.anim.is_some(),
+        "the shot fired before the picture froze"
+    );
+    assert_eq!(g.play.run.as_ref().unwrap().shells, shells - 1);
+    let t = g.play.anim.as_ref().unwrap().t;
+    tick(&mut g, idle());
+    assert_eq!(g.mode, Mode::Paused);
+    assert_eq!(
+        g.play.anim.as_ref().unwrap().t,
+        t,
+        "the shell does not advance"
+    );
+    assert_eq!(g.play.run.as_ref().unwrap().shells, shells - 1);
+}
+
+#[test]
+fn pausing_the_app_lets_go_of_a_finger_still_held() {
+    let mut g = playing(1);
+    g.set_buttons(&[Button {
+        rect: crate::touch::Rect::new(0, 0, 20, 20),
+        action: Action::Left,
+    }]);
+    g.events(&[Event::FingerDown {
+        index: 0,
+        x: 5.0,
+        y: 5.0,
+    }]);
+    tick(&mut g, idle());
+    assert!(g.input.touch.held(Action::Left));
+    g.app_paused(&[]);
+    assert_eq!(g.mode, Mode::Paused);
+    assert!(!g.input.touch.held(Action::Left));
+    assert!(!g.input.touch.active());
 }
 
 #[test]

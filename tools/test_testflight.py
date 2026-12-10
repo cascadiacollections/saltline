@@ -86,6 +86,13 @@ def macho_with_uuid(uuid: bytes) -> bytes:
 
 
 class RustDsymTests(unittest.TestCase):
+    def test_prepare_requires_the_pinned_template(self):
+        check = testflight.prepare_ios_args(True)
+        build = testflight.prepare_ios_args(False)
+        self.assertEqual(check[-2:], ["--require", "--dry-run"])
+        self.assertEqual(build[-1], "--require")
+        self.assertNotIn("--dry-run", build)
+
     def test_release_env_keeps_debug_info_for_dsymutil(self):
         env = testflight.ios_release_env({"RUSTC": "/rustc", "OTHER": "1"})
         self.assertEqual(env["CARGO_PROFILE_RELEASE_DEBUG"], "true")

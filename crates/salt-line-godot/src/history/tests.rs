@@ -688,6 +688,15 @@ fn a_star_line_with_no_record_after_it_is_damage() {
 }
 
 #[test]
+fn an_unreadable_history_is_not_rewritten() {
+    let mut unread = History {
+        unreadable: true,
+        ..History::default()
+    };
+    assert!(unread.written().is_none());
+}
+
+#[test]
 fn a_full_file_loses_its_unstarred_first() {
     let mut h = History::default();
     // Lines of about 30,000 characters: the limit holds about 17.

@@ -193,6 +193,13 @@ impl Game {
     /// one (by design, `save::store`), so every change would fail; that gets
     /// one note saying why, once a session, instead of a complaint each time.
     pub(super) fn note_not_saved(&mut self, what: &str) {
+        if self.save.unreadable {
+            if !self.unreadable_noted {
+                self.unreadable_noted = true;
+                self.note("SAVE COULD NOT BE READ - LEFT UNCHANGED".into());
+            }
+            return;
+        }
         if !self.save.from_the_future {
             self.note(what.into());
         } else if !self.future_noted {

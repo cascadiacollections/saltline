@@ -110,6 +110,7 @@
 //! | `Pulse(Haptic)` | [`Game::play`], beside the `Play` of a sound that has a pulse (`haptics.rs`), when VIBRATION is on and the game is being played, not shown; turning VIBRATION on, as a sample | `Input.vibrate_handheld` on a phone, the strongest of the frame only; nothing elsewhere | no | no |
 //! | `Volume(dB)` | mute, the Controls volume (the node sets it once itself at launch) | `set_volume_db` on every player | no | no |
 //! | `TitleMusic(on)` | the title music toggle and transitions to/from the title | start or stop the looping title player | no | no |
+//! | `HoldSfx(held)` | [`Game::take_effects`], when a run, trial, match or watch becomes paused or leaves pause | `set_stream_paused` on every player except the title loop, so a frozen shell keeps its whistle | no | no |
 //! | `Redraw` | any status note, a buffer change, pausing, and [`Game::tick`] when the frame's [`FrameState`] changed | `frame::Redraw::mark` | no | no |
 //! | `RecheckDisplay` | [`Game::tick`], on entering Title or GameOver | `frame::DisplayPoll::invalidate` | no | no |
 //! | `Buffer { w, h, letterbox }` | launch, a run started or continued, a draft taken, a screen change, a versus match started or left, a change of window size or safe area | resize the canvas, set the window's content scale size to the buffer plus every inset, offset the node by the left and top insets | no | no |
@@ -522,6 +523,10 @@ pub enum Effect {
     Volume(f32),
     /// Start or stop the dedicated looping title player.
     TitleMusic(bool),
+    /// Pause or resume every one-shot player. The title loop is not one of
+    /// them. Emitted when a picture freezes or starts moving again, so a
+    /// whistle stays with the shell it belongs to.
+    HoldSfx(bool),
     /// Something visible changed: draw the next frame. See `frame::Redraw`.
     Redraw,
     /// Read the display's safe area again rather than wait for the next
@@ -758,6 +763,10 @@ pub struct Game {
     pub(crate) settings: Debounce,
     /// Told the player this session that their save is from a newer build.
     pub(crate) future_noted: bool,
+    /// One-shot players are paused (`Effect::HoldSfx`). Starts unpaused.
+    sfx_held: bool,
+    /// Told the player this session that the save file could not be read.
+    unreadable_noted: bool,
     /// What has been typed in seed entry, at most `SEED_MAX` characters.
     pub(crate) seed_text: String,
     /// The status line (`note`), shown while `status_time` is above zero.
@@ -1057,6 +1066,8 @@ impl Default for Game {
             save: Save::default(),
             settings: Debounce::default(),
             future_noted: false,
+            sfx_held: false,
+            unreadable_noted: false,
             seed_text: String::new(),
             status: String::new(),
             status_time: 0.0,
@@ -1137,6 +1148,10 @@ impl Game {
         // buttons comfortably inside the curve without raising the buttons
         // off the ground.
         g.display.corner_pad = if mobile { (10, 6) } else { (0, 0) };
+        if g.save.unreadable {
+            g.note_at_launch("SAVE COULD NOT BE READ - LEFT UNCHANGED");
+            g.unreadable_noted = true;
+        }
         g
     }
 
@@ -1162,12 +1177,31 @@ impl Game {
     /// covers the notification paths (`focus_lost`, `app_paused`) as well
     /// as the frame.
     pub fn take_effects(&mut self) -> Vec<Effect> {
+        let hold = self.sfx_held_wanted();
+        if hold != self.sfx_held {
+            self.sfx_held = hold;
+            self.fx.push(Effect::HoldSfx(hold));
+        }
         let awake = self.screen_awake_wanted();
         if awake != self.display.screen_awake {
             self.display.screen_awake = awake;
             self.fx.push(Effect::ScreenAwake(awake));
         }
         std::mem::take(&mut self.fx)
+    }
+
+    /// One-shot sounds pause with a frozen picture: a paused run, trial,
+    /// match or watch. The title loop is [`Game::title_music_playing`].
+    fn sfx_held_wanted(&self) -> bool {
+        if self.watch.as_ref().is_some_and(|w| w.paused) {
+            return true;
+        }
+        match self.mode {
+            Mode::Paused => true,
+            Mode::Trial => self.trial.as_ref().is_some_and(|t| t.paused),
+            Mode::Versus => self.versus.live.as_ref().is_some_and(|v| v.paused),
+            _ => false,
+        }
     }
 
     /// Whether the screen should be held on now (DESIGN §12.4): only while
@@ -1552,8 +1586,13 @@ impl Game {
             Typed::Enter => self.start_seeded_run(),
             Typed::Escape => self.leave_seed_entry(),
             Typed::Char(c) => {
+                // The face is capitals only, so a lower-case letter draws as
+                // its capital (`font::small_glyph`) while the hash kept the
+                // case. `salt` and `SALT` then looked the same and named
+                // different runs. The keypad already emits capitals; the
+                // editor uppercases too.
                 if self.seed_text.chars().count() < SEED_MAX {
-                    self.seed_text.push(c);
+                    self.seed_text.push(c.to_ascii_uppercase());
                 }
             }
         }
@@ -1567,6 +1606,12 @@ impl Game {
     /// waits for focus to come back before it can start again.
     pub fn focus_lost(&mut self, pending: &[Event]) -> Vec<Effect> {
         self.events(pending);
+        // Take them against the screen that is up now. Left queued, the
+        // next frame sees the pause plate, where Back and Confirm resume,
+        // so the tap that paused the game (or Escape, or the system back
+        // gesture) undoes the pause. A shot in the same batch is fired
+        // first, then frozen.
+        self.take_queued_input(pending);
         self.unfocused = true;
         self.demo_unwatched();
         self.input.touch.release_all();
@@ -1581,16 +1626,42 @@ impl Game {
     /// app can be killed: a phone may never resume a paused app. Counted as
     /// out of focus until it resumes (`focus_gained`), so the screen is let
     /// go even on a screen a pause does not freeze (a versus plate, a
-    /// draft).
+    /// draft). Fingers are released too: a pause without a focus-out
+    /// notification would otherwise leave a hold repeating.
     pub fn app_paused(&mut self, pending: &[Event]) -> Vec<Effect> {
         self.events(pending);
+        self.take_queued_input(pending);
         self.unfocused = true;
         self.demo_unwatched();
+        self.input.touch.release_all();
         self.auto_pause();
         self.flush_settings_final();
         self.flush_history_final();
         self.flush_draft();
         self.take_effects()
+    }
+
+    /// Publish the presses `events` just queued and let the current screen
+    /// take them, before a pause can turn Back into resume. `pending` is
+    /// that same batch: the demo reads the list, not the published presses.
+    fn take_queued_input(&mut self, pending: &[Event]) {
+        let intents = Intents {
+            events: pending.to_vec(),
+            ..Intents::default()
+        };
+        let demo = self.in_demo();
+        let watch = self.watching();
+        self.begin_input_frame(0.0, &intents);
+        if demo {
+            if self.demo_interrupted(&intents) {
+                self.stop_demo();
+            }
+        } else if watch {
+            self.handle_watch_input();
+        } else {
+            self.handle_mode_input(0.0);
+        }
+        self.input.back_requested = false;
     }
 
     /// Focus is back: the idle demo may start again once the title has been

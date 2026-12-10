@@ -964,6 +964,16 @@ impl SaltLine {
                         }
                     }
                 }
+                Effect::HoldSfx(held) => {
+                    for (index, player) in self.audio.iter_mut().enumerate() {
+                        if index == Sound::Title as usize {
+                            continue;
+                        }
+                        if let Some(player) = player {
+                            player.set_stream_paused(held);
+                        }
+                    }
+                }
                 Effect::TitleMusic(on) => {
                     if let Some(player) = self
                         .audio
@@ -1232,14 +1242,14 @@ impl SaltLine {
     /// temporary copy if a write died before its rename, chosen as the
     /// save's is) and the editor's draft, set aside first as the match is.
     fn find_layouts(&mut self) {
-        let main = save::read(LAYOUTS_PATH);
-        let temp = save::read(LAYOUTS_TEMP_PATH);
-        let text = match durable::pick_by(main.as_deref(), temp.as_deref(), layouts_file::sound) {
-            durable::Pick::Main => main,
-            durable::Pick::Temp => temp,
-            durable::Pick::Empty => None,
-        };
-        self.g.set_layouts(text.as_deref());
+        let (guard, main, temp) =
+            Self::guarded_text(LAYOUTS_PATH, LAYOUTS_TEMP_PATH, layouts_file::sound);
+        match guard {
+            durable::Guard::Keep => self.g.mark_layouts_unreadable(),
+            durable::Guard::Use(durable::Pick::Main) => self.g.set_layouts(main.as_deref()),
+            durable::Guard::Use(durable::Pick::Temp) => self.g.set_layouts(temp.as_deref()),
+            durable::Guard::Use(durable::Pick::Empty) => self.g.set_layouts(None),
+        }
         let Some(found) =
             resume::take_aside(&mut UserFiles, DRAFT_FILES, layouts_file::draft_sound)
         else {
@@ -1254,14 +1264,34 @@ impl SaltLine {
     /// chosen as the slot file's is. Read only: nothing in it is replayed
     /// until a row is chosen, and that is checked first (`history`).
     fn find_history(&mut self) {
-        let main = save::read(HISTORY_PATH);
-        let temp = save::read(HISTORY_TEMP_PATH);
-        let text = match durable::pick_by(main.as_deref(), temp.as_deref(), history::sound) {
-            durable::Pick::Main => main,
-            durable::Pick::Temp => temp,
-            durable::Pick::Empty => None,
-        };
-        self.g.set_history(text.as_deref());
+        let (guard, main, temp) =
+            Self::guarded_text(HISTORY_PATH, HISTORY_TEMP_PATH, history::sound);
+        match guard {
+            durable::Guard::Keep => self.g.mark_history_unreadable(),
+            durable::Guard::Use(durable::Pick::Main) => self.g.set_history(main.as_deref()),
+            durable::Guard::Use(durable::Pick::Temp) => self.g.set_history(temp.as_deref()),
+            durable::Guard::Use(durable::Pick::Empty) => self.g.set_history(None),
+        }
+    }
+
+    /// The text of `main` and `temp`, and which to trust. A file that is
+    /// there but could not be read, with no readable copy, is `Guard::Keep`:
+    /// the next write must not replace it (`durable::guard_by`).
+    fn guarded_text(
+        main_path: &str,
+        temp_path: &str,
+        sound: impl Fn(&str) -> bool,
+    ) -> (durable::Guard, Option<String>, Option<String>) {
+        let main = save::read(main_path);
+        let temp = save::read(temp_path);
+        let guard = durable::guard_by(
+            main.as_deref(),
+            save::exists(main_path),
+            temp.as_deref(),
+            save::exists(temp_path),
+            sound,
+        );
+        (guard, main, temp)
     }
 
     fn setup_audio(&mut self) {
