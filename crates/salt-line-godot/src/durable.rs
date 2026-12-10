@@ -24,6 +24,11 @@
 //! 4 fsync the directory         the rename itself reaches    old main or new main,
 //!   (Unix only; errors ignored) the device                   each whole; once it
 //!                                                            succeeds, the new one
+//!
+//! Steps 2–4 are [`replace_durable`]. A restore rename (the run, match or
+//! draft file put back after it was set aside) is not a new write, but it is
+//! the same rename, so it uses that helper too. Without the directory flush
+//! a power cut can leave the set-aside name, and the next launch discards it.
 //! ```
 //!
 //! Step 2 is the one most often left out. A journalling filesystem with
@@ -69,7 +74,7 @@
 //! written over; that rule is `save_format`'s `from_the_future` flag, and
 //! `save::store` enforces it.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -92,16 +97,59 @@ pub fn write_atomic(main: &Path, temp: &Path, text: &str) -> io::Result<()> {
     {
         let mut f = File::create(temp)?;
         f.write_all(text.as_bytes())?;
+        // Flushed while this handle is still open. `commit_rename` does not
+        // flush the file again: a second barrier on every shot is the cost
+        // the Apple note above is avoiding.
         flush(&f)?;
     }
-    fs::rename(temp, main)?;
+    commit_rename(temp, main)
+}
+
+/// Move `from` onto `to` so a power cut cannot leave the new name without
+/// the bytes, or the old name after the rename was only in memory.
+///
+/// The file is flushed first ([`flush`]), then [`commit_rename`] renames it
+/// and flushes the directory. That is steps 2–4 of [`write_atomic`]. A
+/// restore (`run-loading.txt` back to `run.txt`, and the same for a match or
+/// a draft) is only a rename, so without this the directory entry can still
+/// be the set-aside name after power returns, and the next launch throws the
+/// run away. A missing `from` is
+/// [`ErrorKind::NotFound`](io::ErrorKind::NotFound) and `to` is left alone.
+///
+/// The file is opened for write. Windows `FlushFileBuffers` returns access
+/// denied on a read-only handle, and it also refuses the rename while that
+/// handle is still open, so the handle is closed before [`commit_rename`].
+pub fn replace_durable(from: &Path, to: &Path) -> io::Result<()> {
+    {
+        let f = OpenOptions::new().read(true).write(true).open(from)?;
+        flush(&f)?;
+    }
+    commit_rename(from, to)
+}
+
+/// Rename `from` onto `to`, then flush `to`'s directory. The file's data
+/// must already have been flushed. Directory flush errors are ignored: the
+/// rename has succeeded, and failing the caller over the flush would be
+/// worse. Windows has no directory flush through `std`.
+fn commit_rename(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)?;
+    sync_dir(to);
+    Ok(())
+}
+
+/// Flush the directory that holds `path`, so a rename into it reaches the
+/// device. Unix only; errors are ignored. See [`replace_durable`].
+fn sync_dir(path: &Path) {
     #[cfg(unix)]
-    if let Some(dir) = main.parent() {
-        if let Ok(d) = File::open(dir) {
-            let _ = flush(&d);
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            if let Ok(d) = File::open(dir) {
+                let _ = flush(&d);
+            }
         }
     }
-    Ok(())
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Flush `f` to the device, for [`write_atomic`]: `sync_all`, except on
@@ -201,6 +249,44 @@ pub fn pick_by(main: Option<&str>, temp: Option<&str>, sound: impl Fn(&str) -> b
     }
 }
 
+/// What to do with a pair of files at launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guard {
+    /// Read this copy. [`Pick::Empty`] is a first launch, so writing is safe.
+    Use(Pick),
+    /// A file is present and could not be read, and neither copy yielded
+    /// text. Do not replace it. `read` reports an I/O error and a byte that
+    /// is not UTF-8 the same way it reports a missing file; treating that as
+    /// missing lets the next settings change or score overwrite the board.
+    Keep,
+}
+
+/// [`pick`], plus the case where a file is there and neither copy could be
+/// read. `there` is [`crate::save::exists`]: true when the path can be
+/// stated, whether or not [`crate::save::read`] returned text.
+pub fn guard(main: Option<&str>, main_there: bool, temp: Option<&str>, temp_there: bool) -> Guard {
+    if main.is_none() && temp.is_none() && (main_there || temp_there) {
+        Guard::Keep
+    } else {
+        Guard::Use(pick(main, temp))
+    }
+}
+
+/// [`guard`] with another file's test of soundness, as [`pick_by`].
+pub fn guard_by(
+    main: Option<&str>,
+    main_there: bool,
+    temp: Option<&str>,
+    temp_there: bool,
+    sound: impl Fn(&str) -> bool,
+) -> Guard {
+    if main.is_none() && temp.is_none() && (main_there || temp_there) {
+        Guard::Keep
+    } else {
+        Guard::Use(pick_by(main, temp, sound))
+    }
+}
+
 /// Quiet time after the last settings change before it is written.
 pub const SETTLE: f64 = 0.5;
 
@@ -274,6 +360,46 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_file_that_is_there_but_unreadable_is_not_replaced() {
+        assert_eq!(guard(None, true, None, false), Guard::Keep);
+        assert_eq!(guard(None, false, None, true), Guard::Keep);
+        assert_eq!(guard(None, true, None, true), Guard::Keep);
+        // Nothing on disk: a first launch, and writing is safe.
+        assert_eq!(guard(None, false, None, false), Guard::Use(Pick::Empty));
+        // The other copy could be read, so it is the recovery, as `pick`.
+        assert_eq!(
+            guard(None, true, Some("version 2\n"), false),
+            Guard::Use(Pick::Temp)
+        );
+        assert_eq!(
+            guard(Some("version 2\n"), true, None, true),
+            Guard::Use(Pick::Main)
+        );
+    }
+
+    #[test]
+    fn a_durable_rename_moves_the_bytes_and_leaves_the_old_name_gone() {
+        let s = Scratch::new();
+        let from = s.0.join("run-loading.txt");
+        let to = s.0.join("run.txt");
+        fs::write(&to, "previous\n").unwrap();
+        fs::write(&from, "resume line\n").unwrap();
+        replace_durable(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "resume line\n");
+        assert!(!from.exists());
+    }
+
+    #[test]
+    fn a_durable_rename_of_a_missing_file_keeps_the_destination() {
+        let s = Scratch::new();
+        let to = s.0.join("run.txt");
+        fs::write(&to, "kept\n").unwrap();
+        let err = replace_durable(&s.0.join("missing"), &to).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "kept\n");
     }
 
     #[test]
