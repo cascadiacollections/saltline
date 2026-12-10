@@ -7,7 +7,7 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 use crate::app::versus::Stage;
-use crate::app::watch::{CODE_COPIED, KEPT, LIST_FULL};
+use crate::app::watch::{CODE_COPIED, KEPT, KEPT_FOR_NOW, LIST_FULL};
 use crate::history::tests::{finished_match, finished_run};
 use crate::history::{Ground, Kind, Record};
 use crate::input::{Event, Intents, Key, Wb};
@@ -987,6 +987,25 @@ fn a_star_in_a_newer_builds_file_says_it_lasts_this_session() {
     assert_eq!(g.status, "STARRED UNTIL THE GAME CLOSES");
 }
 
+#[test]
+fn a_star_in_an_unreadable_history_says_it_lasts_this_session() {
+    // The history file was there at launch and could not be read: nothing
+    // is written over it. A run finished this session is listed in memory,
+    // and its star cannot reach the disk.
+    let mut g = game();
+    g.mark_history_unreadable();
+    g.status.clear();
+    let line = run_line(9);
+    g.set_history(Some(&format!("history {}\n{line}", crate::history::FORMAT)));
+    g.history.file.unreadable = true; // set_history rebuilt the file
+    assert!(!g.history.file.records.is_empty());
+    press(&mut g, Key::W);
+    let fx = press(&mut g, Key::S);
+    assert!(history_writes(&fx).is_empty(), "nothing is written");
+    assert_eq!(g.history.file.stars(), 1);
+    assert_eq!(g.status, "STARRED UNTIL THE GAME CLOSES");
+}
+
 /// The line of a run on `seed`, finished and recorded.
 fn run_line(seed: u64) -> String {
     let (g, _, _) = finished(seed);
@@ -1238,6 +1257,21 @@ fn keep_in_a_full_list_says_so() {
     assert!(!g.watched_kept());
     assert_eq!(g.watch.as_ref().unwrap().notice, Some(LIST_FULL));
 }
+
+/// KEEP over a history file that could not be read lists the replay for
+/// this session only, and says so.
+#[test]
+fn keep_in_an_unreadable_history_says_it_lasts_this_session() {
+    let (code, _) = friends_code(9);
+    let mut g = game();
+    g.mark_history_unreadable();
+    press(&mut g, Key::W);
+    paste(&mut g, &code);
+    let fx = press(&mut g, Key::K);
+    assert!(history_writes(&fx).is_empty(), "nothing is written");
+    assert_eq!(g.watch.as_ref().unwrap().notice, Some(KEPT_FOR_NOW));
+}
+
 #[test]
 fn copy_code_at_a_replays_end_copies_it() {
     let (mut g, _, _) = finished(9);

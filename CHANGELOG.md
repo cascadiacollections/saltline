@@ -12,6 +12,11 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- When the replays file could not be read at launch, STAR said "STARRED -
+  THIS ONE STAYS" and KEEP said "KEPT - IT IS IN YOUR REPLAYS", though that
+  file is left as it is and nothing was written. Both now say the star or
+  the replay lasts until the game closes, as they already did for a file
+  from a newer build.
 - A touch that went down again without an up (the lift was lost) kept the
   drag that finger already owned. Lifting afterward fired that old pull, and
   a new down on FIRE spent a second shell in the same moment. The old drag

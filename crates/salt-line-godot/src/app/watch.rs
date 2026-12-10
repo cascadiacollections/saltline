@@ -160,7 +160,8 @@ pub const KEPT: &str = "KEPT - IT IS IN YOUR REPLAYS";
 /// KEEP when the list is full of starred replays and the one kept is
 /// trimmed straight back out of a file at its size limit.
 pub const LIST_FULL: &str = "LIST IS FULL - TAKE A STAR OFF";
-/// KEEP over a newer build's file, which is never written.
+/// KEEP over a file that is never written: a newer build's, or one that
+/// could not be read ([`crate::history::History::read_only`]).
 pub const KEPT_FOR_NOW: &str = "KEPT UNTIL THE GAME CLOSES";
 
 /// The finished runs and matches, as the history file has them, and where
@@ -461,9 +462,10 @@ impl Game {
         match self.history.file.set_star(&record, on) {
             Ok(text) => {
                 self.play(Sound::Ui);
-                // A newer build's file is never written: the star lasts
-                // until the game is closed, and the note says so.
-                let unsaved = self.history.file.from_the_future;
+                // A newer build's file, or one that could not be read, is
+                // never written: the star lasts until the game is closed,
+                // and the note says so.
+                let unsaved = self.history.file.read_only();
                 self.note(
                     match (on, unsaved) {
                         (true, false) => "STARRED - THIS ONE STAYS",
@@ -614,7 +616,7 @@ impl Game {
         } else if written {
             self.history.unsaved = true;
             KEPT
-        } else if self.history.file.from_the_future {
+        } else if self.history.file.read_only() {
             KEPT_FOR_NOW
         } else {
             // Already listed: never added twice.
