@@ -66,7 +66,9 @@
 //! torn one. Where `user://` has no real path at all (`save::on_disk`
 //! returns `None`), `save` falls back to Godot's file API, which has no
 //! fsync: write-then-rename still keeps main from being torn by a crash of
-//! the game, but not by a power cut.
+//! the game, but not by a power cut. That fallback still refuses to rename
+//! when the write, the flush, or the close reports an error, or when the
+//! temp file is shorter than the text ([`engine_write_committed`]).
 //!
 //! A save written by a newer build is loaded as an empty board and never
 //! written over; that rule is `save_format`'s `from_the_future` flag, and
@@ -172,6 +174,23 @@ fn flush(f: &File) -> io::Result<()> {
         }
     }
     f.sync_all()
+}
+
+/// Whether a Godot `FileAccess` write may be renamed over the real file.
+///
+/// `stored` is `store_string`'s result. `flush_err` and `close_err` are
+/// `get_error()` after `flush` and after `close`. `close` returns nothing;
+/// the error it leaves is what `get_error` reads. `length` is the file's
+/// length after the flush, `expected` the UTF-8 length of the text. A short
+/// file is not renamed: the temp is deleted and the old save stays.
+pub fn engine_write_committed(
+    stored: bool,
+    flush_err: bool,
+    close_err: bool,
+    length: u64,
+    expected: u64,
+) -> bool {
+    stored && !flush_err && !close_err && length == expected
 }
 
 /// Which copy of the save to read.
@@ -381,6 +400,17 @@ mod tests {
         let err = replace_durable(&s.0.join("missing"), &to).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
         assert_eq!(fs::read_to_string(&to).unwrap(), "kept\n");
+    }
+
+    #[test]
+    fn an_engine_write_is_renamed_only_when_it_is_complete() {
+        assert!(engine_write_committed(true, false, false, 12, 12));
+        assert!(engine_write_committed(true, false, false, 0, 0));
+        assert!(!engine_write_committed(false, false, false, 12, 12));
+        assert!(!engine_write_committed(true, true, false, 12, 12));
+        assert!(!engine_write_committed(true, false, true, 12, 12));
+        assert!(!engine_write_committed(true, false, false, 4, 12));
+        assert!(!engine_write_committed(true, false, false, 13, 12));
     }
 
     #[test]

@@ -45,6 +45,10 @@ second. See RELEASING.md for the release steps.
   could look like a crashed rebuild, and the next launch threw the run
   away. The rename now flushes the file and the directory, the same way a
   save is written.
+- On the fallback save path, a full disk was only noticed when the file was
+  closed, and that error was ignored. The short temporary file was still
+  moved over the save. A write that fails, or that is shorter than the
+  text, is now deleted and the old save is left as it was.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.
