@@ -7,7 +7,9 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 use crate::app::versus::Stage;
-use crate::app::watch::{CODE_COPIED, KEPT, KEPT_FOR_NOW, LIST_FULL};
+use crate::app::watch::{
+    CODE_COPIED, KEPT, KEPT_FOR_NOW, LIST_FULL, STARRED_FOR_NOW, STAR_OFF_FOR_NOW,
+};
 use crate::history::tests::{finished_match, finished_run};
 use crate::history::{Ground, Kind, Record};
 use crate::input::{Event, Intents, Key, Wb};
@@ -1004,6 +1006,37 @@ fn a_star_in_an_unreadable_history_says_it_lasts_this_session() {
     assert!(history_writes(&fx).is_empty(), "nothing is written");
     assert_eq!(g.history.file.stars(), 1);
     assert_eq!(g.status, "STARRED UNTIL THE GAME CLOSES");
+}
+
+/// STAR at a replay's end over a file never written (unreadable, or a
+/// newer build's) says on the bar that the star lasts this session.
+#[test]
+fn star_at_a_replays_end_in_a_read_only_history_says_it_lasts_this_session() {
+    for unreadable in [true, false] {
+        let (mut g, _, _) = finished(9);
+        if unreadable {
+            g.history.file.unreadable = true;
+        } else {
+            g.history.file.from_the_future = true;
+        }
+        press(&mut g, Key::W);
+        to_the_end(&mut g);
+        let fx = press(&mut g, Key::S);
+        let run = g.history.last_run.clone().unwrap();
+        assert!(g.history.file.is_starred(&run), "set in memory");
+        assert_eq!(g.watch.as_ref().unwrap().notice, Some(STARRED_FOR_NOW));
+        press(&mut g, Key::S);
+        assert_eq!(g.watch.as_ref().unwrap().notice, Some(STAR_OFF_FOR_NOW));
+        let mut fx = [fx, press(&mut g, Key::Escape)].concat();
+        fx.extend(g.tick(FRAME, &idle()));
+        assert!(history_writes(&fx).is_empty(), "nothing is written");
+    }
+    // A written file says nothing extra: STARRED is on the bar.
+    let (mut g, _, _) = finished(9);
+    press(&mut g, Key::W);
+    to_the_end(&mut g);
+    press(&mut g, Key::S);
+    assert_eq!(g.watch.as_ref().unwrap().notice, None);
 }
 
 /// The line of a run on `seed`, finished and recorded.

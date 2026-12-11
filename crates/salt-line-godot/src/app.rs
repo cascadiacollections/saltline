@@ -2359,7 +2359,7 @@ pub use editor::{
 pub use versus::{Call as VersusCall, Stage as VersusStage, DING_DELAY, VERSUS_HOLD};
 pub(crate) use versus::{VersusPlay, VersusState};
 pub use watch::SPEEDS as WATCH_SPEEDS;
-pub(crate) use watch::{HistoryState, Watch};
+pub(crate) use watch::{HistoryState, Watch, KEPT_FOR_NOW};
 
 #[cfg(test)]
 mod awake_tests;
