@@ -150,7 +150,7 @@ jobs:
             if [ "$TRACK" = current ]; then
               echo "Pin it: \`python3 tools/godot_template.py lock --release\` on this commit, then open a pull request with the lock file."
             else
-              echo "Staged. The promotion's \`lock --release\` pins it with the Android engine (docs/godot-templates.md, \"Bumping Godot\")."
+              echo "Staged. The promotion's \`lock --release\` pins it with the Android engine (docs/godot-templates.md, \"Changing the engine\")."
             fi
             echo
             echo '```'

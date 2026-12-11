@@ -188,6 +188,8 @@ def tracks() -> list[Track]:
     if NEXT is not None:
         if NEXT.name != "next":
             fail(f"NEXT is named {NEXT.name!r}; the staged track must be named 'next'")
+        if not NEXT.patches.is_dir() or not NEXT.profile.is_file():
+            fail(f"NEXT names {show(NEXT.profile)} and {show(NEXT.patches)}; both must exist")
         if key(NEXT) == key(out[0]):
             fail("NEXT builds exactly what the current track builds; clear it or change what it builds")
         out.append(NEXT)
@@ -1142,7 +1144,8 @@ def one_product(src: Path, pred: Callable[[str], bool]) -> Path:
 def official_ios_zip(cache: Path, track: Track | None = None) -> Path:
     """ios.zip from the track's official export templates, sha512-checked."""
     track = track or current_track()
-    dest = cache / "ios.zip"
+    # Per version: build-ios caches in the parent of every track's source.
+    dest = cache / f"ios-{track.tag}.zip"
     if dest.is_file():
         return dest
     cache.mkdir(parents=True, exist_ok=True)
@@ -1465,6 +1468,8 @@ def main() -> None:
     pl.add_argument("--all", action="store_true")
     pl.add_argument("--rebuild-next", action="store_true")
     pl.add_argument("--github-output", type=Path)
+    nr = sub.add_parser("needs-repin")
+    nr.add_argument("--github-output", type=Path)
     a = sub.add_parser("prepare-android")
     a.add_argument("--debug", action="store_true")
     b = sub.add_parser("build")
@@ -1514,6 +1519,12 @@ def main() -> None:
     elif args.cmd == "plan":
         write_plan(plan(args.kind, args.all, args.rebuild_next), args.github_output,
                    repin=args.kind == "android" and needs_repin())
+    elif args.cmd == "needs-repin":
+        need = needs_repin()
+        print("the current key is published and the lock is behind it" if need else "nothing to re-pin")
+        if args.github_output:
+            with args.github_output.open("a", encoding="utf-8") as out:
+                out.write(f"repin={'true' if need else 'false'}\n")
     elif args.cmd == "prepare-android":
         prepare_android(args.debug)
     elif args.cmd == "build":

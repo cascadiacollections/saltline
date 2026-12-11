@@ -5,7 +5,7 @@ name: godot-templates
 # godot-templates-<godot version>-<key>, where the key hashes every input
 # (tools/godot_template.py key). There is one build per track: `current`,
 # the engine CI ships, and `next` when tools/godot_template.py stages one
-# (NEXT, "Bumping Godot"). The export jobs in ci.yml download the build
+# (NEXT, "Changing the engine"). The export jobs in ci.yml download the build
 # tools/godot_templates.lock.json names and check its sha256 there; this
 # workflow never changes what CI ships by itself; a reviewed change to the
 # lock file does.
@@ -157,7 +157,7 @@ jobs:
             if [ "$TRACK" = current ]; then
               echo "The re-pin job below pushes a \`godot-templates/pin-$TAG\` branch; open a pull request from it."
             else
-              echo "Staged. Promote it when it has been tried on devices: docs/godot-templates.md, \"Bumping Godot\"."
+              echo "Staged. Open the promotion pull request and try its dist-android APK on devices before merging it: docs/godot-templates.md, \"Changing the engine\"."
             fi
             echo
             echo '```'
@@ -193,10 +193,11 @@ jobs:
   repin:
     name: re-pin the current track
     needs: [plan, publish]
+    # needs.publish.result covers both tracks' legs, so a failed next leg
+    # must not hide a published current one: the job asks needs-repin itself.
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' &&
-      (needs.plan.outputs.repin == 'true' ||
-       (needs.plan.outputs.current == 'true' && needs.publish.result == 'success')) }}
+      (needs.plan.outputs.repin == 'true' || needs.plan.outputs.current == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -206,11 +207,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: is the current key published and unpinned?
+        id: need
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/godot_template.py needs-repin --github-output "$GITHUB_OUTPUT"
       - name: lock --release
+        if: steps.need.outputs.repin == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/godot_template.py lock --release
       - name: push the pin branch
+        if: steps.need.outputs.repin == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -222,16 +230,21 @@ jobs:
           release=$(python3 -c 'import json; print(json.load(open("tools/godot_templates.lock.json"))["release"])')
           branch="godot-templates/pin-$release"
           url="https://github.com/${GITHUB_REPOSITORY}/compare/main...$branch?expand=1"
-          # A re-run, or a later lock push, finds the branch already there.
-          if git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "refs/heads/$branch" >/dev/null 2>&1; then
-            echo "::notice::$branch already exists; open the pull request: $url"
-            exit 0
+          # A re-run, or a later lock push, finds the branch already there:
+          # leave it if it pins the same thing, else replace it.
+          remote="https://github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code "$remote" "refs/heads/$branch" >/dev/null 2>&1; then
+            git fetch -q "$remote" "refs/heads/$branch"
+            if git diff --quiet FETCH_HEAD -- tools/godot_templates.lock.json; then
+              echo "::notice::$branch already pins this; open the pull request: $url"
+              exit 0
+            fi
           fi
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -q -m "Pin $release" -m "Written by the godot-templates workflow at ${GITHUB_SHA::7} with \`godot_template.py lock --release\`." \
               -- tools/godot_templates.lock.json
-          git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
           echo "::notice::pushed $branch; open the pull request: $url"
           {
             echo "### Re-pin $release"

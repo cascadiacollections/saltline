@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,9 @@ def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None, path
     module = importlib.util.module_from_spec(spec)
+    # Registered first, as a normal import would: dataclasses resolve string
+    # annotations through sys.modules (godot_template.Track).
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -50,15 +54,25 @@ class BuilderTests(unittest.TestCase):
                     self.assertNotEqual(baseline, saltline.key())
 
     def test_dogfood_workflows_pin_the_current_engine_and_platform_flags(self):
-        for name, platform in [('godot-templates.yml', 'android'), ('engine-validation.yml', 'linux')]:
-            workflow = (ROOT / '.github/workflows' / name).read_text()
-            with self.subTest(workflow=name):
-                self.assertIn(f'tag: {saltline.GODOT_TAG}', workflow)
-                self.assertIn(f'commit: {saltline.GODOT_COMMIT}', workflow)
-                expected = [flag for flag in saltline.PLATFORM_FLAGS[platform] if not flag.startswith('platform=')]
-                self.assertIn("flags: '" + json.dumps(expected) + "'", workflow)
-                self.assertIn('profile: tools/godot_build_profile.json', workflow)
-                self.assertIn('patches: tools/godot_patches', workflow)
+        # engine-validation.yml names the pin itself.
+        workflow = (ROOT / '.github/workflows/engine-validation.yml').read_text()
+        self.assertIn(f'tag: {saltline.GODOT_TAG}', workflow)
+        self.assertIn(f'commit: {saltline.GODOT_COMMIT}', workflow)
+        expected = [flag for flag in saltline.PLATFORM_FLAGS['linux'] if not flag.startswith('platform=')]
+        self.assertIn("flags: '" + json.dumps(expected) + "'", workflow)
+        self.assertIn('profile: tools/godot_build_profile.json', workflow)
+        self.assertIn('patches: tools/godot_patches', workflow)
+        # godot-templates.yml takes every input from `godot_template.py plan`,
+        # whose current entry is the pin.
+        workflow = (ROOT / '.github/workflows/godot-templates.yml').read_text()
+        for name in ('tag', 'commit', 'profile', 'patches', 'flags'):
+            self.assertIn(f'{name}: ${{{{ matrix.{name} }}}}', workflow)
+        with patch.object(saltline, 'NEXT', None), patch.object(saltline, 'read_lock', return_value={}):
+            (entry,) = saltline.plan('android', assets=lambda _tag: None)
+        self.assertEqual((entry['tag'], entry['commit']), (saltline.GODOT_TAG, saltline.GODOT_COMMIT))
+        self.assertEqual((entry['profile'], entry['patches']), ('tools/godot_build_profile.json', 'tools/godot_patches'))
+        expected = [flag for flag in saltline.PLATFORM_FLAGS['android'] if not flag.startswith('platform=')]
+        self.assertEqual(json.loads(entry['flags']), expected)
 
     def test_configuration_rejects_unpinned_and_override_inputs(self):
         for key, value in [('ENGINE_COMMIT', 'main'), ('ENGINE_TAG', '--help'),

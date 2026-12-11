@@ -334,6 +334,11 @@ class TrackFixture(unittest.TestCase):
 
 
 class Keys(TrackFixture):
+    def test_a_missing_next_profile_is_refused(self) -> None:
+        with mock.patch.object(gt, "NEXT", self.next_track(profile=self.dir / "nope.json")), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            gt.tracks()
+
     def test_a_recipe_change_moves_the_key_but_not_the_engine_inputs(self) -> None:
         key, inputs = gt.key(), gt.engine_inputs()
         self.recipe.write_text("on: push  # a bumped action pin\n")
@@ -510,8 +515,13 @@ class Plan(TrackFixture):
         self.assertEqual(flags, [["swappy=no"], ["swappy=no"]])
         # The action adds its own release flags; they must be the ones
         # engine_inputs hashes, or a change to them would pass as recipe.
-        build = (ROOT / ".github" / "actions" / "build-godot-template" / "build.py").read_text(encoding="utf-8")
-        self.assertIn(f"COMMON = {json.dumps(gt.COMMON_FLAGS)}", build)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "portable_build", ROOT / ".github" / "actions" / "build-godot-template" / "build.py")
+        assert spec is not None and spec.loader is not None
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        self.assertEqual(build.COMMON, gt.COMMON_FLAGS)
 
     def test_a_lock_behind_an_already_published_key_is_re_pinned(self) -> None:
         self.write_lock()

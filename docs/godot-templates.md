@@ -348,6 +348,8 @@ from it before the next release tag. The flags the build action adds
 (`build.py`'s `COMMON`) and the workflow's `flags` come from the engine
 inputs (`COMMON_FLAGS`, `PLATFORM_FLAGS`; a test holds them equal), so a
 change to how the engine is compiled is an engine change, not a recipe one.
+Those flags are shared by both tracks, so a flag change cannot be staged:
+it is an in-place change (below).
 
 Changing the current track in place still works, the old way: `main` then
 fails the post-export check until a lock pull request lands. Set
@@ -371,7 +373,8 @@ The opt-in trial is `docs/godot-4.8-trial.md`.
    one would otherwise be ignored without a word), but cannot catch an
    option the new SConstruct reads before applying the profile (see
    `deprecated` above).
-3. Merge, let `main` publish it, try it on devices, then promote it.
+3. Merge, let `main` publish it, then open the promotion; try its
+   `dist-android` APK on devices before merging it.
 
 ## Automated engine comparison
 
