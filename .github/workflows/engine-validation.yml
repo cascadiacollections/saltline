@@ -42,6 +42,9 @@ concurrency:
 
 env:
   GODOT_VERSION: "4.8"
+  # The same release for chickensoft-games/setup-godot, which only parses
+  # three-part versions (4.8 is rejected as invalid). Move both together.
+  GODOT_SETUP_VERSION: "4.8.0"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -54,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: chickensoft-games/setup-godot@ac93246ea68518a384c1c280a496e5989341f2f6 # v2.4.3
         with:
-          version: ${{ env.GODOT_VERSION }}
+          version: ${{ env.GODOT_SETUP_VERSION }}
           use-dotnet: false
           include-templates: true
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1

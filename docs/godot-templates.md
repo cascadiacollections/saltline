@@ -267,7 +267,8 @@ trial tooling was removed when 4.8-stable was pinned).
    lock to `null`, so the iOS workflow rebuilds `ios.zip` for the new key on
    `main`. Write `GODOT_VERSION` quoted (`"4.8"`): a two-part version is a
    number to YAML, and the editor settings file is named after the first two
-   parts (`editor_settings-4.8.tres`).
+   parts (`editor_settings-4.8.tres`). `GODOT_SETUP_VERSION` beside it is the
+   same release in three parts (`4.8.0`), because setup-godot rejects `4.8`.
 2. New modules default to enabled; check the new version's `modules/` list
    and `SConstruct` options for anything worth adding to the profile. `build`
    refuses profile options the new source does not know (a renamed one would
