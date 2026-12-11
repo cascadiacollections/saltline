@@ -1590,9 +1590,14 @@ impl Game {
                 // its capital (`font::small_glyph`) while the hash kept the
                 // case. `salt` and `SALT` then looked the same and named
                 // different runs. The keypad already emits capitals; the
-                // editor uppercases too.
-                if self.seed_text.chars().count() < SEED_MAX {
-                    self.seed_text.push(c.to_ascii_uppercase());
+                // editor uppercases too. A character the face has no glyph
+                // for (`#`, `_`, `@`) drew as a gap, so `SALT_LINE` looked
+                // like `SALT LINE` and named a different run: it is not kept.
+                let c = c.to_ascii_uppercase();
+                if crate::font::small_glyph(c).is_some()
+                    && self.seed_text.chars().count() < SEED_MAX
+                {
+                    self.seed_text.push(c);
                 }
             }
         }
