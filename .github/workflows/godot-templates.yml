@@ -90,14 +90,14 @@ jobs:
       - name: build
         uses: ./.github/actions/build-godot-template # zizmor: ignore[self-repository] -- run the explicitly checked-out PR recipe
         with:
-          tag: 4.7.2-stable
-          commit: ed1daf0bf001b61586d9930840f2f1394092c079
+          tag: 4.8-stable
+          commit: 6b1d9928daae3867beddb1110a99468b4b09cf34
           profile: tools/godot_build_profile.json
           patches: tools/godot_patches
           platform: ${{ matrix.platform }}
           arch: arm64
           flags: '["swappy=no"]'
-          toolchain-id: godot-4.7.2-default-ndk
+          toolchain-id: godot-4.8-default-ndk
           cache: 'false'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

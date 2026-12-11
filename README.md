@@ -9,7 +9,7 @@
 [![Rust 1.99.0](https://img.shields.io/badge/Rust-1.99.0-CE422B?logo=rust)](rust-toolchain.toml)
 [![uv 0.13.13](https://img.shields.io/badge/uv-0.13.13-DE5FE9?logo=uv)](pyproject.toml)
 [![Python 3.15.0](https://img.shields.io/badge/Python-3.15.0-3776AB?logo=python&logoColor=white)](.python-version)
-[![Godot 4.7.2](https://img.shields.io/badge/Godot-4.7.2-478CBF?logo=godotengine&logoColor=white)](project.godot)
+[![Godot 4.8](https://img.shields.io/badge/Godot-4.8-478CBF?logo=godotengine&logoColor=white)](project.godot)
 [![Zed](https://img.shields.io/badge/Zed-ready-084CCF?logo=zedindustries)](.zed/tasks.json)
 [![Devcontainer](https://img.shields.io/badge/devcontainer-Linux-2496ED?logo=docker&logoColor=white)](docs/development-environment.md)
 
@@ -57,17 +57,19 @@ website.
 
 ## Build prerequisites
 
-Requires Rust `1.99.0` (pinned in `rust-toolchain.toml`), Godot `4.7.2`, and
+Requires Rust `1.99.0` (pinned in `rust-toolchain.toml`), Godot `4.8`, and
 `uv` 0.13.13 and Python 3.15.0 for the Python asset tools. `just` is optional
 but provides the documented shortcuts below.
 If you use mise, `mise install` reads the Rust version from the existing
 `rust-toolchain.toml`; run commands with `mise exec -- cargo ...`.
 
-The `godot` crate is pinned to the matching `api-4-7` feature. If you raise the
-engine version, raise that feature and `compatibility_minimum` in
-`salt_line.gdextension` with it: bindings built against a newer API than the
-running engine do not load, and the game boots to an empty window instead of
-failing loudly.
+The `godot` crate is pinned to the `api-4-7` feature, and
+`salt_line.gdextension` to `compatibility_minimum = 4.7`. Godot 4.8 loads an
+extension built for the 4.7 API, and gdext 0.5.6, the newest release, has no
+`api-4-8` yet. When it does, raise the feature and `compatibility_minimum`
+together, and never past the engine version: bindings built against a newer
+API than the running engine do not load, and the game boots to an empty window
+instead of failing loudly.
 
 ## Contents
 

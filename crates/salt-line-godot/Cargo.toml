@@ -16,11 +16,13 @@ crate-type = ["cdylib", "rlib"]
 profiling = []
 
 [dependencies]
-# `api-4-7` pins the GDExtension API level to the engine version this project
-# targets (see project.godot config/features and RELEASING.md). Without it the
-# bindings build against the newest API the crate knows about, and the
-# resulting extension silently refuses to load on 4.7.2 -- the game boots to an
-# empty scene and hangs. Building down-level still runs on newer engines.
+# `api-4-7` pins the GDExtension API level. Without it the bindings build
+# against the newest API the crate knows about, and an extension built for a
+# newer API than the running engine silently refuses to load -- the game boots
+# to an empty scene and hangs. Building down-level still runs on newer engines:
+# the engine is 4.8 (project.godot config/features, RELEASING.md), and gdext
+# 0.5.6 has no `api-4-8` yet. Raise this with `compatibility_minimum` in
+# salt_line.gdextension, never past the engine version.
 #
 # `lazy-function-tables` looks engine methods up on first call instead of all
 # of them when the library loads. The Android release runs on an engine built

@@ -41,7 +41,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT_VERSION: 4.7.2
+  GODOT_VERSION: "4.8"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -79,8 +79,8 @@ jobs:
       - name: build stripped engine
         uses: ./.github/actions/build-godot-template # zizmor: ignore[self-repository] -- run the explicitly checked-out PR recipe
         with:
-          tag: 4.7.2-stable
-          commit: ed1daf0bf001b61586d9930840f2f1394092c079
+          tag: 4.8-stable
+          commit: 6b1d9928daae3867beddb1110a99468b4b09cf34
           profile: tools/godot_build_profile.json
           patches: tools/godot_patches
           platform: linux

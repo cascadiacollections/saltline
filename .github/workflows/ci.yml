@@ -39,7 +39,7 @@ env:
   # The Godot engine and export templates every export job installs. One
   # place, because the SBOM records it too (the engine is a binary dependency
   # Cargo cannot see).
-  GODOT_VERSION: 4.7.2
+  GODOT_VERSION: "4.8"
 
 # Every rust-cache step sets `lookup-only` on tag builds, so a build that
 # publishes a release starts from nothing cached (zizmor cache-poisoning).
@@ -530,8 +530,6 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_android_profile_run.py -v
       - name: test the simpleperf runner's reading of its output
         run: python3 -m unittest discover -s tools -p test_android_simpleperf.py -v
-      - name: test the Godot 4.8 trial driver
-        run: python3 -m unittest discover -s tools -p test_godot_4_8_trial.py -v
       - name: test the stripped-engine APK guard
         run: python3 -m unittest discover -s tools -p test_godot_template.py -v
       - name: test the marketing-page promo window
@@ -1319,7 +1317,7 @@ jobs:
           mkdir -p "$config"
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' \
             "$ANDROID_HOME" "${JAVA_HOME_17_X64:?Java 17 is required}" \
-            > "$config/editor_settings-${GODOT_VERSION%.*}.tres"
+            > "$config/editor_settings-$(echo "$GODOT_VERSION" | cut -d. -f1-2).tres"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable  # the pinned channel still comes from rust-toolchain.toml

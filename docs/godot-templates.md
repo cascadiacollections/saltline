@@ -48,12 +48,13 @@ optimize=size_extra debug_symbols=no`.
 | --- | --- |
 | `disable_3d`, `disable_physics_2d/3d`, `disable_navigation_2d/3d`, `disable_xr` | One `Node2D` draws textures; the sim (`salt-line-sim`) does its own ballistics. |
 | `disable_advanced_gui` | No `Control` nodes; every button and plate is rastered in Rust. |
-| `vulkan`, `d3d12`, `metal` | `rendering_method` is `gl_compatibility` on every platform (project.godot). |
+| `rendering_device`, `vulkan`, `d3d12`, `metal` | `rendering_method` is `gl_compatibility` on every platform (project.godot). Since 4.8, `RD_ENABLED` comes from `rendering_device`, not from `vulkan`: with only `vulkan` off, the Android template fails to compile (`display_server_android.cpp` calls `free_vulkan_global_context()` under `RD_ENABLED`, declared only under `VULKAN_ENABLED`). The iOS build drops `rendering_device` and `metal` from its copy of the profile (`ios_profile`), because 4.8 turns Metal off with RenderingDevice. |
 | `module_text_server_*`, `module_freetype`, `module_msdfgen`, `brotli` | No Godot text is drawn (`font.rs` is a bitmap font). Godot falls back to its built-in dummy text server. |
 | `module_svg`, `jpg`, `tga`, `bmp`, `hdr`, `dds`, `ktx`, `tinyexr`, `basis_universal`, `astcenc`, `etcpak`, `bcdec`, `betsy`, `cvtt` | Textures are PNG files imported lossless; the WebP module stays because lossless `.ctex` files may be WebP inside. |
 | `ogg`, `vorbis`, `mp3`, `theora`, `interactive_music` | Every sound is a WAV (`AudioStreamWAV` is core). |
 | `gltf`, `fbx`, `csg`, `gridmap`, `meshoptimizer`, `xatlas_unwrap`, `vhacd`, `lightmapper_rd`, `raycast`, `noise`, `visual_shader`, `navigation_*`, `godot_physics_*`, `jolt_physics`, `openxr`, `mobile_vr`, `webxr`, `camera` | 3D, physics, XR and editor-side tooling. |
-| `enet`, `multiplayer`, `webrtc`, `websocket`, `upnp`, `jsonrpc`, `mbedtls`, `regex`, `zip`, `minizip` | No networking, no TLS, no regex, no zip packs. Core's own hashing still builds its few mbedtls files. |
+| `enet`, `multiplayer`, `webrtc`, `websocket`, `upnp`, `jsonrpc`, `mbedtls`, `zip`, `minizip` | No networking, no TLS, no zip packs. (RegEx moved into core in 4.8, so `module_regex_enabled` is gone from the profile; it can no longer be left out.) Core's own hashing still builds its few mbedtls files. |
+| `tilemap` | New module in 4.8 (TileMap, TileMapLayer, TileSet moved out of `scene/`). No tilemaps: the world is rastered in Rust. 4.8 also adds `texture_streaming` (builds only with RenderingDevice, so it is already off) and `visionos_xr` (visionOS only). |
 | `objectdb_profiler`, `mono`, `accesskit` | Debugging, C#, screen readers (the game is a picture). |
 
 Kept: GDScript (`godot/platform_services.gd` and the XDG Portals addon's
@@ -210,7 +211,7 @@ platform, so it is built once per set of inputs and pinned:
    uploaded. It compares that library's GNU build-id with the build-id of
    the file `fetch` just checked against the lock, and it requires the
    `custom_build` version string a source build carries
-   (`4.7.2.stable.custom_build`; an official template says `official`).
+   (`4.8.stable.custom_build` on 4.8; an official template says `official`).
    The job log and the step summary print both build-ids and the packaged
    library's size. A mismatch, a missing `custom_build`, or no fetched
    template fails the job. On a tag the shareware APK is checked the same
@@ -249,13 +250,24 @@ recreates on each push to `main`, so check that flow still works first.
 
 ## Bumping Godot
 
-A preview such as 4.8-beta3 is not a bump. The shipping pin stays 4.7.2.
-The opt-in trial is `docs/godot-4.8-trial.md`.
+A preview (beta or RC) is not a bump. The 4.8 previews were tried on an
+opt-in track first (`docs/godot-4.8-trial.md`, kept for its results; the
+trial tooling was removed when 4.8-stable was pinned).
 
 1. Change `GODOT_VERSION` in `.github/workflows/ci.yml` and in
    `tools/godot_template.py`, and set `GODOT_COMMIT` to the commit the new
    `-stable` tag points at (`git ls-remote https://github.com/godotengine/godot
    refs/tags/<version>-stable`). `key` fails while the two versions disagree.
+   The same tag and commit go in `.github/workflows/godot-templates.yml` and
+   `.github/workflows/engine-validation.yml` (with its own `GODOT_VERSION`),
+   and `TEMPLATES_NAME`/`TEMPLATES_SHA512` in `tools/godot_template.py` come
+   from godot-builds' `SHA512-SUMS.txt` for that release. Also move
+   `project.godot` `config/features`, the F-Droid `srclibs` tag, and the
+   version in README, RELEASING and the setup docs. Set `ios.sha256` in the
+   lock to `null`, so the iOS workflow rebuilds `ios.zip` for the new key on
+   `main`. Write `GODOT_VERSION` quoted (`"4.8"`): a two-part version is a
+   number to YAML, and the editor settings file is named after the first two
+   parts (`editor_settings-4.8.tres`).
 2. New modules default to enabled; check the new version's `modules/` list
    and `SConstruct` options for anything worth adding to the profile. `build`
    refuses profile options the new source does not know (a renamed one would
@@ -360,7 +372,7 @@ before `just ios release` and `just testflight`:
    from a local file or from the `godot-templates-<version>-<key>` release.
 2. Else a local zip from `just ios-template` (`ios-stripped.zip`, or
    `ios.zip` marked local).
-3. Else the official 4.7.2 `ios.zip`, with a warning that names the stock
+3. Else the official 4.8 `ios.zip`, with a warning that names the stock
    file. `prepare-ios --require` makes that an error. `STRIPPED_ENGINE=off`
    forces the official template the same way the Android job does.
    `just testflight` passes `--require`, so a missing or mismatched pin

@@ -240,7 +240,7 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(text.count(f"name: {name}\n"), 1, name)
         self.assertEqual(text.count("name: ci-gate\n"), 1)
         self.assertEqual(text.count("name: detect relevant changes\n"), 1)
-        self.assertIn("GODOT_VERSION: 4.7.2\n", text)
+        self.assertIn('GODOT_VERSION: "4.8"\n', text)
         self.assertIn(
             "dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3",
             text,

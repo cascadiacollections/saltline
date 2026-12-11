@@ -1,5 +1,13 @@
 # Godot 4.8-beta3 trial
 
+> **Retired.** Salt Line moved its pin to Godot 4.8-stable, and the trial
+> tooling (`tools/godot_4_8_trial.py`, its lock and the `godot-4.8-trial`
+> workflow) was removed with that change. This page is kept for the beta
+> measurements below. The beta-to-stable results are in issue #127; the
+> 4.8-stable run is
+> [48827849296](https://github.com/cascadiacollections/saltline/actions/runs/48827849296),
+> from branch `trial/godot-4.8-stable`.
+
 Salt Line's editor, CI and release exports stay on Godot **4.7.2**. This
 trial builds and exports the same project against the official 4.8-beta3
 editor and export templates, then stops. It does not change

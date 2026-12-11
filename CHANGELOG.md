@@ -98,6 +98,8 @@ second. See RELEASING.md for the release steps.
 
 ### Changed
 
+- Engine target raised to Godot 4.8. The Rust extension keeps the 4.7 API
+  level, which 4.8 loads.
 - For developers: `just testflight` requires the pinned iOS template. A
   missing or mismatched `ios.zip` fails the archive and the upload instead
   of falling back to the official Godot template.
