@@ -1,21 +1,31 @@
 name: godot-templates-ios
 
 # Builds Salt Line's stripped iOS export template on macOS and, on main,
-# uploads ios.zip onto the existing godot-templates-<version>-<key> release.
-# tools/godot_templates.lock.json pins that zip's sha256 separately from the
-# Android key (docs/godot-templates.md). This file is not part of the Android
-# key. A published ios.sha256 is never replaced; clear it in a reviewed lock
-# change before building a new one.
+# uploads ios.zip onto the existing godot-templates-<version>-<key> release
+# of each track (docs/godot-templates.md). tools/godot_templates.lock.json
+# pins the current track's zip separately from the Android key. This file is
+# not part of the Android key.
+#
+# Current track: built while ios.sha256 is null (a published ios.sha256 is
+# never replaced; clear it in a reviewed lock change before building a new
+# one). Next track: built whenever this runs, so the zip a promotion pins is
+# from the latest iOS inputs. A track whose Android release does not exist
+# yet is skipped: godot-templates starts this workflow after publishing it.
 #
 # It does not run on pull requests. A hand run on another branch builds an
-# artifact and does not publish.
+# artifact and does not publish; `all` also builds tracks that need nothing.
 on:
   workflow_dispatch:
+    inputs:
+      all:
+        description: Build every track, even ones that need no upload (nothing extra is published)
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
-      - tools/godot_build_profile.json
-      - tools/godot_patches/**
+      - tools/godot_build_profile*.json
+      - tools/godot_patches*/**
       - tools/godot_template.py
       - tools/godot_templates.lock.json
       - .github/workflows/godot-templates-ios.yml
@@ -34,36 +44,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      tag: ${{ steps.plan.outputs.tag }}
-      pinned: ${{ steps.plan.outputs.pinned }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+      publish: ${{ steps.plan.outputs.publish }}
+      publish_any: ${{ steps.plan.outputs.publish_any }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: tag and pin
+      - name: what to build
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALL: ${{ inputs.all && '--all' || '' }}
         run: |
           set -eu
-          key=$(python3 tools/godot_template.py key)
-          version=$(sed -n 's/^GODOT_VERSION = "\(.*\)"$/\1/p' tools/godot_template.py)
-          echo "tag=godot-templates-$version-$key" >> "$GITHUB_OUTPUT"
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          lock = json.loads(Path("tools/godot_templates.lock.json").read_text(encoding="utf-8"))
-          sha = (lock.get("ios") or {}).get("sha256")
-          pinned = isinstance(sha, str) and len(sha) == 64
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
-              out.write(f"pinned={'true' if pinned else 'false'}\n")
-          print("ios pinned" if pinned else "ios not pinned")
-          PY
+          # shellcheck disable=SC2086 # ALL is empty or one flag
+          python3 tools/godot_template.py plan ios $ALL --github-output "$GITHUB_OUTPUT"
 
   build:
-    name: build ios
+    name: build ios (${{ matrix.track }} ${{ matrix.version }})
     needs: plan
-    if: needs.plan.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.pinned != 'true')
+    if: needs.plan.outputs.any == 'true'
     runs-on: macos-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,19 +85,24 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: build the stripped ios.zip
-        run: python3 tools/godot_template.py build-ios
+        env:
+          TRACK: ${{ matrix.track }}
+        run: python3 tools/godot_template.py build-ios --track "$TRACK"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: godot-template-ios
+          name: godot-template-ios-${{ matrix.track }}
           path: build/godot-templates/ios.zip
           if-no-files-found: error
 
   publish:
-    name: publish
+    name: publish (${{ matrix.track }} ${{ matrix.version }})
     needs: [plan, build]
-    if: needs.build.result == 'success' && needs.plan.outputs.pinned != 'true' && github.ref == 'refs/heads/main'
+    if: needs.build.result == 'success' && needs.plan.outputs.publish_any == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.publish) }}
     permissions:
       contents: write
       id-token: write
@@ -98,7 +110,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: godot-template-ios
+          name: godot-template-ios-${{ matrix.track }}
           path: dist
       - name: checksum
         working-directory: dist
@@ -117,7 +129,8 @@ jobs:
       - name: upload onto the template release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.tag }}
+          TAG: ${{ matrix.release }}
+          TRACK: ${{ matrix.track }}
         run: |
           set -eu
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -126,9 +139,13 @@ jobs:
           fi
           gh release upload "$TAG" dist/ios.zip --repo "$GITHUB_REPOSITORY" --clobber
           {
-            echo "### Uploaded ios.zip to $TAG"
+            echo "### Uploaded ios.zip to $TAG ($TRACK)"
             echo
-            echo "Pin it: \`python3 tools/godot_template.py lock --release\` on this commit, then open a pull request with the lock file."
+            if [ "$TRACK" = current ]; then
+              echo "Pin it: \`python3 tools/godot_template.py lock --release\` on this commit, then open a pull request with the lock file."
+            else
+              echo "Staged. The promotion's \`lock --release\` pins it with the Android engine (docs/godot-templates.md, \"Bumping Godot\")."
+            fi
             echo
             echo '```'
             cat dist/SHA256SUMS

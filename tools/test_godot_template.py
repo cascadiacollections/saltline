@@ -1,6 +1,10 @@
-"""The post-export Android guard: GNU build-id and custom_build."""
+"""The post-export Android guard (GNU build-id and custom_build), and the
+staged template tracks and lock rules."""
 
+import contextlib
+import dataclasses
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -284,6 +288,287 @@ class PlatformPatches(unittest.TestCase):
             ("on", "0001-shared.patch"), ("on", "0001-ios.patch"), ("scons",),
             ("off", "0001-ios.patch"), ("off", "0001-shared.patch"),
         ])
+
+
+gt = godot_template
+ENGINE = gt.output_name("android", "arm64")
+
+
+class TrackFixture(unittest.TestCase):
+    """A scratch profile, patches, recipe file and lock, so nothing here
+    depends on the committed ones."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.profile = self.dir / "profile.json"
+        self.profile.write_text('{"disabled_build_options": {"disable_3d": false}}')
+        self.patches = self.dir / "patches"
+        self.patches.mkdir()
+        (self.patches / "0001-a.patch").write_text("a")
+        self.recipe = self.dir / "workflow.yml"
+        self.recipe.write_text("on: push\n")
+        self.lock = self.dir / "lock.json"
+        for name, value in (("PROFILE", self.profile), ("PATCHES", self.patches),
+                            ("PORTABLE_RECIPE", (self.recipe,)), ("LOCK", self.lock), ("NEXT", None)):
+            patcher = mock.patch.object(gt, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        env = mock.patch.dict(os.environ, {"GODOT_VERSION": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def next_track(self, **change) -> "gt.Track":
+        track = gt.Track(name="next", version="4.8", commit="6" * 40, profile=self.profile,
+                         patches=self.patches, templates_sha512="0" * 128)
+        return dataclasses.replace(track, **change)
+
+    def write_lock(self, **fields) -> dict:
+        lock = {"godot": gt.GODOT_TAG, "commit": gt.GODOT_COMMIT, "key": gt.key(),
+                "inputs": gt.engine_inputs(), "release": gt.release_tag(gt.key()),
+                "files": {ENGINE: "a" * 64}, "ios": {"archive": "ios.zip", "release": None, "sha256": None}}
+        lock.update(fields)
+        self.lock.write_text(json.dumps(lock))
+        return lock
+
+
+class Keys(TrackFixture):
+    def test_a_recipe_change_moves_the_key_but_not_the_engine_inputs(self) -> None:
+        key, inputs = gt.key(), gt.engine_inputs()
+        self.recipe.write_text("on: push  # a bumped action pin\n")
+        self.assertNotEqual(gt.key(), key)
+        self.assertEqual(gt.engine_inputs(), inputs)
+
+    def test_an_input_change_moves_both(self) -> None:
+        key, inputs = gt.key(), gt.engine_inputs()
+        (self.patches / "0002-b.patch").write_text("b")
+        self.assertNotEqual(gt.engine_inputs(), inputs)
+        self.assertNotEqual(gt.key(), key)
+
+    def test_the_key_ignores_a_tracks_name_and_file_paths(self) -> None:
+        # Promotion moves NEXT's profile onto the shared file; the build it
+        # was published under must keep its key.
+        moved = self.dir / "profile.next.json"
+        moved.write_text(json.dumps(json.loads(self.profile.read_text()), indent=4))
+        twin = self.next_track(version=gt.GODOT_VERSION, commit=gt.GODOT_COMMIT, profile=moved)
+        self.assertEqual(gt.key(twin), gt.key())
+        with mock.patch.object(gt, "NEXT", twin), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit):
+            gt.tracks()
+
+    def test_next_gets_its_own_key_and_release(self) -> None:
+        nxt = self.next_track()
+        with mock.patch.object(gt, "NEXT", nxt):
+            current, staged = gt.tracks()
+        self.assertEqual((current.name, staged.name), ("current", "next"))
+        self.assertNotEqual(gt.key(staged), gt.key(current))
+        self.assertEqual(gt.release_tag(gt.key(staged), staged), f"godot-templates-4.8-{gt.key(staged)}")
+
+    def test_only_the_current_track_is_held_to_ci_godot_version(self) -> None:
+        with mock.patch.dict(os.environ, {"GODOT_VERSION": gt.GODOT_VERSION}):
+            gt.key(self.next_track())  # 4.8 is not CI's version, and that is fine
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                gt.key(self.next_track(name="current"))
+
+    def test_the_workflow_reads_the_pin_from_the_plan(self) -> None:
+        # godot-templates.yml is hashed into every key, so a promotion that
+        # had to edit it would move the key it just published.
+        text = (ROOT / ".github" / "workflows" / "godot-templates.yml").read_text(encoding="utf-8")
+        self.assertNotIn(gt.GODOT_COMMIT, text)
+        self.assertNotIn(gt.GODOT_TAG, text)
+        self.assertIn("tag: ${{ matrix.tag }}", text)
+        self.assertIn("commit: ${{ matrix.commit }}", text)
+        self.assertIn("profile: ${{ matrix.profile }}", text)
+
+
+class LockState(TrackFixture):
+    def test_exact(self) -> None:
+        self.assertEqual(gt.lock_state(self.write_lock())[0], "exact")
+
+    def test_a_recipe_change_keeps_the_pinned_engine(self) -> None:
+        lock = self.write_lock()
+        self.recipe.write_text("on: push  # changed\n")
+        self.assertEqual(gt.lock_state(lock)[0], "recipe")
+
+    def test_an_engine_change_does_not(self) -> None:
+        lock = self.write_lock()
+        self.profile.write_text('{"disabled_build_options": {}}')
+        self.assertIsNone(gt.lock_state(lock)[0])
+
+    def test_a_lock_without_inputs_must_match_exactly(self) -> None:
+        lock = self.write_lock()
+        del lock["inputs"]
+        self.recipe.write_text("on: push  # changed\n")
+        self.assertIsNone(gt.lock_state(lock)[0])
+        self.assertIsNone(gt.lock_state({})[0])
+
+
+class Fetch(TrackFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.payload = b"pinned engine"
+        self.write_lock(files={ENGINE: hashlib_sha256(self.payload)})
+        self.out = self.dir / "out"
+
+    def download(self, release, names, into):
+        (into / ENGINE).write_bytes(self.payload)
+        return True
+
+    def fetch(self, require: bool) -> str:
+        err = io.StringIO()
+        with mock.patch.object(gt, "download", side_effect=self.download), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            gt.fetch(self.out, require)
+        return err.getvalue()
+
+    def test_recipe_drift_ships_the_pinned_engine_with_a_warning(self) -> None:
+        self.recipe.write_text("on: push  # changed\n")
+        self.assertIn("build code changed", self.fetch(require=False))
+        self.assertEqual((self.out / ENGINE).read_bytes(), self.payload)
+
+    def test_a_release_tag_refuses_recipe_drift(self) -> None:
+        self.recipe.write_text("on: push  # changed\n")
+        with self.assertRaises(SystemExit) as raised:
+            self.fetch(require=True)
+        self.assertEqual(raised.exception.code, 1)
+        self.assertFalse((self.out / ENGINE).exists())
+
+    def test_an_engine_change_falls_back_and_a_tag_fails(self) -> None:
+        (self.patches / "0002-b.patch").write_text("b")
+        with self.assertRaises(SystemExit) as raised:
+            self.fetch(require=False)
+        self.assertEqual(raised.exception.code, 0)
+        self.assertFalse((self.out / ENGINE).exists())
+        with self.assertRaises(SystemExit) as raised:
+            self.fetch(require=True)
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_a_drifted_lock_still_checks_the_hash(self) -> None:
+        self.recipe.write_text("on: push  # changed\n")
+        self.payload = b"something else"
+        with self.assertRaises(SystemExit) as raised:
+            self.fetch(require=False)
+        self.assertEqual(raised.exception.code, 1)
+
+
+def hashlib_sha256(data: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+class Plan(TrackFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        nxt = mock.patch.object(gt, "NEXT", self.next_track())
+        nxt.start()
+        self.addCleanup(nxt.stop)
+        self.published: dict[str, list[str]] = {}
+
+    def plan(self, kind: str, build_all: bool = False) -> list[dict]:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return gt.plan(kind, build_all, assets=self.published.get)
+
+    def test_android_builds_every_unpublished_track(self) -> None:
+        self.write_lock()
+        self.assertEqual([e["track"] for e in self.plan("android")], ["current", "next"])
+        self.published[gt.release_tag(gt.key())] = [ENGINE, "ios.zip"]
+        (entry,) = self.plan("android")
+        self.assertEqual(entry["track"], "next")
+        self.assertEqual(entry["tag"], "4.8-stable")
+        self.assertEqual(entry["commit"], "6" * 40)
+        self.assertTrue(entry["publish"])
+
+    def test_ios_waits_for_the_android_release(self) -> None:
+        self.write_lock(ios={"archive": "ios.zip", "release": "r", "sha256": "b" * 64})
+        self.published[gt.release_tag(gt.key())] = [ENGINE, "ios.zip"]
+        self.assertEqual(self.plan("ios"), [])
+        nxt = gt.tracks()[1]
+        self.published[gt.release_tag(gt.key(nxt), nxt)] = [ENGINE]
+        (entry,) = self.plan("ios")
+        self.assertEqual((entry["track"], entry["publish"]), ("next", True))
+
+    def test_ios_builds_current_only_while_unpinned(self) -> None:
+        self.write_lock()  # ios.sha256 null
+        self.published[gt.release_tag(gt.key())] = [ENGINE]
+        self.assertEqual([(e["track"], e["publish"]) for e in self.plan("ios")], [("current", True)])
+        self.write_lock(ios={"archive": "ios.zip", "release": "r", "sha256": "b" * 64})
+        self.assertEqual(self.plan("ios"), [])
+        self.assertEqual([(e["track"], e["publish"]) for e in self.plan("ios", build_all=True)],
+                         [("current", False)])
+
+    def test_github_outputs(self) -> None:
+        self.write_lock()
+        out = self.dir / "github_output"
+        with contextlib.redirect_stdout(io.StringIO()):
+            gt.write_plan(self.plan("android"), out)
+        lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        self.assertEqual(lines["any"], "true")
+        self.assertEqual(lines["current"], "true")
+        self.assertEqual([e["track"] for e in json.loads(lines["matrix"])["include"]], ["current", "next"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            gt.write_plan([], out)
+        self.assertIn("any=false\n", out.read_text())
+
+
+class LockFromRelease(TrackFixture):
+    """`lock --release` with gh replaced: the files a release download
+    would bring, and an attestation check that passes."""
+
+    def gh(self, files: dict[str, bytes], attested: bool = True):
+        def run(cmd, check=False, **kwargs):
+            if cmd[:3] == ["gh", "release", "download"]:
+                into = Path(cmd[cmd.index("--dir") + 1])
+                for name, data in files.items():
+                    (into / name).write_bytes(data)
+                return subprocess.CompletedProcess(cmd, 0)
+            if cmd[:3] == ["gh", "attestation", "verify"]:
+                self.verified.append((Path(cmd[3]).name, cmd[cmd.index("--signer-workflow") + 1],
+                                      cmd[cmd.index("--source-ref") + 1]))
+                return subprocess.CompletedProcess(cmd, 0 if attested else 1)
+            raise AssertionError(cmd)
+        return mock.patch.object(gt.subprocess, "run", side_effect=run)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.verified: list[tuple[str, str, str]] = []
+
+    def relock(self, files: dict[str, bytes], no_ios: bool = False, attested: bool = True) -> dict:
+        with self.gh(files, attested), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            gt.lock_from_release(no_ios=no_ios)
+        return json.loads(self.lock.read_text())
+
+    def test_a_repin_keeps_the_ios_pin_on_its_own_release(self) -> None:
+        self.write_lock(key="0" * 16, release="godot-templates-old",
+                        ios={"archive": "ios.zip", "sha256": "b" * 64})  # an older lock: no ios.release
+        got = self.relock({ENGINE: b"engine"})
+        self.assertEqual(got["key"], gt.key())
+        self.assertEqual(got["inputs"], gt.engine_inputs())
+        self.assertEqual(got["files"], {ENGINE: hashlib_sha256(b"engine")})
+        self.assertEqual(got["ios"], {"archive": "ios.zip", "release": "godot-templates-old", "sha256": "b" * 64})
+        self.assertEqual(self.verified, [(ENGINE, gt.SIGNER_WORKFLOW, "refs/heads/main")])
+
+    def test_a_promotion_needs_the_new_ios_zip(self) -> None:
+        self.write_lock(godot="4.6-stable", ios={"archive": "ios.zip", "release": "old", "sha256": "b" * 64})
+        with self.assertRaises(SystemExit):
+            self.relock({ENGINE: b"engine"})
+        got = self.relock({ENGINE: b"engine"}, no_ios=True)
+        self.assertEqual(got["ios"], {"archive": "ios.zip", "release": None, "sha256": None})
+
+    def test_a_promotion_pins_the_attested_ios_zip_from_the_same_release(self) -> None:
+        self.write_lock(godot="4.6-stable", ios={"archive": "ios.zip", "release": "old", "sha256": "b" * 64})
+        got = self.relock({ENGINE: b"engine", "ios.zip": b"zip"})
+        self.assertEqual(got["ios"], {"archive": "ios.zip", "release": gt.release_tag(gt.key()),
+                                      "sha256": hashlib_sha256(b"zip")})
+        self.assertIn(("ios.zip", f"{gt.REPO}/.github/workflows/godot-templates-ios.yml", "refs/heads/main"),
+                      self.verified)
+
+    def test_an_unattested_build_is_refused(self) -> None:
+        before = self.write_lock(key="0" * 16)
+        with self.assertRaises(SystemExit):
+            self.relock({ENGINE: b"engine"}, attested=False)
+        self.assertEqual(json.loads(self.lock.read_text()), before)
 
 
 if __name__ == "__main__":

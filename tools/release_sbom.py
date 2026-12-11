@@ -16,7 +16,7 @@ both as components and puts one application, Salt Line, at the top:
       -> salt-line-godot (the Cargo crate, with its whole dependency tree)
       -> Godot export templates (framework, every platform)
       -> Salt Line's stripped Godot engine (library, Android arm64 only,
-         when tools/godot_templates.lock.json is current and the
+         when tools/godot_templates.lock.json pins a usable build and the
          STRIPPED_ENGINE variable is not "off", which is exactly when CI
          exports with it: docs/godot-templates.md)
       -> godot-xdg-portals (library, Linux builds only)
@@ -73,16 +73,17 @@ def xdg_revision() -> str:
 
 def stripped_engine(godot: str) -> dict | None:
     """The Android engine library built from source by the godot-templates
-    workflow, when the lock file pins a build for the current inputs (the
-    Android job then exports with it, and fails rather than fall back) and
-    the STRIPPED_ENGINE off switch is not thrown."""
+    workflow, when the lock file pins a build CI may ship (`lock_state`: the
+    current key, or the current engine inputs under an older build recipe;
+    the Android job then exports with it, and fails rather than fall back)
+    and the STRIPPED_ENGINE off switch is not thrown."""
     if os.environ.get("STRIPPED_ENGINE") == "off":
         return None
     sys.path.insert(0, str(ROOT / "tools"))
     import godot_template  # a sibling script, not a package
 
     lock = godot_template.read_lock()
-    if lock.get("key") != godot_template.key():
+    if godot_template.lock_state(lock)[0] is None:
         return None
     name = godot_template.output_name("android", "arm64")
     digest = lock.get("files", {}).get(name)

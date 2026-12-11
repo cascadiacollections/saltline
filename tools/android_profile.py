@@ -31,12 +31,15 @@ PACKAGE = "com.cascadiacollections.saltline.profile"
 def pinned_engine(directory: Path) -> Path:
     lock = templates.read_lock()
     name = templates.output_name("android", "arm64")
-    if lock.get("key") != templates.key() or name not in lock.get("files", {}):
+    if templates.lock_state(lock)[0] is None or name not in lock.get("files", {}):
         raise RuntimeError("no current pinned Android engine; publish and pin it first")
     engine = directory / name
     # Cache is useful for an offline device session, but is never trusted by name.
     if not engine.is_file() or templates.sha256(engine) != lock["files"][name]:
-        templates.fetch(directory, require=True)
+        # Not require=True: that is the release-tag rule, which also refuses a
+        # build recipe change since the pin. The check above already refused
+        # a lock CI would not ship.
+        templates.fetch(directory, require=False)
     if templates.sha256(engine) != lock["files"][name]:
         raise RuntimeError("cached engine does not match the release lock")
     return engine

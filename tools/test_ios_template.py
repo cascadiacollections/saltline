@@ -24,19 +24,27 @@ def tiny_zip(path: Path, payload: bytes) -> None:
 
 
 class LockAndProfileTests(unittest.TestCase):
-    def test_the_android_key_stays_put_when_ios_is_pinned(self):
+    def test_the_committed_lock_pins_the_current_engine(self):
+        # Everything here is read from the lock and the tool, so a Godot bump
+        # or a re-pin does not have to edit this test (docs/godot-templates.md,
+        # "Bumping Godot").
         lock = json.loads((ROOT / "tools" / "godot_templates.lock.json").read_text(encoding="utf-8"))
-        self.assertEqual(gt.key(), lock["key"])
-        self.assertEqual(lock["key"], "c381d799fc6864ef")
-        self.assertEqual(
-            lock["files"]["libgodot.android.template_release.arm64.so"],
-            "45fc761468406b9243665a14866a8652657495288478fde6e04c3c80ceaba702",
-        )
+        state, why = gt.lock_state(lock)
+        self.assertIsNotNone(state, why)
+        self.assertEqual(lock["godot"], gt.GODOT_TAG)
+        self.assertEqual(lock["commit"], gt.GODOT_COMMIT)
+        self.assertEqual(lock["inputs"], gt.engine_inputs())
+        self.assertRegex(lock["key"], r"^[0-9a-f]{16}$")
+        self.assertEqual(lock["release"], gt.release_tag(lock["key"]))
+        self.assertRegex(lock["files"][gt.output_name("android", "arm64")], r"^[0-9a-f]{64}$")
         self.assertEqual(lock["ios"]["archive"], "ios.zip")
         # Null between a lock change that clears the pin and the pin of the
-        # rebuilt zip (docs/godot-templates.md), else a sha256.
+        # rebuilt zip (docs/godot-templates.md), else a sha256 on a release of
+        # this Godot version.
         sha = lock["ios"]["sha256"]
         self.assertTrue(sha is None or (isinstance(sha, str) and len(sha) == 64), sha)
+        if sha:
+            self.assertTrue(lock["ios"]["release"].startswith(f"godot-templates-{gt.GODOT_VERSION}-"), lock["ios"])
         # iOS build helpers must stay out of the Android key.
         for name in ("build_ios", "prepare_ios", "repack_ios", "ios_profile"):
             self.assertNotIn(getattr(gt, name), gt.RECIPE)
@@ -130,7 +138,7 @@ class LockAndProfileTests(unittest.TestCase):
             got = json.loads(lock_path.read_text(encoding="utf-8"))
             self.assertEqual(got["key"], gt.key())
             self.assertEqual(got["files"][engine.name], gt.sha256(engine))
-            self.assertEqual(got["ios"], {"archive": "ios.zip", "sha256": None})
+            self.assertEqual(got["ios"], {"archive": "ios.zip", "release": None, "sha256": None})
 
     def test_the_release_preset_names_the_prepared_zip(self):
         preset = (ROOT / "export_presets.cfg").read_text(encoding="utf-8")
@@ -255,7 +263,7 @@ class PrepareTests(unittest.TestCase):
             self.prepare({"ios": {"sha256": "not-a-hash"}})
 
     def test_cli_dry_run_uses_an_installed_official_template(self):
-        templates = Path(self.tmp.name) / "share" / "godot" / "export_templates" / "4.7.2.stable"
+        templates = Path(self.tmp.name) / "share" / "godot" / "export_templates" / gt.template_release_dir()
         tiny_zip(templates / "ios.zip", b"installed-official")
         out = Path(self.tmp.name) / "cli-out"
         env = os.environ.copy()

@@ -88,12 +88,11 @@ regenerates the checksum/report from the restored binary. Build provenance and
 reviewed digest pins belong in the caller's publishing job.
 
 Salt Line's published template key additionally hashes this action, driver and
-publishing workflow (including caller flags and toolchain identity).
-The initial extraction changes that key: rebuild templates after merge and
-review `python3 tools/godot_template.py lock --release` before shipping the new
-engine. Lock schema, native artifact names, signing workflow and replay parity
-remain unchanged. Until the new lock is reviewed, ordinary exports use official
-templates; release tags require a current template lock.
+publishing workflow (including caller flags and toolchain identity), as its
+recipe half. A change here moves the key but not the engine inputs, so pull
+requests and `main` keep shipping the pinned engine; `main` publishes the new
+key and pushes a `godot-templates/pin-*` branch, and release tags require that
+re-pin (docs/godot-templates.md, "How CI uses it").
 
 Debug information is omitted rather than exported into separate symbol files.
 Detached symbols and additional platforms are follow-up work requiring native

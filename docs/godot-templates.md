@@ -111,7 +111,8 @@ When the game starts using an engine class or format it did not use before
    `true`). The profile is canonicalised before hashing, so formatting does
    not matter, but any real change gives a new key.
 4. `just godot-template` and `just android-release` to try it on a phone.
-5. Publish and pin the new build (below).
+5. Stage, publish and promote the new build ("Changing the engine", below).
+   Change the profile in a copy that `NEXT` names, not in place.
 
 A class the engine does not have stops the game at startup with
 `this Godot engine build lacks classes Salt Line uses: ...` in `adb logcat`,
@@ -126,6 +127,9 @@ applies fails the build. CI applies them to a fresh clone
 (`build-godot-template`'s `patches` input); `godot_template.py build`
 applies them to the cached source for the length of the build and takes
 them off again, so that tree is the tag before and after.
+
+A new or changed patch is staged like any other engine change ("Changing
+the engine"): `NEXT` names a copy of this directory with the change.
 
 Each patch says at its top what it does and why. There is one:
 
@@ -172,40 +176,71 @@ workflow allows 90).
 
 ## How CI uses it
 
-Building the engine on every pull request would add tens of minutes per
-platform, so it is built once per set of inputs and pinned:
+Building the engine on every pull request would add minutes per platform
+and could never be pinned (only `main` attests), so it is built once per
+set of inputs and pinned:
 
-1. **Key.** `godot_template.py key` hashes the Godot tag and commit, the
-   build profile, the published platforms' SCons flags, the pinned SCons
-   version, and the source of the script's build and packaging functions.
-   Any change to what would be built changes the key.
-2. **Build and publish.** `.github/workflows/godot-templates.yml` runs when
-   one of those inputs changes on `main`, or by hand. If no
-   `godot-templates-<version>-<key>` release exists yet, it builds Android
-   arm64 in a job with a read-only token. Only on `main`, a separate job (the
-   only one with write, OIDC and attestation permissions, and no build code)
-   attests the file's provenance and publishes it as that prerelease. It
-   refuses to publish when the `ATTEST` variable is `off`, since an
-   unattested build could never be pinned. A published key is never rebuilt
-   or overwritten by the workflow.
-3. **Try it, then pin it.** Before the lock pull request:
-   - `python3 tools/godot_template.py lock --release` downloads the published
-     file, runs `gh attestation verify` on it (signer
-     `cascadiacollections/saltline/.github/workflows/godot-templates.yml`,
-     source ref `refs/heads/main`), refuses it if that fails, and writes
-     `tools/godot_templates.lock.json` (the release and the file's sha256).
-   - `python3 tools/godot_template.py fetch` puts that very file in
+1. **Key.** `godot_template.py key` hashes two things:
+   - the **engine inputs** (`engine_inputs`): the Godot tag and commit, the
+     build profile, the patches, the published platforms' SCons flags and
+     the pinned SCons version;
+   - the **recipe** (`recipe_digest`): the source of the script's build and
+     packaging functions, the `build-godot-template` action and
+     `.github/workflows/godot-templates.yml`.
+
+   Any change to either changes the key. The two halves matter for what CI
+   may ship in between (step 4).
+2. **Tracks.** There is always the `current` track: the constants at the
+   top of `tools/godot_template.py` (`GODOT_VERSION`, `GODOT_COMMIT`), the
+   profile and `tools/godot_patches/`. When `NEXT` in that file is set, there
+   is also a `next` track: another Godot version, profile or patch directory,
+   staged so it can be built and attested on `main` while CI keeps shipping
+   `current` ("Changing the engine"). `godot_template.py plan android` lists
+   the tracks whose `godot-templates-<version>-<key>` release does not exist
+   yet; the workflow reads tag, commit, profile and patches from there, so
+   nothing about a version is written in the hashed workflow.
+3. **Build and publish.** `.github/workflows/godot-templates.yml` runs when
+   one of those inputs changes on `main`, or by hand. It builds each
+   unpublished track (Android arm64, about five minutes) in a job with a
+   read-only token. Only on `main`, a separate job (with write, OIDC and
+   attestation permissions, and no build code) attests each file's
+   provenance and publishes it as that prerelease. It refuses to publish
+   when the `ATTEST` variable is `off`, since an unattested build could
+   never be pinned. A published key is never rebuilt or overwritten. After
+   publishing it starts `godot-templates-ios`, and when the current track
+   was published, the `repin` job runs `lock --release` (below) on that
+   commit and pushes the result as a `godot-templates/pin-<release>` branch.
+   The job summary links the pull request to open from it; the run's own
+   token cannot open one that runs CI.
+4. **Pin it.** `python3 tools/godot_template.py lock --release` downloads
+   the current track's published file, runs `gh attestation verify` on it
+   (signer `cascadiacollections/saltline/.github/workflows/godot-templates.yml`,
+   source ref `refs/heads/main`), refuses it if that fails, and writes
+   `tools/godot_templates.lock.json`: the release, the file's sha256, the key
+   and the engine inputs it was built from. A pin branch from `repin` is the
+   same command. Before a pull request that changes the engine (not a
+   recipe-only re-pin):
+   - `python3 tools/godot_template.py fetch` puts the pinned file in
      `build/godot-templates/`; `just android-release` packages it, exports a
      release APK and installs it on the phone.
    - On the phone: play a run, a versus match, the map editor and a replay,
      with sound, and pause and resume the app.
-   - Then open the pull request with the lock file.
-4. **Use.** The `android` job in `ci.yml` runs `godot_template.py fetch`: it
-   downloads the pinned file and checks its sha256 against the lock, then
-   puts the engine into the official template it already installed and points
-   the Android preset at the result (in CI's throwaway checkout; the committed
-   presets never name a custom template).
-5. **Check the APK.** After export, `godot_template.py verify-android` reads
+5. **Use.** The `android` job in `ci.yml` runs `godot_template.py fetch`. It
+   ships the lock's engine when `lock_state` allows it:
+   - `exact`: the lock is for the current key.
+   - `recipe`: the key moved only because the recipe did, and the lock's
+     `inputs` equal the current engine inputs. The pinned engine was built,
+     attested and pinned from exactly this Godot source, profile and
+     patches, by the previous recipe. Pull requests and `main` keep shipping
+     it, with a warning that names the re-pin. A release tag
+     (`fetch --require`) does not: it needs the exact key, so pin the new
+     build before tagging.
+
+   It downloads the pinned file and checks its sha256 against the lock,
+   then puts the engine into the official template it already installed
+   and points the Android preset at the result (in CI's throwaway
+   checkout; the committed presets never name a custom template).
+6. **Check the APK.** After export, `godot_template.py verify-android` reads
    `lib/arm64-v8a/libgodot_android.so` back out of the APK that will be
    uploaded. It compares that library's GNU build-id with the build-id of
    the file `fetch` just checked against the lock, and it requires the
@@ -220,13 +255,13 @@ platform, so it is built once per set of inputs and pinned:
    (commit 761e291, 29 November 2026) carries that same id, so that export
    passes.
 
-When the lock does not match the current key (the profile changed and the new
-build is not pinned yet), `fetch` still warns and leaves the official
-template in place. Step 5 then fails the job, so a pull request or `main`
-does not ship that official engine quietly. A release tag still fails
-earlier, at `fetch --require`, including when the lock names no Android
-engine. When the lock does match, a download failure or a hash mismatch
-fails at `fetch`, before export.
+When the lock is for other engine inputs (the current track's profile,
+patches or Godot changed in place instead of through `NEXT`), `fetch` still
+warns and leaves the official template in place. Step 6 then fails the job,
+so a pull request or `main` does not ship that official engine quietly. A
+release tag fails earlier, at `fetch --require`, including when the lock
+names no Android engine or only a recipe changed. When the lock is usable, a
+download failure or a hash mismatch fails at `fetch`, before export.
 
 **Off switch.** Setting the repository variable `STRIPPED_ENGINE` to `off`
 (Settings > Secrets and variables > Actions > Variables) makes the `android`
@@ -235,9 +270,9 @@ warning in every run, and skips the post-export check. Use it if the
 stripped engine turns out to break something on players' phones and a fixed
 build is not ready.
 
-The SBOM lists the stripped engine, with its hash, exactly when the lock
-matches and the switch is not off, which is exactly when the Android job
-uses it.
+The SBOM lists the stripped engine, with its hash, exactly when
+`lock_state` allows the lock and the switch is not off, which is exactly
+when the Android job uses it.
 
 The lock file is what decides what ships. The release can be deleted or
 replaced by anyone with write access, but a replaced file does not match the
@@ -247,27 +282,76 @@ repository (Settings > General > Releases) would also stop a published
 release in the repository, including `dev`, which the CI deletes and
 recreates on each push to `main`, so check that flow still works first.
 
-## Bumping Godot
+## Changing the engine
+
+A Godot bump, a profile change or a patch is done in two pull requests, and
+each is green before it merges:
+
+1. **Stage** (pull request 1). Set `NEXT` in `tools/godot_template.py` to a
+   `Track` named `next` (the comment above `NEXT` shows the fields), and
+   put what it changes in new files: `tools/godot_build_profile.next.json`
+   for a profile, a copy of `tools/godot_patches/` (with `ios/`) for
+   patches. The current track and the lock are untouched, so CI ships
+   exactly what it shipped before. Anything that works on both engines
+   (an `ios_profile()` change that is a no-op on the current profile, say)
+   can land here too. To try the next engine before merging, run the
+   `godot-templates` workflow by hand on the branch (it builds, never
+   publishes) and `just godot-template` locally; `godot_template.py build
+   android --track next` and `build-ios --track next` build that track.
+2. **Publish** (automatic). On `main`, `godot-templates` builds, attests
+   and publishes `godot-templates-<next version>-<next key>`, then starts
+   `godot-templates-ios`, which uploads the next `ios.zip` onto it.
+   `python3 tools/godot_template.py key --track next` prints the key to
+   look for.
+3. **Try it on devices.** `gh release download` the next release, or build
+   it locally, and run the device checks for the change.
+4. **Promote** (pull request 2). Move the next track into the current one:
+   `GODOT_VERSION`, `GODOT_COMMIT` and `TEMPLATES_SHA512` take `NEXT`'s
+   values, the next profile or patch directory replaces the shared one
+   (`git mv`), and `NEXT = None`. Do not change the recipe in the same pull
+   request (this file's build functions, the action, the workflow): the key
+   must stay the one the build was published under. Then run
+   `python3 tools/godot_template.py lock --release`. It pins the published
+   Android engine and its `ios.zip` after checking both attestations; when
+   the Godot version moves and the release has no `ios.zip` yet it refuses
+   (wait for `godot-templates-ios`, or pass `--no-ios` to leave iOS
+   unpinned). In the same pull request, everything else that names the
+   version moves too: `GODOT_VERSION` in `ci.yml` and
+   `engine-validation.yml` (`key` fails while `ci.yml` disagrees, and
+   `test_ci_gate` checks it), the template action inputs in
+   `engine-validation.yml`, `project.godot`, F-Droid metadata and the docs.
+   The tests read versions and hashes from the lock and the tool, so they
+   need no edit. The `android` job exports on the promoted engine, so its
+   stripped-engine check runs on real evidence before merge.
+
+A **recipe change** (a bumped action pin in the workflow or the action, an
+edit to a build function) needs no staging: it moves the key but not the
+engine inputs, so its pull request and `main` keep shipping the pinned
+engine (`lock_state` "recipe"). `main` then publishes the new key, and the
+`repin` job pushes `godot-templates/pin-<release>`; open the pull request
+from it before the next release tag.
+
+Changing the current track in place still works, the old way: `main` then
+fails the post-export check until a lock pull request lands. Set
+`STRIPPED_ENGINE=off` if `main` must keep publishing dev APKs in between,
+and do not tag a release until the lock matches.
+
+### Bumping Godot
 
 A preview such as 4.8-beta3 is not a bump. The shipping pin stays 4.7.2.
 The opt-in trial is `docs/godot-4.8-trial.md`.
 
-1. Change `GODOT_VERSION` in `.github/workflows/ci.yml` and in
-   `tools/godot_template.py`, and set `GODOT_COMMIT` to the commit the new
-   `-stable` tag points at (`git ls-remote https://github.com/godotengine/godot
-   refs/tags/<version>-stable`). `key` fails while the two versions disagree.
+1. Stage the new version as `NEXT` (above): `version`, `commit` (the commit
+   the new `-stable` tag points at: `git ls-remote
+   https://github.com/godotengine/godot refs/tags/<version>-stable`), and
+   `templates_sha512` (of `Godot_v<version>-stable_export_templates.tpz`).
 2. New modules default to enabled; check the new version's `modules/` list
-   and `SConstruct` options for anything worth adding to the profile. `build`
-   refuses profile options the new source does not know (a renamed one would
-   otherwise be ignored without a word), but cannot catch an option the new
-   SConstruct reads before applying the profile (see `deprecated` above).
-3. Build and test locally (`just godot-template`, `just android-release`),
-   then merge; the workflow publishes the build for the new key, and a
-   follow-up pull request pins it. Until that pull request lands, the
-   Android job fails the post-export check, because the APK is still the
-   official template. Set `STRIPPED_ENGINE=off` if `main` must keep
-   publishing dev APKs in between, and do not tag a release until the lock
-   matches.
+   and `SConstruct` options for anything worth adding to the next profile.
+   `build` refuses profile options the new source does not know (a renamed
+   one would otherwise be ignored without a word), but cannot catch an
+   option the new SConstruct reads before applying the profile (see
+   `deprecated` above).
+3. Merge, let `main` publish it, try it on devices, then promote it.
 
 ## Automated engine comparison
 
@@ -387,11 +471,16 @@ Android key.
 
 `.github/workflows/godot-templates-ios.yml` does the same build on
 `macos-latest` and, on `main`, uploads `ios.zip` onto the existing Android
-template release. It does not run on pull requests, and it does not replace
-an `ios.zip` once `ios.sha256` is set. Pin the upload with
+template release of each track (`godot_template.py plan ios`). It does not
+run on pull requests. For the current track it builds only while
+`ios.sha256` is null, so a pinned `ios.zip` is never replaced; for a staged
+next track it builds whenever it runs, so promotion pins the zip from the
+latest iOS patches. `godot-templates` starts it after publishing a release,
+since the upload needs the release to exist. Pin the current upload with
 `python3 tools/godot_template.py lock --release` (it checks the iOS
-workflow's attestation) and open a pull request with the lock file. The
-lock format matches racer: `ios.archive` is `ios.zip` and `ios.sha256` is
+workflow's attestation) and open a pull request with the lock file. In the
+lock, `ios.archive` is `ios.zip`, `ios.release` is the release that holds
+it (an Android re-pin for a recipe change keeps it), and `ios.sha256` is
 the hex digest or null.
 
 ## Not covered yet
