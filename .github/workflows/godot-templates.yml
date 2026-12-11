@@ -25,6 +25,9 @@ on:
       - tools/godot_build_profile*.json
       - tools/godot_patches*/**
       - tools/godot_template.py
+      # Not a build input. A lock change can leave main pinned to a key
+      # that is already published (needs_repin), which plan then re-pins.
+      - tools/godot_templates.lock.json
       - .github/workflows/godot-templates.yml
       - .github/actions/build-godot-template/**
       - '!**/*.md'
@@ -50,6 +53,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       any: ${{ steps.plan.outputs.any }}
       current: ${{ steps.plan.outputs.current }}
+      repin: ${{ steps.plan.outputs.repin }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,7 +92,7 @@ jobs:
           patches: ${{ matrix.patches }}
           platform: android
           arch: arm64
-          flags: '["swappy=no"]'
+          flags: ${{ matrix.flags }}
           toolchain-id: godot-${{ matrix.version }}-default-ndk
           cache: 'false'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -98,11 +102,13 @@ jobs:
           if-no-files-found: error
 
   # Only main publishes: `lock --release` trusts a build only if its
-  # attestation names this workflow on refs/heads/main.
+  # attestation names this workflow on refs/heads/main. Each track publishes
+  # on its own: one that failed to build has no artifact, so its leg fails
+  # and the other track still publishes.
   publish:
     name: publish (${{ matrix.track }} ${{ matrix.version }})
     needs: [plan, build]
-    if: needs.plan.outputs.any == 'true' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.plan.outputs.any == 'true' && needs.build.result != 'skipped' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -163,8 +169,8 @@ jobs:
   # run after it. Dispatching is allowed for the run's own token.
   ios:
     name: start godot-templates-ios
-    needs: publish
-    if: needs.publish.result == 'success'
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.plan.outputs.any == 'true' && needs.publish.result != 'skipped' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -176,16 +182,21 @@ jobs:
         run: gh workflow run godot-templates-ios.yml --repo "$GITHUB_REPOSITORY" --ref main
 
   # The current track's key moved (a recipe change, such as a bumped action
-  # pin, or an input change that skipped staging). Pin the build just
-  # published, through the same attestation check a person would run, and
-  # push it as a branch: the pull request from it is green before merge, and
-  # main keeps shipping the old pin in between (lock_state, "recipe"). The run's
-  # token cannot open a pull request that runs CI, so a person opens it from
-  # the link in the summary. Nothing here writes to main.
+  # pin, or an input change that skipped staging), or main's lock is for an
+  # older key whose successor is already published (a promotion locked
+  # before a recipe change landed). Pin the current key's build, through the
+  # same attestation check a person would run, and push it as a branch: the
+  # pull request from it is green before merge, and main keeps shipping the
+  # old pin in between (lock_state, "recipe"). The run's token cannot open a
+  # pull request that runs CI, so a person opens it from the link in the
+  # summary. Nothing here writes to main.
   repin:
     name: re-pin the current track
     needs: [plan, publish]
-    if: needs.plan.outputs.current == 'true' && needs.publish.result == 'success'
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.plan.outputs.repin == 'true' ||
+       (needs.plan.outputs.current == 'true' && needs.publish.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -210,12 +221,17 @@ jobs:
           fi
           release=$(python3 -c 'import json; print(json.load(open("tools/godot_templates.lock.json"))["release"])')
           branch="godot-templates/pin-$release"
+          url="https://github.com/${GITHUB_REPOSITORY}/compare/main...$branch?expand=1"
+          # A re-run, or a later lock push, finds the branch already there.
+          if git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "refs/heads/$branch" >/dev/null 2>&1; then
+            echo "::notice::$branch already exists; open the pull request: $url"
+            exit 0
+          fi
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -q -m "Pin $release" -m "Written by the godot-templates workflow at ${GITHUB_SHA::7} with \`godot_template.py lock --release\`." \
               -- tools/godot_templates.lock.json
           git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$branch"
-          url="https://github.com/${GITHUB_REPOSITORY}/compare/main...$branch?expand=1"
           echo "::notice::pushed $branch; open the pull request: $url"
           {
             echo "### Re-pin $release"

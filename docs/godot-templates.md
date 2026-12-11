@@ -218,8 +218,9 @@ set of inputs and pinned:
    source ref `refs/heads/main`), refuses it if that fails, and writes
    `tools/godot_templates.lock.json`: the release, the file's sha256, the key
    and the engine inputs it was built from. A pin branch from `repin` is the
-   same command. Before a pull request that changes the engine (not a
-   recipe-only re-pin):
+   same command. `repin` also runs when a lock change leaves `main` pinned
+   to an older key whose successor is already published (a promotion locked
+   before a recipe change landed). To try a pinned engine on the phone:
    - `python3 tools/godot_template.py fetch` puts the pinned file in
      `build/godot-templates/`; `just android-release` packages it, exports a
      release APK and installs it on the phone.
@@ -290,22 +291,26 @@ each is green before it merges:
 1. **Stage** (pull request 1). Set `NEXT` in `tools/godot_template.py` to a
    `Track` named `next` (the comment above `NEXT` shows the fields), and
    put what it changes in new files: `tools/godot_build_profile.next.json`
-   for a profile, a copy of `tools/godot_patches/` (with `ios/`) for
-   patches. The current track and the lock are untouched, so CI ships
-   exactly what it shipped before. Anything that works on both engines
-   (an `ios_profile()` change that is a no-op on the current profile, say)
-   can land here too. To try the next engine before merging, run the
-   `godot-templates` workflow by hand on the branch (it builds, never
-   publishes) and `just godot-template` locally; `godot_template.py build
-   android --track next` and `build-ios --track next` build that track.
+   for a profile, `tools/godot_patches.next/` (a copy of
+   `tools/godot_patches/`, with `ios/`) for patches; the workflows watch
+   both names. The current track and the lock are untouched, so CI ships
+   exactly what it shipped before. Anything that works on both engines (an
+   `ios_profile()` change that is a no-op on the current profile, say) can
+   land here too.
+
+   CI on this pull request does not build the next engine; a mistake in
+   `NEXT` shows up on `main`. Before merging, check it locally:
+   `python3 tools/godot_template.py key --track next` and `plan android`
+   (both list it), and `build android --track next` (or run the
+   `godot-templates` workflow by hand on the branch: it builds every
+   unpublished track and never publishes).
 2. **Publish** (automatic). On `main`, `godot-templates` builds, attests
    and publishes `godot-templates-<next version>-<next key>`, then starts
-   `godot-templates-ios`, which uploads the next `ios.zip` onto it.
-   `python3 tools/godot_template.py key --track next` prints the key to
-   look for.
-3. **Try it on devices.** `gh release download` the next release, or build
-   it locally, and run the device checks for the change.
-4. **Promote** (pull request 2). Move the next track into the current one:
+   `godot-templates-ios`, which uploads the next `ios.zip` onto it. Nothing
+   rebuilds that `ios.zip` once it is there; after an iOS-only change (an
+   `ios/` patch), run `godot-templates-ios` by hand on `main` with
+   `rebuild_next`, before the promotion pins it, never after.
+3. **Promote** (pull request 2). Move the next track into the current one:
    `GODOT_VERSION`, `GODOT_COMMIT` and `TEMPLATES_SHA512` take `NEXT`'s
    values, the next profile or patch directory replaces the shared one
    (`git mv`), and `NEXT = None`. Do not change the recipe in the same pull
@@ -319,17 +324,30 @@ each is green before it merges:
    version moves too: `GODOT_VERSION` in `ci.yml` and
    `engine-validation.yml` (`key` fails while `ci.yml` disagrees, and
    `test_ci_gate` checks it), the template action inputs in
-   `engine-validation.yml`, `project.godot`, F-Droid metadata and the docs.
-   The tests read versions and hashes from the lock and the tool, so they
-   need no edit. The `android` job exports on the promoted engine, so its
-   stripped-engine check runs on real evidence before merge.
+   `engine-validation.yml`, `project.godot`, F-Droid metadata, the docs,
+   and any trial workflow for that version. The tests read versions and
+   hashes from the lock and the tool, so they need no edit.
+
+   The `android` job exports on the promoted engine, so its stripped-engine
+   check runs on real evidence before merge, and its `dist-android`
+   artifact is the APK to try on devices before merging (the device
+   checks for the change).
+
+   If a recipe change lands on `main` between the two pull requests, both
+   tracks get new keys and are published again. Rebase pull request 2 and
+   run `lock --release` again; if it merged with the older key, it is
+   green (`lock_state` "recipe") and the lock push makes `repin` push a
+   branch for the new key.
 
 A **recipe change** (a bumped action pin in the workflow or the action, an
 edit to a build function) needs no staging: it moves the key but not the
 engine inputs, so its pull request and `main` keep shipping the pinned
 engine (`lock_state` "recipe"). `main` then publishes the new key, and the
 `repin` job pushes `godot-templates/pin-<release>`; open the pull request
-from it before the next release tag.
+from it before the next release tag. The flags the build action adds
+(`build.py`'s `COMMON`) and the workflow's `flags` come from the engine
+inputs (`COMMON_FLAGS`, `PLATFORM_FLAGS`; a test holds them equal), so a
+change to how the engine is compiled is an engine change, not a recipe one.
 
 Changing the current track in place still works, the old way: `main` then
 fails the post-export check until a lock pull request lands. Set
@@ -341,10 +359,12 @@ and do not tag a release until the lock matches.
 A preview such as 4.8-beta3 is not a bump. The shipping pin stays 4.7.2.
 The opt-in trial is `docs/godot-4.8-trial.md`.
 
-1. Stage the new version as `NEXT` (above): `version`, `commit` (the commit
-   the new `-stable` tag points at: `git ls-remote
-   https://github.com/godotengine/godot refs/tags/<version>-stable`), and
-   `templates_sha512` (of `Godot_v<version>-stable_export_templates.tpz`).
+1. Stage the new version as `NEXT` (above): `version` as the tag spells it
+   (`4.8` for `4.8-stable`), `commit` (the commit the tag points at: `git
+   ls-remote https://github.com/godotengine/godot 'refs/tags/<version>-stable*'`;
+   take the `^{}` line if the tag is annotated), and `templates_sha512` (of
+   `Godot_v<version>-stable_export_templates.tpz`, from the release's
+   `SHA512-SUMS.txt`).
 2. New modules default to enabled; check the new version's `modules/` list
    and `SConstruct` options for anything worth adding to the next profile.
    `build` refuses profile options the new source does not know (a renamed

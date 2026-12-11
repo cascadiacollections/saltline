@@ -8,9 +8,10 @@ name: godot-templates-ios
 #
 # Current track: built while ios.sha256 is null (a published ios.sha256 is
 # never replaced; clear it in a reviewed lock change before building a new
-# one). Next track: built whenever this runs, so the zip a promotion pins is
-# from the latest iOS inputs. A track whose Android release does not exist
-# yet is skipped: godot-templates starts this workflow after publishing it.
+# one). Next track: built while its release has no ios.zip; a hand run with
+# `rebuild_next` replaces it after an iOS-only change (before the promotion
+# pins it). A track whose Android release does not exist yet is skipped:
+# godot-templates starts this workflow after publishing it.
 #
 # It does not run on pull requests. A hand run on another branch builds an
 # artifact and does not publish; `all` also builds tracks that need nothing.
@@ -19,6 +20,10 @@ on:
     inputs:
       all:
         description: Build every track, even ones that need no upload (nothing extra is published)
+        type: boolean
+        default: false
+      rebuild_next:
+        description: Rebuild and replace the staged next track's ios.zip (before its promotion pins it)
         type: boolean
         default: false
   push:
@@ -57,10 +62,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ALL: ${{ inputs.all && '--all' || '' }}
+          REBUILD: ${{ inputs.rebuild_next && '--rebuild-next' || '' }}
         run: |
           set -eu
-          # shellcheck disable=SC2086 # ALL is empty or one flag
-          python3 tools/godot_template.py plan ios $ALL --github-output "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2086 # each is empty or one flag
+          python3 tools/godot_template.py plan ios $ALL $REBUILD --github-output "$GITHUB_OUTPUT"
 
   build:
     name: build ios (${{ matrix.track }} ${{ matrix.version }})

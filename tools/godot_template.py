@@ -13,9 +13,10 @@ Standard library only and Python 3.9+, like release_version.py.
         godot-templates-<version>-<key>. --track next is the engine NEXT
         stages (docs/godot-templates.md, "Changing the engine").
 
-    godot_template.py plan {android,ios} [--all] [--github-output FILE]
+    godot_template.py plan {android,ios} [--all] [--rebuild-next] [--github-output FILE]
         What the godot-templates(-ios) workflow builds and publishes, one
         entry per track, as JSON (and as step outputs for the workflow).
+
 
     godot_template.py build {android,linux} [--track T] [--arch A] [--src DIR] [--out DIR] [-j N]
         Fetch the pinned Godot source (a shallow clone of the tag, checked
@@ -24,7 +25,7 @@ Standard library only and Python 3.9+, like release_version.py.
         (`uvx --from scons==SCONS_VERSION scons`); Android also needs
         ANDROID_HOME with the NDK Godot asks for (Godot installs it with
         sdkmanager when missing). An Android build took 3 minutes on 16
-        cores; expect tens of minutes on a 4-core CI runner (not measured).
+        cores and about 5 on a CI runner.
 
     godot_template.py fetch [--out DIR] [--require]
         Download the build tools/godot_templates.lock.json names (gh CLI) and
@@ -144,7 +145,7 @@ class Track:
     `current` is the engine CI ships (the constants above, read at call
     time). `NEXT`, when set, is the staged one: the workflows build, attest
     and publish it on main, CI keeps shipping `current`, and a later pull
-    request promotes it (docs/godot-templates.md, "Bumping Godot"). The key
+    request promotes it (docs/godot-templates.md, "Changing the engine"). The key
     hashes what a track builds, never its name or file paths, so the
     promoted engine keeps the key it was published under.
     """
@@ -175,7 +176,7 @@ def current_track() -> Track:
 #       version="4.8",
 #       commit="<the commit refs/tags/4.8-stable points at>",
 #       profile=ROOT / "tools" / "godot_build_profile.next.json",
-#       patches=PATCHES,  # or a directory of the next engine's own patches
+#       patches=PATCHES,  # or ROOT / "tools" / "godot_patches.next" (with ios/)
 #       templates_sha512="<sha512 of Godot_v4.8-stable_export_templates.tpz>",
 #   )
 NEXT: Track | None = None
@@ -621,7 +622,7 @@ def lock_state(lock: dict) -> tuple[str | None, str]:
     return None, (
         f"tools/godot_templates.lock.json is for key {lock.get('key')}, the build inputs are {k} "
         "(run the godot-templates workflow, then `godot_template.py lock --release`; to change the "
-        "engine without a red main, stage it as NEXT: docs/godot-templates.md, 'Bumping Godot')"
+        "engine without a red main, stage it as NEXT: docs/godot-templates.md, 'Changing the engine')"
     )
 
 
@@ -737,6 +738,9 @@ def fetch(out: Path, require: bool) -> None:
             # A release ships exactly what the current recipe publishes.
             fail(why)
         warn(why)
+    if lock.get("release") != release_tag(lock["key"]):
+        fail(f"tools/godot_templates.lock.json names release {lock.get('release')}, "
+             f"not {release_tag(lock['key'])} for its key; write it with `lock --release`")
     engine = output_name("android", DEFAULT_ARCH["android"])
     if require and engine not in lock.get("files", {}):
         fail(f"tools/godot_templates.lock.json pins no {engine}")
@@ -757,16 +761,27 @@ def fetch(out: Path, require: bool) -> None:
             print(f"{out / n}  sha256 {digest}  (matches the lock)")
 
 
-def write_plan(entries: list[dict], github_output: Path | None) -> None:
+def needs_repin(assets: Callable[[str], list[str] | None] | None = None) -> bool:
+    """True when the lock is not for the current key but that key's release
+    is already published: a promotion or re-pin locked before a recipe
+    change landed, which no publish will re-pin."""
+    if lock_state(read_lock())[0] == "exact":
+        return False
+    return (assets or release_assets)(release_tag(key())) is not None
+
+
+def write_plan(entries: list[dict], github_output: Path | None, repin: bool = False) -> None:
     """Print the plan; with --github-output also write the workflow outputs:
     ``matrix`` and ``any`` (what to build), ``publish`` and ``publish_any``
-    (what to publish), and ``current`` (whether the current track's key is
-    among them, which the re-pin job waits for)."""
+    (what to publish), ``current`` (whether the current track's key is
+    among them, which the re-pin job waits for) and ``repin`` (re-pin
+    without a publish: `needs_repin`)."""
     publish = [e for e in entries if e["publish"]]
     print(json.dumps(entries, indent=2))
     if github_output is None:
         return
     with github_output.open("a", encoding="utf-8") as out:
+        out.write(f"repin={'true' if repin else 'false'}\n")
         out.write(f"matrix={json.dumps({'include': entries})}\n")
         out.write(f"any={'true' if entries else 'false'}\n")
         out.write(f"publish={json.dumps({'include': publish})}\n")
@@ -779,19 +794,24 @@ def release_assets(tag: str) -> list[str] | None:
     cmd = ["gh", "release", "view", tag, "--repo", REPO, "--json", "assets"]
     got = subprocess.run(cmd, check=False, capture_output=True, text=True)
     if got.returncode != 0:
-        return None
+        if "release not found" in got.stderr.lower():
+            return None
+        # Anything else (rate limit, network) must not look unpublished and
+        # start a build whose publish would then collide.
+        fail(f"`{' '.join(cmd)}` failed: {got.stderr.strip()}")
     return [a["name"] for a in json.loads(got.stdout).get("assets", [])]
 
 
-def plan(kind: str, build_all: bool = False,
+def plan(kind: str, build_all: bool = False, rebuild_next: bool = False,
          assets: Callable[[str], list[str] | None] | None = None) -> list[dict]:
     """What a godot-templates workflow should build, one entry per track.
 
     android: every track whose release does not exist yet (a published key
     is never rebuilt). ios: every track whose Android release exists, when
-    the current track's ios.sha256 is unpinned (as before) or, for next,
-    whenever the workflow runs; ``build_all`` builds the rest without
-    publishing them. Each entry says whether to ``publish``.
+    the current track's ios.sha256 is unpinned, or the next release has no
+    ios.zip yet (``rebuild_next`` replaces it, after an iOS-only change);
+    ``build_all`` builds the rest without publishing them. Each entry says
+    whether to ``publish``.
     """
     assets = assets or release_assets
     lock = read_lock()
@@ -802,6 +822,9 @@ def plan(kind: str, build_all: bool = False,
         entry = {
             "track": t.name, "version": t.version, "tag": t.tag, "commit": t.commit,
             "profile": show(t.profile), "patches": show(t.patches), "key": k, "release": rel,
+            # What the build action adds to its own release flags (build.py
+            # COMMON, which test_godot_template holds equal to COMMON_FLAGS).
+            "flags": json.dumps([f for f in PLATFORM_FLAGS["android"] if not f.startswith("platform=")]),
         }
         have = assets(rel)
         if kind == "android":
@@ -814,7 +837,10 @@ def plan(kind: str, build_all: bool = False,
             print(f"{t.name}: {rel} is not published yet; godot-templates runs this workflow "
                   "again once it is", file=sys.stderr)
             continue
-        needed = ios_pinned_sha(lock) is None if t.name == "current" else True
+        if t.name == "current":
+            needed = ios_pinned_sha(lock) is None
+        else:
+            needed = rebuild_next or IOS_ZIP not in have
         if needed or build_all:
             entries.append({**entry, "publish": needed})
     return entries
@@ -1437,6 +1463,7 @@ def main() -> None:
     pl = sub.add_parser("plan")
     pl.add_argument("kind", choices=("android", "ios"))
     pl.add_argument("--all", action="store_true")
+    pl.add_argument("--rebuild-next", action="store_true")
     pl.add_argument("--github-output", type=Path)
     a = sub.add_parser("prepare-android")
     a.add_argument("--debug", action="store_true")
@@ -1485,7 +1512,8 @@ def main() -> None:
     if args.cmd == "key":
         print(key(track_named(args.track)))
     elif args.cmd == "plan":
-        write_plan(plan(args.kind, args.all), args.github_output)
+        write_plan(plan(args.kind, args.all, args.rebuild_next), args.github_output,
+                   repin=args.kind == "android" and needs_repin())
     elif args.cmd == "prepare-android":
         prepare_android(args.debug)
     elif args.cmd == "build":

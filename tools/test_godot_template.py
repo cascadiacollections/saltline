@@ -444,6 +444,12 @@ class Fetch(TrackFixture):
             self.fetch(require=True)
         self.assertEqual(raised.exception.code, 1)
 
+    def test_a_lock_naming_another_release_is_refused(self) -> None:
+        self.write_lock(files={ENGINE: hashlib_sha256(self.payload)}, release="godot-templates-elsewhere")
+        with self.assertRaises(SystemExit) as raised:
+            self.fetch(require=False)
+        self.assertEqual(raised.exception.code, 1)
+
     def test_a_drifted_lock_still_checks_the_hash(self) -> None:
         self.recipe.write_text("on: push  # changed\n")
         self.payload = b"something else"
@@ -465,9 +471,9 @@ class Plan(TrackFixture):
         self.addCleanup(nxt.stop)
         self.published: dict[str, list[str]] = {}
 
-    def plan(self, kind: str, build_all: bool = False) -> list[dict]:
+    def plan(self, kind: str, build_all: bool = False, rebuild_next: bool = False) -> list[dict]:
         with contextlib.redirect_stderr(io.StringIO()):
-            return gt.plan(kind, build_all, assets=self.published.get)
+            return gt.plan(kind, build_all, rebuild_next, assets=self.published.get)
 
     def test_android_builds_every_unpublished_track(self) -> None:
         self.write_lock()
@@ -488,6 +494,43 @@ class Plan(TrackFixture):
         (entry,) = self.plan("ios")
         self.assertEqual((entry["track"], entry["publish"]), ("next", True))
 
+    def test_a_published_next_ios_zip_is_not_rebuilt_unless_asked(self) -> None:
+        # A promotion may already pin it; a rebuild is not byte-identical.
+        self.write_lock(ios={"archive": "ios.zip", "release": "r", "sha256": "b" * 64})
+        self.published[gt.release_tag(gt.key())] = [ENGINE, "ios.zip"]
+        nxt = gt.tracks()[1]
+        self.published[gt.release_tag(gt.key(nxt), nxt)] = [ENGINE, "ios.zip"]
+        self.assertEqual(self.plan("ios"), [])
+        (entry,) = self.plan("ios", rebuild_next=True)
+        self.assertEqual((entry["track"], entry["publish"]), ("next", True))
+
+    def test_the_build_flags_come_from_the_engine_inputs(self) -> None:
+        self.write_lock()
+        flags = [json.loads(e["flags"]) for e in self.plan("android")]
+        self.assertEqual(flags, [["swappy=no"], ["swappy=no"]])
+        # The action adds its own release flags; they must be the ones
+        # engine_inputs hashes, or a change to them would pass as recipe.
+        build = (ROOT / ".github" / "actions" / "build-godot-template" / "build.py").read_text(encoding="utf-8")
+        self.assertIn(f"COMMON = {json.dumps(gt.COMMON_FLAGS)}", build)
+
+    def test_a_lock_behind_an_already_published_key_is_re_pinned(self) -> None:
+        self.write_lock()
+        self.assertFalse(gt.needs_repin(self.published.get))
+        self.write_lock(key="0" * 16, release=gt.release_tag("0" * 16))
+        self.assertFalse(gt.needs_repin(self.published.get))  # not published yet: publish re-pins
+        self.published[gt.release_tag(gt.key())] = [ENGINE]
+        self.assertTrue(gt.needs_repin(self.published.get))
+
+    def test_only_a_missing_release_counts_as_unpublished(self) -> None:
+        def gh(stderr: str):
+            return mock.patch.object(gt.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 1, stdout="", stderr=stderr))
+        with gh("release not found\n"):
+            self.assertIsNone(gt.release_assets("x"))
+        with gh("HTTP 502: Bad Gateway\n"), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit):
+            gt.release_assets("x")
+
     def test_ios_builds_current_only_while_unpinned(self) -> None:
         self.write_lock()  # ios.sha256 null
         self.published[gt.release_tag(gt.key())] = [ENGINE]
@@ -503,6 +546,7 @@ class Plan(TrackFixture):
         with contextlib.redirect_stdout(io.StringIO()):
             gt.write_plan(self.plan("android"), out)
         lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
+        self.assertEqual(lines["repin"], "false")
         self.assertEqual(lines["any"], "true")
         self.assertEqual(lines["current"], "true")
         self.assertEqual([e["track"] for e in json.loads(lines["matrix"])["include"]], ["current", "next"])
