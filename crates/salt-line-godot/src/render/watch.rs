@@ -50,7 +50,40 @@
 //! replay draws no aim controls of its own, and no prompts.
 
 use super::*;
+use crate::app::KEPT_FOR_NOW;
 use crate::input::Wb;
+
+/// The bar's state line at a replay's end. A file never written
+/// ([`crate::history::History::read_only`]) keeps a star only until the
+/// game closes, and the words say so.
+fn end_state(starred: bool, read_only: bool) -> &'static str {
+    match (starred, read_only) {
+        (true, false) => "END OF REPLAY  -  STARRED",
+        (true, true) => "END OF REPLAY  -  STARRED UNTIL THE GAME CLOSES",
+        (false, _) => "END OF REPLAY",
+    }
+}
+
+/// What STAR does, in the key hints at a replay's end.
+fn star_hint(starred: bool, read_only: bool) -> &'static str {
+    if starred {
+        "TAKE STAR OFF"
+    } else if read_only {
+        "STAR UNTIL THE GAME CLOSES"
+    } else {
+        "STAR - NEVER LOSE IT"
+    }
+}
+
+/// KEEP's line under a pasted replay, before and after it is kept.
+fn keep_hint(kept: bool, read_only: bool) -> &'static str {
+    match (kept, read_only) {
+        (true, false) => "KEPT - IN YOUR REPLAYS",
+        (true, true) => KEPT_FOR_NOW,
+        (false, false) => "K  KEEP - ADD TO YOUR REPLAYS",
+        (false, true) => "K  KEEP UNTIL THE GAME CLOSES",
+    }
+}
 
 /// The watch bar's buttons: as tall as the aim buttons.
 const BAR_H: i32 = 18;
@@ -280,6 +313,7 @@ impl Painter<'_> {
         let refused = w.star_refused;
         let (pasted, notice) = (w.pasted, w.notice);
         let kept = self.g.watched_kept();
+        let read_only = self.g.history.file.read_only();
         let pal = self.pal;
         // The secondary tone: `SKY_LO`, but `ROCK` over a duel, where
         // `SKY_LO` is the right player's colour (DESIGN §11.4).
@@ -390,10 +424,8 @@ impl Painter<'_> {
             why.note()
         } else if let Some(notice) = notice {
             notice.to_string()
-        } else if ended && starred {
-            "END OF REPLAY  -  STARRED".to_string()
         } else if ended {
-            "END OF REPLAY".to_string()
+            end_state(starred, read_only).to_string()
         } else if paused {
             "REPLAY  PAUSED".to_string()
         } else {
@@ -416,11 +448,7 @@ impl Painter<'_> {
                     format!(
                         "{}  {}   {}  COPY CODE",
                         label(Action::Star),
-                        if starred {
-                            "TAKE STAR OFF"
-                        } else {
-                            "STAR - NEVER LOSE IT"
-                        },
+                        star_hint(starred, read_only),
                         label(Action::Copy)
                     )
                 } else if ended {
@@ -437,12 +465,7 @@ impl Painter<'_> {
         ];
         if pasted {
             // `K` is a key, like the editor's: not bindable.
-            let keep = if kept {
-                "KEPT - IN YOUR REPLAYS"
-            } else {
-                "K  KEEP - ADD TO YOUR REPLAYS"
-            };
-            lines.push((keep.to_string(), dim));
+            lines.push((keep_hint(kept, read_only).to_string(), dim));
         }
         let pw = lines
             .iter()
@@ -467,6 +490,47 @@ mod tests {
     use crate::input::{Event, Intents, Key};
     use crate::opponent::Level;
     use crate::save_format::Save;
+
+    /// Nothing at a replay's end promises a star or a kept replay lasts
+    /// when the history file is never written; the words a written file
+    /// shows are unchanged.
+    #[test]
+    fn a_read_only_history_promises_only_this_session() {
+        for starred in [false, true] {
+            for kept in [false, true] {
+                for text in [
+                    end_state(starred, true),
+                    star_hint(starred, true),
+                    keep_hint(kept, true),
+                ] {
+                    assert!(
+                        !text.contains("NEVER LOSE")
+                            && !text.contains("IN YOUR REPLAYS")
+                            && !text.contains("ADD TO YOUR REPLAYS")
+                            && text != "END OF REPLAY  -  STARRED",
+                        "{text:?} promises a lasting save"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            end_state(true, true),
+            "END OF REPLAY  -  STARRED UNTIL THE GAME CLOSES"
+        );
+        assert_eq!(star_hint(false, true), "STAR UNTIL THE GAME CLOSES");
+        assert_eq!(keep_hint(true, true), KEPT_FOR_NOW);
+        assert_eq!(end_state(true, false), "END OF REPLAY  -  STARRED");
+        assert_eq!(end_state(false, false), "END OF REPLAY");
+        assert_eq!(star_hint(false, false), "STAR - NEVER LOSE IT");
+        assert_eq!(star_hint(true, false), "TAKE STAR OFF");
+        assert_eq!(keep_hint(true, false), "KEPT - IN YOUR REPLAYS");
+        assert_eq!(keep_hint(false, false), "K  KEEP - ADD TO YOUR REPLAYS");
+        // The longest line still fits the narrowest buffer, with its plate.
+        let line = format!("S  {}   C  COPY CODE", star_hint(false, true));
+        for text in [end_state(true, true), &line, keep_hint(false, true)] {
+            assert!(crate::font::small_width(text) as i32 + 12 <= 320, "{text}");
+        }
+    }
 
     const WINDOW: (i32, i32) = (1280, 720);
 

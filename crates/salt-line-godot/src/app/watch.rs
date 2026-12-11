@@ -163,6 +163,10 @@ pub const LIST_FULL: &str = "LIST IS FULL - TAKE A STAR OFF";
 /// KEEP over a file that is never written: a newer build's, or one that
 /// could not be read ([`crate::history::History::read_only`]).
 pub const KEPT_FOR_NOW: &str = "KEPT UNTIL THE GAME CLOSES";
+/// A star set over a file that is never written, as [`KEPT_FOR_NOW`].
+pub const STARRED_FOR_NOW: &str = "STARRED UNTIL THE GAME CLOSES";
+/// A star taken off over a file that is never written.
+pub const STAR_OFF_FOR_NOW: &str = "STAR OFF UNTIL THE GAME CLOSES";
 
 /// The finished runs and matches, as the history file has them, and where
 /// the REPLAYS list stands.
@@ -470,8 +474,8 @@ impl Game {
                     match (on, unsaved) {
                         (true, false) => "STARRED - THIS ONE STAYS",
                         (false, false) => "STAR TAKEN OFF",
-                        (true, true) => "STARRED UNTIL THE GAME CLOSES",
-                        (false, true) => "STAR OFF UNTIL THE GAME CLOSES",
+                        (true, true) => STARRED_FOR_NOW,
+                        (false, true) => STAR_OFF_FOR_NOW,
                     }
                     .into(),
                 );
@@ -641,8 +645,18 @@ impl Game {
         if let Ok(Some(_)) = result {
             self.history.unsaved = true;
         }
+        // A file never written keeps the star only until the game closes:
+        // the bar says so, as the list's note does.
+        let for_now = result.is_ok() && self.history.file.read_only();
         if let Some(w) = self.watch.as_mut() {
             w.star_refused = result.err();
+            if for_now {
+                w.notice = Some(if on {
+                    STARRED_FOR_NOW
+                } else {
+                    STAR_OFF_FOR_NOW
+                });
+            }
         }
         self.refresh_kept();
         self.play(Sound::Ui);

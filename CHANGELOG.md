@@ -12,11 +12,6 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
-- When the replays file could not be read at launch, STAR said "STARRED -
-  THIS ONE STAYS" and KEEP said "KEPT - IT IS IN YOUR REPLAYS", though that
-  file is left as it is and nothing was written. Both now say the star or
-  the replay lasts until the game closes, as they already did for a file
-  from a newer build.
 - A touch that went down again without an up (the lift was lost) kept the
   drag that finger already owned. Lifting afterward fired that old pull, and
   a new down on FIRE spent a second shell in the same moment. The old drag
@@ -39,7 +34,8 @@ second. See RELEASING.md for the release steps.
   (a read error, or bytes that are not text) was treated as a missing file.
   The next settings change, score, or saved map replaced it and the old
   board was gone. That file is now left as it is, and the game says it
-  could not be read.
+  could not be read. While the replay list is left that way, a star or a
+  kept replay lasts until the game closes, and the game says so.
 - On a phone held landscape, only a camera hole was kept clear of the
   playfield. The home indicator along the bottom was not, so aim, FIRE and
   the Drone Trial controls sat in the system gesture band. That band is now
