@@ -20,6 +20,10 @@ second. See RELEASING.md for the release steps.
   hash of the lower-case word. `salt` and `SALT` looked the same and were
   different worlds, and the on-screen word could not be retyped on the
   keypad. Typed letters are now stored as the capitals the face draws.
+- A seed typed on a keyboard kept characters the face has no glyph for
+  (`#`, `_`, `@` and the like) and drew each one as a gap, so `SALT_LINE`
+  looked like `SALT LINE` and was a different run. Seed entry now keeps
+  only characters it can draw.
 - Losing focus or the app being paused left a Back, Escape, or the system
   back gesture queued for the next frame. That frame was already the pause
   plate, where Back and Confirm resume, so the pause undid itself and the

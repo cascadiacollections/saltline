@@ -677,6 +677,24 @@ fn a_lowercase_seed_is_stored_as_the_capitals_it_draws() {
 }
 
 #[test]
+fn a_typed_character_the_face_cannot_draw_is_not_kept_in_the_seed() {
+    // `#`, `_` and `@` have no glyph, so they drew as a gap: `SALT_LINE`
+    // looked like `SALT LINE` and named a different run.
+    let mut g = game();
+    g.open_seed_entry();
+    for c in "salt_line#@ 1.".chars() {
+        tick(&mut g, typing(Typed::Char(c)));
+    }
+    assert_eq!(g.seed_text, "SALTLINE 1.");
+    assert!(g
+        .seed_text
+        .chars()
+        .all(|c| crate::font::small_glyph(c).is_some()));
+    tick(&mut g, typing(Typed::Enter));
+    assert_eq!(g.play.last_seed, parse_seed("SALTLINE 1."));
+}
+
+#[test]
 fn a_typed_seed_starts_that_run() {
     let mut g = game();
     tick(&mut g, keys(&[Key::S]));
