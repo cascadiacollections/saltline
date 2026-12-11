@@ -6,6 +6,7 @@ import subprocess
 import unittest
 
 import ci_gate
+import godot_template
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
@@ -240,7 +241,8 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(text.count(f"name: {name}\n"), 1, name)
         self.assertEqual(text.count("name: ci-gate\n"), 1)
         self.assertEqual(text.count("name: detect relevant changes\n"), 1)
-        self.assertIn("GODOT_VERSION: 4.7.2\n", text)
+        # The export jobs install the Godot the stripped engine is built from.
+        self.assertIn(f"GODOT_VERSION: {godot_template.GODOT_VERSION}\n", text)
         self.assertIn(
             "dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3",
             text,

@@ -18,7 +18,7 @@ class Godot48Trial(unittest.TestCase):
     def test_stable_pin_and_trial_key_still_match(self):
         trial.guard_stable()
         self.assertEqual(godot_template.GODOT_VERSION, "4.7.2")
-        self.assertEqual(godot_template.key(), json.loads(godot_template.LOCK.read_text())["key"])
+        self.assertIsNotNone(godot_template.lock_state(json.loads(godot_template.LOCK.read_text()))[0])
         self.assertEqual(trial.custom_build_key(), trial.LOCK["custom_build"]["key"])
         self.assertNotEqual(trial.custom_build_key(), godot_template.key())
 

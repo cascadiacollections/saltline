@@ -198,9 +198,9 @@ def guard_stable() -> None:
     stable_lock = json.loads(godot_template.LOCK.read_text(encoding="utf-8"))
     if stable_lock.get("godot") != "4.7.2-stable" or stable_lock.get("commit") != compare()["commit"]:
         raise TrialError("tools/godot_templates.lock.json is no longer the 4.7.2 pin")
-    if stable_lock.get("key") != godot_template.key():
+    if godot_template.lock_state(stable_lock)[0] is None:
         raise TrialError(
-            "tools/godot_templates.lock.json key does not match the current 4.7.2 inputs; "
+            "tools/godot_templates.lock.json does not pin the current 4.7.2 inputs; "
             "the trial must not move that key"
         )
     for relative in (".github/workflows/ci.yml", ".github/workflows/engine-validation.yml"):

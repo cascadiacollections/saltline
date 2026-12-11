@@ -532,7 +532,7 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_android_simpleperf.py -v
       - name: test the Godot 4.8 trial driver
         run: python3 -m unittest discover -s tools -p test_godot_4_8_trial.py -v
-      - name: test the stripped-engine APK guard
+      - name: test the stripped-engine tool (APK guard, tracks, lock rules)
         run: python3 -m unittest discover -s tools -p test_godot_template.py -v
       - name: test the marketing-page promo window
         run: python3 -m unittest discover -s tools -p test_site_promo.py -v
@@ -1317,9 +1317,12 @@ jobs:
           set -eu
           config="${XDG_CONFIG_HOME:-$HOME/.config}/godot"
           mkdir -p "$config"
+          # Godot reads editor_settings-<major>.<minor>.tres: 4.7 for 4.7.2,
+          # and 4.8 (not "4", as ${GODOT_VERSION%.*} would give) for 4.8.
+          minor=$(printf '%s' "$GODOT_VERSION" | cut -d. -f1,2)
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' \
             "$ANDROID_HOME" "${JAVA_HOME_17_X64:?Java 17 is required}" \
-            > "$config/editor_settings-${GODOT_VERSION%.*}.tres"
+            > "$config/editor_settings-$minor.tres"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable  # the pinned channel still comes from rust-toolchain.toml
@@ -1402,9 +1405,11 @@ jobs:
         run: bash tools/godot_headless.sh --frame-delay 800 --import
       # The stripped engine (docs/godot-templates.md): fetched from the
       # godot-templates release that tools/godot_templates.lock.json pins and
-      # checked against its sha256. A lock written for other build inputs
-      # falls back to the official template with a warning, except on a tag,
-      # which fails. The post-export step below then rejects that fallback.
+      # checked against its sha256. A lock whose key moved only because the
+      # build recipe changed still ships its engine, with a warning, except on
+      # a tag. A lock written for other engine inputs falls back to the
+      # official template with a warning, except on a tag, which fails. The
+      # post-export step below then rejects that fallback.
       # The repository variable STRIPPED_ENGINE=off is the off switch
       # (RELEASING.md): official template everywhere, tags included, and the
       # post-export check is skipped.

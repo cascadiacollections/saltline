@@ -156,7 +156,7 @@ class EngineTools(unittest.TestCase):
                 engine.write_bytes(b"another engine")
                 fetch.side_effect = lambda *_a, **_kw: engine.write_bytes(content)
                 self.assertEqual(android_profile.pinned_engine(directory), engine)
-                fetch.assert_called_once_with(directory, require=True)
+                fetch.assert_called_once_with(directory, require=False)
 
     def test_profile_has_its_own_app_id(self):
         text = (
