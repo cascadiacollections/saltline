@@ -179,7 +179,21 @@ def current_track() -> Track:
 #       patches=PATCHES,  # or ROOT / "tools" / "godot_patches.next" (with ios/)
 #       templates_sha512="<sha512 of Godot_v4.8-stable_export_templates.tpz>",
 #   )
-NEXT: Track | None = None
+NEXT: Track | None = Track(
+    name="next",
+    version="4.8",
+    commit="6b1d9928daae3867beddb1110a99468b4b09cf34",
+    # 4.8: RegEx is core (module_regex_enabled is gone); RD_ENABLED follows
+    # rendering_device, not vulkan; tilemap and texture_streaming are new
+    # modules the game does not use (#244).
+    profile=ROOT / "tools" / "godot_build_profile.next.json",
+    patches=PATCHES,  # all three patches apply to 4.8-stable unchanged
+    # godot-builds 4.8-stable SHA512-SUMS.txt
+    templates_sha512=(
+        "1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed49"
+        "7fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307"
+    ),
+)
 
 
 def tracks() -> list[Track]:
@@ -1095,7 +1109,13 @@ def ios_profile(dest: Path, track: Track | None = None) -> Path:
     Metal is off.
     """
     profile = json.loads((track or current_track()).profile.read_text(encoding="utf-8"))
-    profile.setdefault("disabled_build_options", {}).pop("metal", None)
+    options = profile.setdefault("disabled_build_options", {})
+    options.pop("metal", None)
+    # Since 4.8, SConstruct turns metal off whenever rendering_device is off,
+    # and the Mobile renderer needs RenderingDevice. The Android profile sets
+    # rendering_device: false, so iOS drops it and keeps the default (on).
+    # The 4.7.2 profile has no such option, so this is a no-op there.
+    options.pop("rendering_device", None)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(profile, indent="\t") + "\n", encoding="utf-8")
     return dest
