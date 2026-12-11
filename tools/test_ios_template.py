@@ -265,7 +265,7 @@ class PrepareTests(unittest.TestCase):
             self.prepare({"ios": {"sha256": "not-a-hash"}})
 
     def test_cli_dry_run_uses_an_installed_official_template(self):
-        templates = Path(self.tmp.name) / "share" / "godot" / "export_templates" / "4.7.2.stable"
+        templates = Path(self.tmp.name) / "share" / "godot" / "export_templates" / gt.template_release_dir()
         tiny_zip(templates / "ios.zip", b"installed-official")
         out = Path(self.tmp.name) / "cli-out"
         env = os.environ.copy()

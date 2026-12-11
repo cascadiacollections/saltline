@@ -54,7 +54,7 @@ optimize=size_extra debug_symbols=no`.
 | `ogg`, `vorbis`, `mp3`, `theora`, `interactive_music` | Every sound is a WAV (`AudioStreamWAV` is core). |
 | `gltf`, `fbx`, `csg`, `gridmap`, `meshoptimizer`, `xatlas_unwrap`, `vhacd`, `lightmapper_rd`, `raycast`, `noise`, `visual_shader`, `navigation_*`, `godot_physics_*`, `jolt_physics`, `openxr`, `mobile_vr`, `webxr`, `camera` | 3D, physics, XR and editor-side tooling. |
 | `enet`, `multiplayer`, `webrtc`, `websocket`, `upnp`, `jsonrpc`, `mbedtls`, `zip`, `minizip` | No networking, no TLS, no zip packs. (RegEx moved into core in 4.8, so `module_regex_enabled` is gone from the profile; it can no longer be left out.) Core's own hashing still builds its few mbedtls files. |
-| `tilemap` | New module in 4.8 (TileMap, TileMapLayer, TileSet moved out of `scene/`). No tilemaps: the world is rastered in Rust. 4.8 also adds `texture_streaming` (builds only with RenderingDevice, so it is already off) and `visionos_xr` (visionOS only). |
+| `tilemap` | New module in 4.8 (TileMap, TileMapLayer, TileSet moved out of `scene/`). No tilemaps: the world is rastered in Rust. 4.8 also adds `texture_streaming`, left out too: Android has no RenderingDevice, so it would be off there anyway, but the iOS build keeps RenderingDevice and would compile it. `visionos_xr` builds for visionOS only. |
 | `objectdb_profiler`, `mono`, `accesskit` | Debugging, C#, screen readers (the game is a picture). |
 
 Kept: GDScript (`godot/platform_services.gd` and the XDG Portals addon's

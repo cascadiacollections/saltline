@@ -18,6 +18,8 @@ import shutil
 import subprocess
 import sys
 
+import godot_template
+
 ROOT = Path(__file__).resolve().parent.parent
 APP = "SaltLine"
 CRATE = "salt-line-godot"
@@ -142,7 +144,7 @@ def capture_rust_dsym(framework):
     return dsym
 
 def align_framework_minimum_os(project):
-    # Godot 4.7.2 wraps the dylib with MinimumOSVersion 15.0, its platform
+    # Godot (4.7.2 and 4.8) wraps the dylib with MinimumOSVersion 15.0, its platform
     # floor, and ignores the preset. The binary is linked at IOS_MIN. App
     # Store Connect rejects a plist floor below the binary's minimum.
     frameworks = list(project.rglob(f"{LIB}.framework"))
@@ -174,8 +176,9 @@ def main():
             parser.error(f"Missing {tool}")
     godot = os.environ.get("GODOT_BIN", "godot")
     version = subprocess.check_output([godot, "--version"], text=True).strip()
-    if not version.startswith("4.7.2."):
-        parser.error(f"Godot 4.7.2 and matching export templates required; found {version}. Set GODOT_BIN.")
+    if not version.startswith(f"{godot_template.GODOT_VERSION}."):
+        parser.error(f"Godot {godot_template.GODOT_VERSION} and matching export templates required; "
+                     f"found {version}. Set GODOT_BIN.")
     preset = (ROOT / "export_presets.cfg").read_text()
     match = re.search(r'^application/app_store_team_id="([^"\n]+)"', preset, re.M)
     team = os.environ.get("IOS_TEAM") or (match.group(1) if match else "")

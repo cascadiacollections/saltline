@@ -58,6 +58,7 @@
 		"module_svg_enabled": false,
 		"module_text_server_adv_enabled": false,
 		"module_text_server_fb_enabled": false,
+		"module_texture_streaming_enabled": false,
 		"module_tga_enabled": false,
 		"module_theora_enabled": false,
 		"module_tilemap_enabled": false,
