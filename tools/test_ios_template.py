@@ -26,24 +26,21 @@ def tiny_zip(path: Path, payload: bytes) -> None:
 class LockAndProfileTests(unittest.TestCase):
     def test_the_android_key_stays_put_when_ios_is_pinned(self):
         lock = json.loads((ROOT / "tools" / "godot_templates.lock.json").read_text(encoding="utf-8"))
-        # An engine bump moves the key before the godot-templates workflow on
-        # main publishes the new build; the follow-up lock change pins it
-        # (docs/godot-templates.md, "Bumping Godot"). Until then the lock still
-        # names the previous engine, and fetch falls back with a warning.
-        if lock["godot"] == gt.GODOT_TAG:
-            self.assertEqual(gt.key(), lock["key"])
-        else:
-            self.assertEqual(lock["godot"], "4.8-stable")
+        # The lock names the engine this tree builds. A bump that leaves the
+        # previous pin in place fails here until the follow-up lock change
+        # (docs/godot-templates.md, "Bumping Godot").
+        self.assertEqual(lock["godot"], gt.GODOT_TAG)
+        self.assertEqual(gt.key(), lock["key"])
         self.assertEqual(lock["key"], "822dd6a377f87cf2")
         self.assertEqual(
             lock["files"]["libgodot.android.template_release.arm64.so"],
             "3e9593e4bb9b55928ed4eec66ef1e7278e6eded336aa6e4a13c871545994d25c",
         )
         self.assertEqual(lock["ios"]["archive"], "ios.zip")
-        # Null between a lock change that clears the pin and the pin of the
-        # rebuilt zip (docs/godot-templates.md), else a sha256.
-        sha = lock["ios"]["sha256"]
-        self.assertTrue(sha is None or (isinstance(sha, str) and len(sha) == 64), sha)
+        self.assertEqual(
+            lock["ios"]["sha256"],
+            "20d75eb711769441ceb1a1987a41faf26821837fe1500342416421bd1e2386c8",
+        )
         # iOS build helpers must stay out of the Android key.
         for name in ("build_ios", "prepare_ios", "repack_ios", "ios_profile"):
             self.assertNotIn(getattr(gt, name), gt.RECIPE)
