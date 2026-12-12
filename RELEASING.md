@@ -595,19 +595,19 @@ signing off.
 
 ### iOS: TestFlight from GitHub Actions
 
-`.github/workflows/testflight.yml` is manual. It runs `tools/testflight.py` on a macOS runner, the same entry point as `just testflight`, and requests this `release` environment. Dispatch it from `main` or a `v*` tag. How to create the certificate and the API key, and what each workflow input does, is [docs/testflight.md](docs/testflight.md).
+`.github/workflows/testflight.yml` runs `tools/testflight.py` on a macOS runner, the same entry point as `just testflight`. A push to `main` that changes the game uploads an internal TestFlight build. Docs, markdown, `.github`, the marketing site, and license-only edits do not start it. `workflow_dispatch` remains, with `upload`, `external`, and `build_number`. The job runs only on `main` and `v*` tags. It does not use this `release` environment.
 
-The API key role is App Manager or Admin. The notary key's Developer role cannot manage provisioning profiles. The certificate is Apple Distribution, exported with its private key. It is a different certificate from `APPLE_DEVELOPER_ID_P12`.
+The five secrets are organization secrets of `cascadiacollections`, the same names ShoutKit and Racer use (`gh secret set NAME --org cascadiacollections`). Until they are set, a push exits successfully and names the ones that are missing. A manual run with `upload` on fails if any are missing. The upload exports an IPA and sends it with `xcrun altool`, because `xcodebuild -exportArchive` with `destination=upload` ignores the API key on a CI runner. How to create the certificate and the API key, and what each workflow input does, is [docs/testflight.md](docs/testflight.md).
 
-Add them as environment secrets (`gh secret set NAME --env release`):
+The API key role is App Manager or Admin. The notary key's Developer role cannot manage provisioning profiles. The certificate is Apple Distribution, exported with its private key. It is a different certificate from `APPLE_DEVELOPER_ID_P12`. `APP_STORE_CONNECT_API_KEY_P8` is the AuthKey `.p8` as PEM text or base64 of that file.
 
 | Secret | Value |
 |---|---|
-| `APPLE_DISTRIBUTION_P12` | `base64 < Distribution.p12` |
-| `APPLE_DISTRIBUTION_P12_PASSWORD` | the `.p12` export password |
-| `APPLE_ASC_API_KEY` | `base64 < AuthKey_KEYID.p8` |
-| `APPLE_ASC_KEY_ID` | the key ID |
-| `APPLE_ASC_ISSUER_ID` | the issuer ID |
+| `APP_STORE_CONNECT_API_KEY_ID` | the key ID |
+| `APP_STORE_CONNECT_ISSUER_ID` | the issuer ID |
+| `APP_STORE_CONNECT_API_KEY_P8` | the AuthKey `.p8`, PEM or base64 |
+| `APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64` | `base64 < Distribution.p12` |
+| `APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD` | the `.p12` export password |
 
 ### Windows code signing
 

@@ -10,13 +10,18 @@ the archive so uploadSymbols sends it to App Store Connect.
 
 On a Mac signed into Xcode, leave ASC_API_KEY_PATH, ASC_API_KEY_ID, and
 ASC_API_KEY_ISSUER_ID unset. The archive is signed as Apple Development
-and -allowProvisioningUpdates uses that account. GitHub Actions sets all
-three (docs/testflight.md). The archive is then signed as Apple Distribution
-from the temporary keychain the workflow imports and deletes. The xcodebuild
-arguments are the same either way; the API key flags are added only when
-those three variables are set.
+and -allowProvisioningUpdates uses that account. `just testflight --upload`
+then sends the archive with xcodebuild destination=upload.
+
+GitHub Actions sets all three (docs/testflight.md). The archive is signed
+as Apple Distribution from the temporary keychain the workflow imports and
+deletes. An upload exports an IPA (destination=export) and sends it with
+xcrun altool. destination=upload ignores -authenticationKeyPath on a CI
+runner and asks for a signed-in Apple ID, which the runner does not have.
 """
 import argparse
+import base64
+import binascii
 import datetime
 import os
 from pathlib import Path
@@ -179,6 +184,50 @@ _ASC_ISSUER = re.compile(
 )
 _PEM_BEGIN = ("-----BEGIN PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----")
 
+def normalize_asc_api_key(raw):
+    """PEM text from APP_STORE_CONNECT_API_KEY_P8.
+
+    The organization secret is either the AuthKey .p8, including its BEGIN
+    and END lines, or base64 of that file (wrapped base64 is fine).
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(
+            "APP_STORE_CONNECT_API_KEY_P8 is neither a PEM private key nor base64 of one."
+        )
+    text = raw.replace("\r", "").strip()
+    if "PRIVATE KEY" in text:
+        pem = text
+    else:
+        compact = "".join(text.split())
+        try:
+            decoded = base64.b64decode(compact, validate=True)
+            pem = decoded.decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError) as exc:
+            raise ValueError(
+                "APP_STORE_CONNECT_API_KEY_P8 is neither a PEM private key nor base64 of one."
+            ) from exc
+        pem = pem.replace("\r", "").strip()
+    if not pem.endswith("\n"):
+        pem += "\n"
+    lines = [line.strip() for line in pem.splitlines() if line.strip()]
+    if not lines or lines[0] not in _PEM_BEGIN:
+        raise ValueError(
+            "APP_STORE_CONNECT_API_KEY_P8 is not a PEM private key. "
+            "Paste the AuthKey .p8, including the BEGIN and END lines, or base64 of that file."
+        )
+    return pem
+
+def write_api_key_file(raw, dest):
+    """Write normalize_asc_api_key(raw) to dest, mode 0600. The key is not printed."""
+    try:
+        pem = normalize_asc_api_key(raw)
+    except ValueError as exc:
+        print(f"::error::{exc}", flush=True)
+        raise SystemExit(1) from exc
+    path = Path(dest)
+    path.write_text(pem, encoding="utf-8")
+    path.chmod(0o600)
+
 def asc_auth_args(env):
     """xcodebuild flags for an App Store Connect API key, or none.
 
@@ -264,16 +313,114 @@ def archive_command(project, archive, team, identity, auth):
         "archive",
     ]
 
-def export_options(team, external):
+def upload_destination(has_api_key):
+    """export when an API key is set; upload for a signed-in Xcode account.
+
+    xcodebuild -exportArchive with destination=upload ignores
+    -authenticationKeyPath on CI runners and asks for an Apple ID. The API-key
+    path exports an IPA and xcrun altool uploads it. `just testflight --upload`
+    leaves the three ASC_API_KEY_* variables unset and keeps destination=upload.
+    """
+    return "export" if has_api_key else "upload"
+
+def export_options(team, external, destination="upload"):
+    if destination not in ("upload", "export"):
+        raise ValueError("destination must be 'upload' or 'export'")
     return dict(
         method="app-store-connect",
-        destination="upload",
+        destination=destination,
         teamID=team,
         signingStyle="automatic",
         testFlightInternalTestingOnly=not external,
         manageAppVersionAndBuildNumber=False,
         uploadSymbols=True,
     )
+
+def exported_ipa(export_dir):
+    found = sorted(path for path in Path(export_dir).glob("*.ipa") if path.is_file())
+    if len(found) != 1:
+        raise RuntimeError(f"Expected one IPA in {export_dir}, found {len(found)}")
+    return found[0]
+
+def altool_upload_command(ipa, key_id, issuer):
+    """xcrun altool --upload-app. altool reads AuthKey_<id>.p8 from its search path."""
+    if _ASC_KEY_ID.fullmatch(key_id) is None:
+        raise ValueError("ASC_API_KEY_ID must be 10 uppercase letters or digits")
+    if _ASC_ISSUER.fullmatch(issuer) is None:
+        raise ValueError("ASC_API_KEY_ISSUER_ID must be a UUID")
+    return [
+        "xcrun", "altool", "--upload-app", "--type", "ios",
+        "--file", str(ipa),
+        "--apiKey", key_id,
+        "--apiIssuer", issuer,
+    ]
+
+def _install_key(source, dest):
+    """Copy the .p8 to dest. Return True when this call created dest.
+
+    An existing different key is left in place and refused. A symlink is
+    refused so the copy cannot write through to somewhere else.
+    """
+    if dest.is_symlink():
+        raise RuntimeError(f"Refusing to follow a symlink at {dest}")
+    data = source.read_bytes()
+    if dest.exists():
+        if dest.read_bytes() != data:
+            raise RuntimeError(
+                f"Refusing to overwrite {dest}. Move that API key aside first."
+            )
+        dest.chmod(0o600)
+        return False
+    dest.write_bytes(data)
+    dest.chmod(0o600)
+    return True
+
+def place_altool_key(source, key_id, work, home=None):
+    """Put AuthKey_<id>.p8 where altool looks, and list files this call created.
+
+    altool searches ./private_keys relative to its cwd and
+    ~/.appstoreconnect/private_keys. work is that cwd. Copies that were
+    already there (a Mac that keeps its AuthKey in the home directory) are
+    not returned, so the caller does not delete them after the upload.
+    """
+    if _ASC_KEY_ID.fullmatch(key_id) is None:
+        raise ValueError("ASC_API_KEY_ID must be 10 uppercase letters or digits")
+    source = Path(source)
+    if not source.is_file():
+        raise ValueError(f"ASC_API_KEY_PATH is not a file ({source})")
+    name = f"AuthKey_{key_id}.p8"
+    created = []
+    local_dir = Path(work) / "private_keys"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    local_dir.chmod(0o700)
+    if _install_key(source, local_dir / name):
+        created.append(local_dir / name)
+    home_root = Path.home() if home is None else Path(home)
+    home_dir = home_root / ".appstoreconnect" / "private_keys"
+    home_dir.mkdir(parents=True, exist_ok=True)
+    home_dir.chmod(0o700)
+    home_key = home_dir / name
+    if _install_key(source, home_key):
+        created.append(home_key)
+    return Path(work), created
+
+def upload_with_altool(ipa, source, key_id, issuer, work, home=None, runner=None):
+    """Export is already done. altool uploads the IPA, then created key copies go away.
+
+    runner replaces the process spawn in tests. Production leaves it unset and
+    uses subprocess.run.
+    """
+    cwd, created = place_altool_key(source, key_id, work, home=home)
+    command = [str(part) for part in altool_upload_command(ipa, key_id, issuer)]
+    print(f"Uploading {Path(ipa).name} with xcrun altool", flush=True)
+    try:
+        if runner is None:
+            subprocess.run(command, cwd=cwd, check=True)
+        else:
+            runner(command, cwd=cwd, check=True)
+    finally:
+        for path in created:
+            path.unlink(missing_ok=True)
 
 def export_command(archive, options, export_path, auth):
     return [
@@ -352,10 +499,23 @@ def main():
     install_dsyms(archive, dsyms)
     print(f"Archive: {archive}", flush=True)
     if args.upload:
+        has_api_key = bool(auth)
         options = stage / "ExportOptions.plist"
         with options.open("wb") as f:
-            plistlib.dump(export_options(team, args.external), f)
-        run(*export_command(archive, options, stage / "upload", auth))
+            plistlib.dump(
+                export_options(team, args.external, upload_destination(has_api_key)),
+                f,
+            )
+        export_dir = stage / ("export" if has_api_key else "upload")
+        run(*export_command(archive, options, export_dir, auth))
+        if has_api_key:
+            upload_with_altool(
+                exported_ipa(export_dir),
+                os.environ["ASC_API_KEY_PATH"],
+                os.environ["ASC_API_KEY_ID"],
+                os.environ["ASC_API_KEY_ISSUER_ID"],
+                stage / "altool",
+            )
         print("Uploaded. Wait for Apple processing, then assign the build to a TestFlight group.")
 
 if __name__ == "__main__":

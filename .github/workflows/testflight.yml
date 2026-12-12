@@ -1,29 +1,50 @@
 name: testflight
 
-# Signed iOS archive for TestFlight, started by hand from the Actions tab.
-# The job runs tools/testflight.py, the same entry point as `just testflight`.
-# workflow_dispatch is the only trigger. A commit landing on a branch does
-# not start it.
+# Signed iOS archive for TestFlight. The job runs tools/testflight.py, the
+# same entry point as `just testflight`.
 #
-# upload sends the archive to App Store Connect. Leaving it off stops after
-# the signed archive. The release environment admits main and v* tags
-# (RELEASING.md). Dispatch from one of those refs. The five Apple secrets
-# live on that environment (docs/testflight.md).
+# A push to main uploads an internal build. workflow_dispatch keeps its
+# inputs (upload, external, build_number). paths-ignore skips a push whose
+# files are all documentation, markdown, GitHub Actions, the marketing site,
+# or license files. Game code, the Rust crates, Godot scenes and assets,
+# tools/godot_templates.lock.json, and build config still start a deploy.
+# A push that mixes those with an ignored file still deploys.
 #
-# prepare-ios --require runs inside the script. ios.sha256 is null until the
-# 4.8 iOS template is pinned, and the script stops before the Rust build
-# until that pin lands. This file does not edit the lock.
+# The job runs only on main and v* tags. The workflow file on another ref
+# would receive the signing secrets, so a dispatch from that ref does
+# nothing. Organization secrets of cascadiacollections are readable without
+# a release environment; this ref guard is what keeps them off other refs.
+# The five names are the same ones ShoutKit and Racer use. On a push, empty
+# secrets print a notice and the job exits 0. A manual run fails if any
+# secret is missing, and a manual upload says so in the error.
+#
+# xcodebuild's upload destination ignores the API key on a CI runner and
+# wants a signed-in Apple ID. An upload exports an IPA (destination=export
+# in ExportOptions.plist) and sends it with xcrun altool. The archive and
+# export commands stay in tools/testflight.py. APP_STORE_CONNECT_API_KEY_P8
+# may be raw PEM or base64 of that PEM. prepare-ios --require runs inside
+# the script and uses the pinned ios.sha256.
 
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/**"
+      - "LICENSE"
+      - "**/LICENSE"
+      - "third_party/**LICENSE*"
+      - "site/**"
   workflow_dispatch:
     inputs:
       upload:
-        description: "Upload the signed archive to App Store Connect for internal TestFlight."
+        description: "Upload the signed archive to App Store Connect for internal TestFlight. A push to main uploads either way."
         required: false
         type: boolean
         default: false
       external:
-        description: "With upload, allow external beta review. Off keeps the build internal-only."
+        description: "With upload, allow external beta review. Off keeps the build internal-only. A push to main stays internal."
         required: false
         type: boolean
         default: false
@@ -33,10 +54,11 @@ on:
         type: string
         default: ""
 
-# One archive at a time. The default build number is minute resolution, and
-# cancelling would abandon a keychain that the cleanup step still deletes.
+# One archive per ref. A second run waits, so two builds do not share a minute
+# in the default build number. In-progress runs finish; cleanup still deletes
+# the temporary keychain.
 concurrency:
-  group: testflight
+  group: testflight-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -52,9 +74,10 @@ env:
 jobs:
   archive:
     name: sign and archive
+    # main and version tags are the refs this file is allowed to run on.
+    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: macos-latest
     timeout-minutes: 90
-    environment: release
     defaults:
       run:
         shell: bash
@@ -63,10 +86,57 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: require the signing secrets
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          UPLOAD: ${{ inputs.upload }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          if [ -z "$APP_STORE_CONNECT_API_KEY_ID" ]; then
+            missing+=("APP_STORE_CONNECT_API_KEY_ID")
+          fi
+          if [ -z "$APP_STORE_CONNECT_ISSUER_ID" ]; then
+            missing+=("APP_STORE_CONNECT_ISSUER_ID")
+          fi
+          if [ -z "$APP_STORE_CONNECT_API_KEY_P8" ]; then
+            missing+=("APP_STORE_CONNECT_API_KEY_P8")
+          fi
+          if [ -z "$APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64" ]; then
+            missing+=("APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64")
+          fi
+          if [ -z "$APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD" ]; then
+            missing+=("APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD")
+          fi
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          joined=$(printf '%s, ' "${missing[@]}")
+          joined=${joined%, }
+          if [ "$EVENT_NAME" = "push" ]; then
+            echo "::notice::TestFlight deploy skipped. Missing cascadiacollections org secrets: ${joined}. Add them so a push to main can upload an internal build (docs/testflight.md)."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$UPLOAD" = "true" ]; then
+            echo "::error::Refusing to upload. Missing cascadiacollections org secrets: ${joined}. workflow_dispatch with upload on requires all five (docs/testflight.md)."
+          else
+            echo "::error::Missing cascadiacollections org secrets: ${joined}. The signed archive needs the distribution certificate and the App Store Connect API key (docs/testflight.md)."
+          fi
+          exit 1
+
       # Random password, mode 0600, unlocked for the job. Idle lock is six
       # hours, longer than the job timeout, so the Rust build does not lock
       # the keychain out from under xcodebuild. Cleanup deletes it.
       - name: create the signing keychain
+        if: success() && steps.gate.outputs.skip != 'true'
         run: |
           set -euo pipefail
           umask 077
@@ -81,20 +151,21 @@ jobs:
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
 
       - name: import the Apple Distribution certificate
+        if: success() && steps.gate.outputs.skip != 'true'
         env:
-          P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
-          P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
+          P12: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -z "$P12" ] || [ -z "$P12_PASSWORD" ]; then
-            echo "::error::Set APPLE_DISTRIBUTION_P12 and APPLE_DISTRIBUTION_P12_PASSWORD on the release environment (docs/testflight.md)"
+            echo "::error::Set APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64 and APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD (docs/testflight.md)"
             exit 1
           fi
           umask 077
           kc="$RUNNER_TEMP/signing.keychain-db"
           kcpass=$(cat "$RUNNER_TEMP/keychain.password")
           if ! printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/distribution.p12"; then
-            echo "::error::APPLE_DISTRIBUTION_P12 is not valid base64. Store base64 of the Apple Distribution .p12."
+            echo "::error::APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64 is not valid base64. Store base64 of the Apple Distribution .p12."
             exit 1
           fi
           test -s "$RUNNER_TEMP/distribution.p12"
@@ -108,47 +179,38 @@ jobs:
             exit 1
           fi
           if ! printf '%s\n' "$names" | grep -q '^Apple Distribution:'; then
-            echo "::error::APPLE_DISTRIBUTION_P12 has no Apple Distribution identity. Export the Apple Distribution certificate and its private key."
+            echo "::error::APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64 has no Apple Distribution identity. Export the Apple Distribution certificate and its private key."
             printf '%s\n' "$names" >&2
             exit 1
           fi
           echo "Apple Distribution identity is in the temporary keychain"
 
       - name: write the App Store Connect API key
+        if: success() && steps.gate.outputs.skip != 'true'
         env:
-          KEY: ${{ secrets.APPLE_ASC_API_KEY }}
-          KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
-          ISSUER: ${{ secrets.APPLE_ASC_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           set -euo pipefail
           if [ -z "$KEY" ] || [ -z "$KEY_ID" ] || [ -z "$ISSUER" ]; then
-            echo "::error::Set APPLE_ASC_API_KEY, APPLE_ASC_KEY_ID, and APPLE_ASC_ISSUER_ID on the release environment (docs/testflight.md)"
+            echo "::error::Set APP_STORE_CONNECT_API_KEY_P8, APP_STORE_CONNECT_API_KEY_ID, and APP_STORE_CONNECT_ISSUER_ID (docs/testflight.md)"
             exit 1
           fi
           if ! [[ "$KEY_ID" =~ ^[A-Z0-9]{10}$ ]]; then
-            echo "::error::APPLE_ASC_KEY_ID must be 10 uppercase letters or digits"
+            echo "::error::APP_STORE_CONNECT_API_KEY_ID must be 10 uppercase letters or digits"
             exit 1
           fi
           if ! [[ "$ISSUER" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
-            echo "::error::APPLE_ASC_ISSUER_ID must be a UUID"
+            echo "::error::APP_STORE_CONNECT_ISSUER_ID must be a UUID"
             exit 1
           fi
           umask 077
-          if ! printf '%s' "$KEY" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"; then
-            echo "::error::APPLE_ASC_API_KEY is not valid base64. Store base64 of the AuthKey .p8."
-            exit 1
-          fi
-          test -s "$RUNNER_TEMP/AuthKey.p8"
-          header=$(head -n 1 "$RUNNER_TEMP/AuthKey.p8" | tr -d '\r')
-          case "$header" in
-            "-----BEGIN PRIVATE KEY-----"|"-----BEGIN EC PRIVATE KEY-----") ;;
-            *)
-              echo "::error::APPLE_ASC_API_KEY did not decode to a PEM private key. Store base64 of the AuthKey .p8."
-              exit 1
-              ;;
-          esac
+          # PEM text or base64 of that PEM. tools/testflight.py accepts either.
+          KEY_DEST="$RUNNER_TEMP/AuthKey.p8" PYTHONPATH=tools python3 -c 'import os, testflight; testflight.write_api_key_file(os.environ["KEY"], os.environ["KEY_DEST"])'
 
       - name: Xcode version
+        if: success() && steps.gate.outputs.skip != 'true'
         run: |
           set -euo pipefail
           xcode=$(xcodebuild -version)
@@ -163,14 +225,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: chickensoft-games/setup-godot@669df51f7f4c210f0b1d58fde5dd0a1b0f031c63 # v2.5.0
+        if: success() && steps.gate.outputs.skip != 'true'
         with:
           version: ${{ env.GODOT_SETUP_VERSION }}
           use-dotnet: false
           include-templates: true
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        if: success() && steps.gate.outputs.skip != 'true'
         with:
           toolchain: stable  # the pinned channel still comes from rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: success() && steps.gate.outputs.skip != 'true'
         with:
           key: testflight
           # Only main writes the cache. A dispatch from another ref can
@@ -178,18 +243,26 @@ jobs:
           lookup-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: archive and maybe upload
+        if: success() && steps.gate.outputs.skip != 'true'
         env:
           ASC_API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
-          ASC_API_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
-          ASC_API_KEY_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}
+          ASC_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_API_KEY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           IOS_CODE_SIGN_IDENTITY: Apple Distribution
+          EVENT_NAME: ${{ github.event_name }}
           UPLOAD: ${{ inputs.upload }}
           EXTERNAL: ${{ inputs.external }}
           BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
           security unlock-keychain -p "$(cat "$RUNNER_TEMP/keychain.password")" "$RUNNER_TEMP/signing.keychain-db"
-          if [ "$EXTERNAL" = "true" ] && [ "$UPLOAD" != "true" ]; then
+          upload="$UPLOAD"
+          external="$EXTERNAL"
+          if [ "$EVENT_NAME" = "push" ]; then
+            upload=true
+            external=false
+          fi
+          if [ "$external" = "true" ] && [ "$upload" != "true" ]; then
             echo "::error::Turn upload on when external is on. External only changes an upload."
             exit 1
           fi
@@ -197,9 +270,9 @@ jobs:
           if [ -n "$BUILD_NUMBER" ]; then
             args+=(--build-number "$BUILD_NUMBER")
           fi
-          if [ "$UPLOAD" = "true" ]; then
+          if [ "$upload" = "true" ]; then
             args+=(--upload)
-            if [ "$EXTERNAL" = "true" ]; then
+            if [ "$external" = "true" ]; then
               args+=(--external)
             fi
           fi
@@ -210,25 +283,38 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/keychain.password" "$RUNNER_TEMP/distribution.p12" "$RUNNER_TEMP/AuthKey.p8"
+          rm -rf "$HOME/.appstoreconnect/private_keys" "$HOME/.private_keys"
 
       - name: summary
         if: success()
         env:
+          SKIP: ${{ steps.gate.outputs.skip }}
+          EVENT_NAME: ${{ github.event_name }}
           UPLOAD: ${{ inputs.upload }}
           EXTERNAL: ${{ inputs.external }}
         run: |
           set -euo pipefail
+          upload="$UPLOAD"
+          external="$EXTERNAL"
+          if [ "$EVENT_NAME" = "push" ]; then
+            upload=true
+            external=false
+          fi
           {
             echo "### TestFlight"
             echo
-            echo "tools/testflight.py produced a signed archive."
-            if [ "$UPLOAD" = "true" ]; then
-              if [ "$EXTERNAL" = "true" ]; then
-                echo "Uploaded for external TestFlight. Submit the build for Beta App Review, then add it to the Public Beta group."
-              else
-                echo "Uploaded for internal TestFlight. After Apple finishes processing, the Personal Testing group can install it."
-              fi
+            if [ "$SKIP" = "true" ]; then
+              echo "Deploy skipped. The cascadiacollections org secrets are not all set (docs/testflight.md)."
             else
-              echo "Upload was off, so nothing was sent to App Store Connect."
+              echo "tools/testflight.py produced a signed archive."
+              if [ "$upload" = "true" ]; then
+                if [ "$external" = "true" ]; then
+                  echo "Uploaded for external TestFlight. Submit the build for Beta App Review, then add it to the Public Beta group."
+                else
+                  echo "Uploaded for internal TestFlight. After Apple finishes processing, the Personal Testing group can install it."
+                fi
+              else
+                echo "Upload was off, so nothing was sent to App Store Connect."
+              fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"
