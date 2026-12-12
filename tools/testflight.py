@@ -7,6 +7,14 @@ pinned ios.zip fails the upload. The official Godot template is not a
 fallback here. The iOS Rust library is built with debug info, then dsymutil
 writes a dSYM and the shipped binary is stripped. The dSYM is copied into
 the archive so uploadSymbols sends it to App Store Connect.
+
+On a Mac signed into Xcode, leave ASC_API_KEY_PATH, ASC_API_KEY_ID, and
+ASC_API_KEY_ISSUER_ID unset. The archive is signed as Apple Development
+and -allowProvisioningUpdates uses that account. GitHub Actions sets all
+three (docs/testflight.md). The archive is then signed as Apple Distribution
+from the temporary keychain the workflow imports and deletes. The xcodebuild
+arguments are the same either way; the API key flags are added only when
+those three variables are set.
 """
 import argparse
 import datetime
@@ -162,6 +170,119 @@ def align_framework_minimum_os(project):
             plistlib.dump(metadata, f)
         print(f"{info.relative_to(project)}: MinimumOSVersion {previous} -> {IOS_MIN}", flush=True)
 
+# Local archives use the Xcode account's development identity. The Actions
+# workflow has only an Apple Distribution certificate in its keychain.
+_CODE_SIGN_IDENTITIES = ("Apple Development", "Apple Distribution")
+_ASC_KEY_ID = re.compile(r"[A-Z0-9]{10}\Z")
+_ASC_ISSUER = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z"
+)
+_PEM_BEGIN = ("-----BEGIN PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----")
+
+def asc_auth_args(env):
+    """xcodebuild flags for an App Store Connect API key, or none.
+
+    The testflight workflow sets all three variables together. All three
+    unset is the Mac path, which uses the Xcode account.
+    """
+    path = env.get("ASC_API_KEY_PATH", "")
+    key_id = env.get("ASC_API_KEY_ID", "")
+    issuer = env.get("ASC_API_KEY_ISSUER_ID", "")
+    if not path and not key_id and not issuer:
+        return []
+    missing = [name for name, value in (
+        ("ASC_API_KEY_PATH", path),
+        ("ASC_API_KEY_ID", key_id),
+        ("ASC_API_KEY_ISSUER_ID", issuer),
+    ) if not value]
+    if missing:
+        raise ValueError(
+            "Set ASC_API_KEY_PATH, ASC_API_KEY_ID, and ASC_API_KEY_ISSUER_ID together; "
+            f"missing {', '.join(missing)}"
+        )
+    key = Path(path).expanduser()
+    try:
+        key = key.resolve()
+    except OSError as exc:
+        raise ValueError(f"ASC_API_KEY_PATH cannot be resolved ({path})") from exc
+    if not key.is_file():
+        raise ValueError(f"ASC_API_KEY_PATH is not a file ({key})")
+    try:
+        text = key.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            "ASC_API_KEY_PATH is not a PEM private key. Point it at the AuthKey .p8, not the .p12."
+        ) from exc
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines or lines[0] not in _PEM_BEGIN:
+        raise ValueError(
+            "ASC_API_KEY_PATH is not an App Store Connect API private key. "
+            "The file should be the AuthKey .p8."
+        )
+    if _ASC_KEY_ID.fullmatch(key_id) is None:
+        raise ValueError("ASC_API_KEY_ID must be 10 uppercase letters or digits")
+    if _ASC_ISSUER.fullmatch(issuer) is None:
+        raise ValueError("ASC_API_KEY_ISSUER_ID must be a UUID")
+    return [
+        "-authenticationKeyPath", str(key),
+        "-authenticationKeyID", key_id,
+        "-authenticationKeyIssuerID", issuer,
+    ]
+
+def code_sign_identity(env):
+    """Apple Development on a Mac; Apple Distribution when an API key is set.
+
+    IOS_CODE_SIGN_IDENTITY overrides either default. Any other value is
+    refused so it cannot rewrite the codesign invocation.
+    """
+    chosen = env.get("IOS_CODE_SIGN_IDENTITY", "")
+    if chosen:
+        if chosen not in _CODE_SIGN_IDENTITIES:
+            raise ValueError(
+                "IOS_CODE_SIGN_IDENTITY must be 'Apple Development' or 'Apple Distribution'"
+            )
+        return chosen
+    if env.get("ASC_API_KEY_PATH") or env.get("ASC_API_KEY_ID") or env.get("ASC_API_KEY_ISSUER_ID"):
+        return "Apple Distribution"
+    return "Apple Development"
+
+def archive_command(project, archive, team, identity, auth):
+    if identity not in _CODE_SIGN_IDENTITIES:
+        raise ValueError("refusing to pass this code sign identity to xcodebuild")
+    if not re.fullmatch(r"[A-Z0-9]{10}", team):
+        raise ValueError("team id must be 10 letters or digits")
+    return [
+        "xcodebuild", "-project", project / f"{APP}.xcodeproj", "-scheme", APP,
+        "-configuration", "Release", "-destination", "generic/platform=iOS",
+        "-archivePath", archive, "-allowProvisioningUpdates",
+        *auth,
+        f"DEVELOPMENT_TEAM={team}",
+        f"PRODUCT_BUNDLE_IDENTIFIER={BUNDLE}",
+        "CODE_SIGN_STYLE=Automatic",
+        f"CODE_SIGN_IDENTITY={identity}",
+        "PROVISIONING_PROFILE_SPECIFIER=",
+        "archive",
+    ]
+
+def export_options(team, external):
+    return dict(
+        method="app-store-connect",
+        destination="upload",
+        teamID=team,
+        signingStyle="automatic",
+        testFlightInternalTestingOnly=not external,
+        manageAppVersionAndBuildNumber=False,
+        uploadSymbols=True,
+    )
+
+def export_command(archive, options, export_path, auth):
+    return [
+        "xcodebuild", "-exportArchive", "-archivePath", archive,
+        "-exportOptionsPlist", options, "-exportPath", export_path,
+        "-allowProvisioningUpdates",
+        *auth,
+    ]
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upload", action="store_true", help="upload the archive to TestFlight (internal-only unless --external is set)")
@@ -186,8 +307,16 @@ def main():
         parser.error("Set IOS_TEAM to your Apple Developer Program team ID")
     if not re.fullmatch(r"[1-9][0-9]{0,3}(?:\.[0-9]{1,2}){0,2}", args.build_number):
         parser.error("Build number must have a positive major of up to four digits and up to two components of two digits")
+    try:
+        auth = asc_auth_args(os.environ)
+        identity = code_sign_identity(os.environ)
+    except ValueError as exc:
+        parser.error(str(exc))
     run("xcodebuild", "-version")
     print(f"{APP}: {BUNDLE}; team {team}; build {args.build_number}", flush=True)
+    print(f"Signing identity: {identity}", flush=True)
+    if auth:
+        print("App Store Connect API key: set", flush=True)
     if args.check:
         prepare_ios_template(dry_run=True)
         return
@@ -219,21 +348,14 @@ def main():
     with info.open("wb") as f:
         plistlib.dump(metadata, f)
     archive = stage / f"{APP}.xcarchive"
-    run("xcodebuild", "-project", project / f"{APP}.xcodeproj", "-scheme", APP,
-        "-configuration", "Release", "-destination", "generic/platform=iOS",
-        "-archivePath", archive, "-allowProvisioningUpdates", f"DEVELOPMENT_TEAM={team}",
-        f"PRODUCT_BUNDLE_IDENTIFIER={BUNDLE}", "CODE_SIGN_STYLE=Automatic", "CODE_SIGN_IDENTITY=Apple Development",
-        "PROVISIONING_PROFILE_SPECIFIER=", "archive")
+    run(*archive_command(project, archive, team, identity, auth))
     install_dsyms(archive, dsyms)
     print(f"Archive: {archive}", flush=True)
     if args.upload:
         options = stage / "ExportOptions.plist"
         with options.open("wb") as f:
-            plistlib.dump(dict(method="app-store-connect", destination="upload", teamID=team,
-                              signingStyle="automatic", testFlightInternalTestingOnly=not args.external,
-                              manageAppVersionAndBuildNumber=False, uploadSymbols=True), f)
-        run("xcodebuild", "-exportArchive", "-archivePath", archive,
-            "-exportOptionsPlist", options, "-exportPath", stage / "upload", "-allowProvisioningUpdates")
+            plistlib.dump(export_options(team, args.external), f)
+        run(*export_command(archive, options, stage / "upload", auth))
         print("Uploaded. Wait for Apple processing, then assign the build to a TestFlight group.")
 
 if __name__ == "__main__":
