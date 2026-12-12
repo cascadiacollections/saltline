@@ -1,6 +1,12 @@
 """The TestFlight export declares the same iOS floor the Rust binary is linked at."""
+import base64
+import contextlib
+import io
 import plistlib
+import re
+import stat
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -140,10 +146,16 @@ class RustDsymTests(unittest.TestCase):
 _TEAM = "9L45FNA7XM"
 _KEY_ID = "AB12CD34EF"
 _ISSUER = "69a6de7f-1234-5678-9abc-def012345678"
-# Environment secrets of `release`. The workflow, the TestFlight doc, and
-# RELEASING.md name this same list.
+# Organization secrets of cascadiacollections. The workflow, the TestFlight
+# doc, and RELEASING.md name this same list. ShoutKit and Racer use it too.
 ASC_SECRETS = (
-    "APPLE_DISTRIBUTION_P12",
+    "APP_STORE_CONNECT_API_KEY_ID",
+    "APP_STORE_CONNECT_ISSUER_ID",
+    "APP_STORE_CONNECT_API_KEY_P8",
+    "APPLE_DISTRIBUTION_CERTIFICATE_P12_BASE64",
+    "APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD",
+)
+STALE_SECRET_NAMES = (
     "APPLE_DISTRIBUTION_P12_PASSWORD",
     "APPLE_ASC_API_KEY",
     "APPLE_ASC_KEY_ID",
@@ -198,12 +210,15 @@ class SigningCommandTests(unittest.TestCase):
         internal = testflight.export_options(_TEAM, external=False)
         self.assertEqual(internal["method"], "app-store-connect")
         self.assertEqual(internal["destination"], "upload")
+        self.assertEqual(testflight.upload_destination(False), "upload")
         self.assertEqual(internal["teamID"], _TEAM)
         self.assertEqual(internal["signingStyle"], "automatic")
         self.assertTrue(internal["testFlightInternalTestingOnly"])
         self.assertFalse(internal["manageAppVersionAndBuildNumber"])
         self.assertTrue(internal["uploadSymbols"])
         self.assertFalse(testflight.export_options(_TEAM, external=True)["testFlightInternalTestingOnly"])
+        with self.assertRaises(ValueError):
+            testflight.export_options(_TEAM, external=False, destination="upload; rm")
 
     def test_api_key_flags_are_added_and_the_identity_becomes_distribution(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -292,6 +307,156 @@ class SigningCommandTests(unittest.TestCase):
             testflight.archive_command(Path("/tmp"), Path("/tmp/a.xcarchive"), "short", "Apple Development", [])
 
 
+_PEM_TEXT = "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n"
+
+
+class ApiKeyUploadTests(unittest.TestCase):
+    def test_the_secret_accepts_pem_or_base64_of_pem(self):
+        self.assertEqual(testflight.normalize_asc_api_key(_PEM_TEXT), _PEM_TEXT)
+        self.assertEqual(testflight.normalize_asc_api_key(_PEM_TEXT.strip()), _PEM_TEXT)
+        crlf = _PEM_TEXT.replace("\n", "\r\n")
+        self.assertEqual(testflight.normalize_asc_api_key(crlf), _PEM_TEXT)
+        ec = "-----BEGIN EC PRIVATE KEY-----\nMIIB\n-----END EC PRIVATE KEY-----\n"
+        self.assertEqual(testflight.normalize_asc_api_key(ec), ec)
+        encoded = base64.b64encode(_PEM_TEXT.encode()).decode()
+        self.assertEqual(testflight.normalize_asc_api_key(encoded), _PEM_TEXT)
+        wrapped = "\n".join(encoded[i:i + 16] for i in range(0, len(encoded), 16))
+        self.assertEqual(testflight.normalize_asc_api_key(wrapped), _PEM_TEXT)
+        for bad in ("", "   ", "not a key", base64.b64encode(b"not a key").decode()):
+            with self.assertRaises(ValueError):
+                testflight.normalize_asc_api_key(bad)
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            with self.assertRaises(SystemExit):
+                testflight.write_api_key_file("not a key", "/tmp/should-not-write.p8")
+        self.assertIn("::error::", captured.getvalue())
+        self.assertNotIn("not a key", captured.getvalue())
+
+    def test_write_api_key_file_stores_pem_without_printing_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "AuthKey.p8"
+            testflight.write_api_key_file(base64.b64encode(_PEM_TEXT.encode()).decode(), dest)
+            self.assertEqual(dest.read_text(encoding="utf-8"), _PEM_TEXT)
+            self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
+
+    def test_api_key_upload_exports_an_ipa_and_calls_altool(self):
+        self.assertEqual(testflight.upload_destination(True), "export")
+        exported = testflight.export_options(_TEAM, external=False, destination="export")
+        self.assertEqual(exported["destination"], "export")
+        self.assertTrue(exported["testFlightInternalTestingOnly"])
+        self.assertFalse(
+            testflight.export_options(_TEAM, external=True, destination="export")[
+                "testFlightInternalTestingOnly"
+            ]
+        )
+        ipa = Path("/tmp/SaltLine.ipa")
+        self.assertEqual(
+            [str(part) for part in testflight.altool_upload_command(ipa, _KEY_ID, _ISSUER)],
+            [
+                "xcrun", "altool", "--upload-app", "--type", "ios",
+                "--file", "/tmp/SaltLine.ipa",
+                "--apiKey", _KEY_ID,
+                "--apiIssuer", _ISSUER,
+            ],
+        )
+        with self.assertRaises(ValueError):
+            testflight.altool_upload_command(ipa, "not-a-key", _ISSUER)
+        with self.assertRaises(ValueError):
+            testflight.altool_upload_command(ipa, _KEY_ID, "not-a-uuid")
+
+    def test_one_ipa_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(RuntimeError):
+                testflight.exported_ipa(root)
+            ipa = root / "SaltLine.ipa"
+            ipa.write_bytes(b"ipa")
+            self.assertEqual(testflight.exported_ipa(root), ipa)
+            (root / "Other.ipa").write_bytes(b"other")
+            with self.assertRaises(RuntimeError):
+                testflight.exported_ipa(root)
+
+    def test_altool_key_copies_are_removed_and_an_existing_key_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "AuthKey.p8"
+            source.write_text(_PEM_TEXT, encoding="utf-8")
+            ipa = root / "SaltLine.ipa"
+            ipa.write_bytes(b"ipa")
+            work = root / "work"
+            home = root / "home"
+            seen = {}
+
+            def fake_run(args, cwd, check):
+                seen["args"] = args
+                seen["cwd"] = Path(cwd)
+                local = Path(cwd) / "private_keys" / f"AuthKey_{_KEY_ID}.p8"
+                home_key = home / ".appstoreconnect" / "private_keys" / f"AuthKey_{_KEY_ID}.p8"
+                self.assertEqual(local.read_text(encoding="utf-8"), _PEM_TEXT)
+                self.assertEqual(home_key.read_text(encoding="utf-8"), _PEM_TEXT)
+                self.assertTrue(check)
+
+            testflight.upload_with_altool(
+                ipa, source, _KEY_ID, _ISSUER, work, home=home, runner=fake_run,
+            )
+            self.assertEqual(seen["args"][0:4], ["xcrun", "altool", "--upload-app", "--type"])
+            self.assertEqual(seen["cwd"], work)
+            self.assertFalse((work / "private_keys" / f"AuthKey_{_KEY_ID}.p8").exists())
+            self.assertFalse(
+                (home / ".appstoreconnect" / "private_keys" / f"AuthKey_{_KEY_ID}.p8").exists()
+            )
+            self.assertTrue(source.is_file())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            kept = home / ".appstoreconnect" / "private_keys" / f"AuthKey_{_KEY_ID}.p8"
+            kept.parent.mkdir(parents=True)
+            kept.write_text(_PEM_TEXT, encoding="utf-8")
+            ipa = root / "SaltLine.ipa"
+            ipa.write_bytes(b"ipa")
+            testflight.upload_with_altool(
+                ipa, kept, _KEY_ID, _ISSUER, root / "work", home=home, runner=lambda *args, **kwargs: None,
+            )
+            self.assertEqual(kept.read_text(encoding="utf-8"), _PEM_TEXT)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "AuthKey.p8"
+            source.write_text(_PEM_TEXT, encoding="utf-8")
+            home = root / "home"
+            other = home / ".appstoreconnect" / "private_keys" / f"AuthKey_{_KEY_ID}.p8"
+            other.parent.mkdir(parents=True)
+            other.write_text(
+                "-----BEGIN PRIVATE KEY-----\nOTHER\n-----END PRIVATE KEY-----\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError) as raised:
+                testflight.place_altool_key(source, _KEY_ID, root / "work", home=home)
+            self.assertIn("overwrite", str(raised.exception))
+            self.assertIn("OTHER", other.read_text(encoding="utf-8"))
+
+    def test_a_failed_upload_still_removes_the_key_copies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "AuthKey.p8"
+            source.write_text(_PEM_TEXT, encoding="utf-8")
+            ipa = root / "SaltLine.ipa"
+            ipa.write_bytes(b"ipa")
+            home = root / "home"
+
+            def boom(*args, **kwargs):
+                raise subprocess.CalledProcessError(1, args[0] if args else "altool")
+
+            with self.assertRaises(subprocess.CalledProcessError):
+                testflight.upload_with_altool(
+                    ipa, source, _KEY_ID, _ISSUER, root / "work", home=home, runner=boom,
+                )
+            self.assertFalse(
+                (home / ".appstoreconnect" / "private_keys" / f"AuthKey_{_KEY_ID}.p8").exists()
+            )
+
+
 def _trigger_keys(text: str) -> list[str]:
     lines = text.splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("on:"))
@@ -307,29 +472,93 @@ def _trigger_keys(text: str) -> list[str]:
     return keys
 
 
+def _paths_ignore(workflow: str) -> list[str]:
+    lines = workflow.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "paths-ignore:")
+    patterns = []
+    for line in lines[start + 1:]:
+        stripped = line.strip()
+        if not stripped.startswith("- "):
+            break
+        patterns.append(stripped[2:].strip().strip("'\""))
+    return patterns
+
+
+def _github_glob_regex(pattern: str) -> re.Pattern[str]:
+    """GitHub Actions path filter: `*` does not match `/`, `**` does."""
+    parts = ["^"]
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            parts.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            parts.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(pattern[i]))
+            i += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def _path_ignored(patterns: list[str], path: str) -> bool:
+    return any(_github_glob_regex(pattern).fullmatch(path) for pattern in patterns)
+
+
 class ActionsWorkflowTests(unittest.TestCase):
-    def test_the_workflow_is_manual_and_names_the_secrets(self):
+    def test_the_workflow_deploys_main_and_names_the_org_secrets(self):
         root = testflight.ROOT
         workflow = (root / ".github" / "workflows" / "testflight.yml").read_text(encoding="utf-8")
         docs = (root / "docs" / "testflight.md").read_text(encoding="utf-8")
         releasing = (root / "RELEASING.md").read_text(encoding="utf-8")
         ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertEqual(_trigger_keys(workflow), ["workflow_dispatch"])
+        script = (root / "tools" / "testflight.py").read_text(encoding="utf-8")
+        self.assertEqual(_trigger_keys(workflow), ["push", "workflow_dispatch"])
+        self.assertIn("branches: [main]", workflow)
         self.assertNotIn("pull_request", workflow)
         self.assertIn("contents: read", workflow)
         self.assertNotIn("contents: write", workflow)
         self.assertNotIn("id-token:", workflow)
         self.assertIn("runs-on: macos-latest", workflow)
-        self.assertIn("environment: release", workflow)
+        self.assertNotIn("environment: release", workflow)
+        self.assertIn(
+            "github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')",
+            workflow,
+        )
+        self.assertIn("group: testflight-${{ github.ref }}", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
         self.assertIn("if: always()", workflow)
         self.assertIn("security delete-keychain", workflow)
         self.assertIn("python3 tools/testflight.py", workflow)
+        self.assertIn("write_api_key_file", workflow)
         self.assertIn("ASC_API_KEY_PATH:", workflow)
         self.assertIn("IOS_CODE_SIGN_IDENTITY: Apple Distribution", workflow)
         self.assertIn('GODOT_VERSION: "4.8"', workflow)
         self.assertIn('GODOT_SETUP_VERSION: "4.8.0"', workflow)
         self.assertNotIn("-exportArchive", workflow)
         self.assertNotIn("-archivePath", workflow)
+        self.assertNotIn("ios.sha256 is null", workflow)
+        self.assertIn('if [ "$EVENT_NAME" = "push" ]; then', workflow)
+        self.assertIn("upload=true", workflow)
+        self.assertIn("external=false", workflow)
+        self.assertIn("::notice::", workflow)
+        self.assertIn("Missing cascadiacollections org secrets:", workflow)
+        self.assertIn("exit 0", workflow)
+        self.assertIn("::error::Refusing to upload.", workflow)
+        self.assertIn("xcrun altool", script)
+        self.assertIn("--upload-app", script)
+        self.assertIn("--apiKey", script)
+        self.assertIn("--apiIssuer", script)
+        self.assertIn("destination=export", script)
+        self.assertIn(".appstoreconnect", script)
+        self.assertIn("private_keys", script)
         pin = "chickensoft-games/setup-godot@"
         self.assertEqual(
             workflow[workflow.index(pin):workflow.index(pin) + len(pin) + 40],
@@ -339,8 +568,52 @@ class ActionsWorkflowTests(unittest.TestCase):
             self.assertIn(secret, workflow)
             self.assertIn(secret, docs)
             self.assertIn(secret, releasing)
+        for stale in STALE_SECRET_NAMES:
+            self.assertNotIn(stale, workflow)
+            self.assertNotIn(stale, docs)
+            self.assertNotIn(stale, releasing)
+        self.assertIn("--org cascadiacollections", docs)
+        self.assertNotIn("--env release", docs)
+        self.assertNotIn("ios.sha256 is null", docs)
         self.assertRegex(workflow, r"upload:\n(?:        .*\n)*?        default: false\n")
         self.assertRegex(workflow, r"external:\n(?:        .*\n)*?        default: false\n")
+        patterns = _paths_ignore(workflow)
+        ignored = (
+            "README.md",
+            "CHANGELOG.md",
+            "docs/testflight.md",
+            "docs/validation/2026-10-09-headless.json",
+            ".github/workflows/testflight.yml",
+            ".github/workflows/ci.yml",
+            "LICENSE",
+            "addons/device_power/LICENSE",
+            "addons/xdg_portals/LICENSE",
+            "third_party/godot-LICENSE.txt",
+            "third_party/libc-LICENSE-MIT.txt",
+            "site/licenses.html",
+            "site/style.css",
+            "art/source/salt-and-iron/README.md",
+        )
+        ships = (
+            "crates/salt-line-godot/src/lib.rs",
+            "godot/main.tscn",
+            "art/sprites/tank_base.png",
+            "tools/godot_templates.lock.json",
+            "tools/testflight.py",
+            "tools/godot_template.py",
+            "export_presets.cfg",
+            "project.godot",
+            "Justfile",
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+            "salt_line.gdextension",
+            "addons/device_power/plugin.gd",
+        )
+        for path in ignored:
+            self.assertTrue(_path_ignored(patterns, path), path)
+        for path in ships:
+            self.assertFalse(_path_ignored(patterns, path), path)
 
 
 if __name__ == "__main__":
