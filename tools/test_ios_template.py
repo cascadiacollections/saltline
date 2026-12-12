@@ -33,11 +33,11 @@ class LockAndProfileTests(unittest.TestCase):
         if lock["godot"] == gt.GODOT_TAG:
             self.assertEqual(gt.key(), lock["key"])
         else:
-            self.assertEqual(lock["godot"], "4.7.2-stable")
-        self.assertEqual(lock["key"], "c381d799fc6864ef")
+            self.assertEqual(lock["godot"], "4.8-stable")
+        self.assertEqual(lock["key"], "822dd6a377f87cf2")
         self.assertEqual(
             lock["files"]["libgodot.android.template_release.arm64.so"],
-            "45fc761468406b9243665a14866a8652657495288478fde6e04c3c80ceaba702",
+            "3e9593e4bb9b55928ed4eec66ef1e7278e6eded336aa6e4a13c871545994d25c",
         )
         self.assertEqual(lock["ios"]["archive"], "ios.zip")
         # Null between a lock change that clears the pin and the pin of the
