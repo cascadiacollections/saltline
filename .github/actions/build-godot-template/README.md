@@ -32,13 +32,13 @@ jobs:
       - uses: ./.github/actions/build-godot-template
         id: engine
         with:
-          tag: 4.7.2-stable
-          commit: ed1daf0bf001b61586d9930840f2f1394092c079
+          tag: 4.8-stable
+          commit: 6b1d9928daae3867beddb1110a99468b4b09cf34
           profile: tools/godot_build_profile.json
           platform: android
           arch: arm64
           flags: '["swappy=no"]'
-          toolchain-id: godot-4.7.2-default-ndk
+          toolchain-id: godot-4.8-default-ndk
           cache: 'false'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

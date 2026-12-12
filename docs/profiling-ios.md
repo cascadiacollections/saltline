@@ -10,7 +10,7 @@ Held landscape the SE is exactly 16:9. That gives the narrowest buffer, 320 × 1
 2. **Turn on Developer Mode** on the phone: Settings > Privacy & Security > Developer Mode, then restart. The option only appears once Xcode has seen the device.
 3. **Name the phone for the recipes:** `export IOS_DEVICE="iPhone SE"`, or use its UDID from `xcrun devicectl list devices`.
 
-You also need Godot 4.7.2 with its export templates, Xcode signed in to the team, and rustup (see `docs/testflight.md`).
+You also need Godot 4.8 with its export templates, Xcode signed in to the team, and rustup (see `docs/testflight.md`).
 
 ## Builds
 
@@ -29,7 +29,7 @@ The stripped archive leaves out `module_glslang`. Mobile (Metal) still compiles 
 
 The iPhone SE (2nd generation, `iPhone12,8`; 3rd, `iPhone14,6`) is also listed in the iOS preset's `application/additional_plist_content` under `godot_cmdline_models` with `--rendering-method gl_compatibility`. The stripped template's `ios/0002` patch reads that list before the engine starts (`docs/godot-templates.md`). The project setting is already Compatibility, so the list is the same choice. It stays so a later Mobile experiment still keeps the SE there. Compatibility is capped at 60 fps, which matches the SE's 60 Hz screen. On an iPhone 18 Pro it used about half Mobile's video memory, and on desktop about 190 MiB less (`docs/rendering-footprint.md`).
 
-The official Godot 4.7.2 template creates its GL ES context when the project setting reads `gl_compatibility`, which is what this project sets, so a release that falls back to the official template still starts. The context is missing only when the setting still reads `mobile` and the driver was chosen with `--rendering-method` or `rendering_device/fallback_to_opengl3`. The stripped template's `ios/0001` patch creates the context whenever the GL driver runs, so those overrides work on the pinned archive too.
+The official Godot template (4.7.2 and 4.8; `ios/0001` still applies unchanged to 4.8) creates its GL ES context when the project setting reads `gl_compatibility`, which is what this project sets, so a release that falls back to the official template still starts. The context is missing only when the setting still reads `mobile` and the driver was chosen with `--rendering-method` or `rendering_device/fallback_to_opengl3`. The stripped template's `ios/0001` patch creates the context whenever the GL driver runs, so those overrides work on the pinned archive too.
 
 Mobile on the pinned archive crashes in the splash, because that archive has no glslang. On an official template it can be tried with:
 

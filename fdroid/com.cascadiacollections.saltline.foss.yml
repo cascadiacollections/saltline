@@ -33,7 +33,7 @@ Builds:
         libxrandr-dev
     output: output.apk
     srclibs:
-      - Godot@4.7.2-stable
+      - Godot@4.8-stable
     scandelete:
       - addons/device_power/bin
     prebuild: sed -i -e 's|^package/signed=.*|package/signed=false|' -e 's|^package/unique_name=.*|package/unique_name="com.cascadiacollections.saltline.foss"|'
@@ -86,8 +86,8 @@ Builds:
     ndk: 29.0.14206865
 
 MaintainerNotes: |-
-  Godot 4.7.2 project with a Rust GDExtension (crates/salt-line-godot, gdext
-  0.5, api-4-7). The Linux editor and the arm64 Android release template are
+  Godot 4.8 project with a Rust GDExtension (crates/salt-line-godot, gdext
+  0.5, api-4-7, which loads on 4.8). The Linux editor and the arm64 Android release template are
   built from source, and so is the extension. The export uses the scons-built
   android_release.apk as the custom template and package/signed=false, so
   F-Droid signs the result. Reproducible builds are not used (owner

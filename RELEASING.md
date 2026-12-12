@@ -23,7 +23,7 @@ Supported toolchain, pinned and checked in:
 | | |
 |---|---|
 | Rust | `1.99.0` — `rust-toolchain.toml` |
-| Godot | `4.7.2` — `project.godot` `config/features`, `GODOT_VERSION` in `.github/workflows/ci.yml` (every export job, and the SBOM), and the `api-4-7` feature on the `godot` crate |
+| Godot | `4.8` — `project.godot` `config/features`, `GODOT_VERSION` in `.github/workflows/ci.yml` (every export job, and the SBOM), and `tools/godot_template.py`. The `godot` crate stays on the `api-4-7` feature, which 4.8 loads (gdext has no `api-4-8` yet) |
 | Python | 3.12+ (development pin 3.15.0) with Pillow, managed by `uv` 0.13.13, to regenerate `art/` and the site; `tools/release_version.py` needs only a stock Python 3.9+ |
 
 ## Build it
@@ -236,7 +236,7 @@ cargo install cargo-cyclonedx   # or: cargo binstall cargo-cyclonedx
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) \
   cargo cyclonedx --format json --spec-version 1.5 --target all -q
 python3 tools/release_sbom.py --cargo-bom crates/salt-line-godot/salt-line-godot.cdx.json \
-  --godot 4.7.2 --commit "$(git rev-parse HEAD)" --out build/SaltLine-sbom.cdx.json
+  --godot 4.8 --commit "$(git rev-parse HEAD)" --out build/SaltLine-sbom.cdx.json
 ```
 
 (`cargo cyclonedx` writes a `*.cdx.json` next to each crate's `Cargo.toml`;
