@@ -593,6 +593,22 @@ five years and can be replaced without harm, unlike the Android key. Signing
 happens in CI after the export, so `export_presets.cfg` keeps Godot's own
 signing off.
 
+### iOS: TestFlight from GitHub Actions
+
+`.github/workflows/testflight.yml` is manual. It runs `tools/testflight.py` on a macOS runner, the same entry point as `just testflight`, and requests this `release` environment. Dispatch it from `main` or a `v*` tag. How to create the certificate and the API key, and what each workflow input does, is [docs/testflight.md](docs/testflight.md).
+
+The API key role is App Manager or Admin. The notary key's Developer role cannot manage provisioning profiles. The certificate is Apple Distribution, exported with its private key. It is a different certificate from `APPLE_DEVELOPER_ID_P12`.
+
+Add them as environment secrets (`gh secret set NAME --env release`):
+
+| Secret | Value |
+|---|---|
+| `APPLE_DISTRIBUTION_P12` | `base64 < Distribution.p12` |
+| `APPLE_DISTRIBUTION_P12_PASSWORD` | the `.p12` export password |
+| `APPLE_ASC_API_KEY` | `base64 < AuthKey_KEYID.p8` |
+| `APPLE_ASC_KEY_ID` | the key ID |
+| `APPLE_ASC_ISSUER_ID` | the issuer ID |
+
 ### Windows code signing
 
 Not wired up, so SmartScreen will warn. The options, for when it matters:

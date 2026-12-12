@@ -137,5 +137,211 @@ class RustDsymTests(unittest.TestCase):
             self.assertEqual(copied.read_bytes(), b"dwarf")
 
 
+_TEAM = "9L45FNA7XM"
+_KEY_ID = "AB12CD34EF"
+_ISSUER = "69a6de7f-1234-5678-9abc-def012345678"
+# Environment secrets of `release`. The workflow, the TestFlight doc, and
+# RELEASING.md name this same list.
+ASC_SECRETS = (
+    "APPLE_DISTRIBUTION_P12",
+    "APPLE_DISTRIBUTION_P12_PASSWORD",
+    "APPLE_ASC_API_KEY",
+    "APPLE_ASC_KEY_ID",
+    "APPLE_ASC_ISSUER_ID",
+)
+
+
+def _pem(directory: Path) -> Path:
+    path = directory / "AuthKey.p8"
+    path.write_text(
+        "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+class SigningCommandTests(unittest.TestCase):
+    def test_local_archive_command_is_the_xcode_account_flow(self):
+        project = Path("/tmp/project")
+        archive = Path("/tmp/SaltLine.xcarchive")
+        args = [str(part) for part in testflight.archive_command(
+            project, archive, _TEAM, "Apple Development", [],
+        )]
+        self.assertEqual(args, [
+            "xcodebuild",
+            "-project", "/tmp/project/SaltLine.xcodeproj",
+            "-scheme", "SaltLine",
+            "-configuration", "Release",
+            "-destination", "generic/platform=iOS",
+            "-archivePath", "/tmp/SaltLine.xcarchive",
+            "-allowProvisioningUpdates",
+            f"DEVELOPMENT_TEAM={_TEAM}",
+            "PRODUCT_BUNDLE_IDENTIFIER=com.cascadiacollections.saltline",
+            "CODE_SIGN_STYLE=Automatic",
+            "CODE_SIGN_IDENTITY=Apple Development",
+            "PROVISIONING_PROFILE_SPECIFIER=",
+            "archive",
+        ])
+
+    def test_local_export_command_and_options(self):
+        archive = Path("/tmp/SaltLine.xcarchive")
+        plist = Path("/tmp/ExportOptions.plist")
+        dest = Path("/tmp/upload")
+        args = [str(part) for part in testflight.export_command(archive, plist, dest, [])]
+        self.assertEqual(args, [
+            "xcodebuild", "-exportArchive",
+            "-archivePath", "/tmp/SaltLine.xcarchive",
+            "-exportOptionsPlist", "/tmp/ExportOptions.plist",
+            "-exportPath", "/tmp/upload",
+            "-allowProvisioningUpdates",
+        ])
+        internal = testflight.export_options(_TEAM, external=False)
+        self.assertEqual(internal["method"], "app-store-connect")
+        self.assertEqual(internal["destination"], "upload")
+        self.assertEqual(internal["teamID"], _TEAM)
+        self.assertEqual(internal["signingStyle"], "automatic")
+        self.assertTrue(internal["testFlightInternalTestingOnly"])
+        self.assertFalse(internal["manageAppVersionAndBuildNumber"])
+        self.assertTrue(internal["uploadSymbols"])
+        self.assertFalse(testflight.export_options(_TEAM, external=True)["testFlightInternalTestingOnly"])
+
+    def test_api_key_flags_are_added_and_the_identity_becomes_distribution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key = _pem(Path(tmp))
+            env = {
+                "ASC_API_KEY_PATH": str(key),
+                "ASC_API_KEY_ID": _KEY_ID,
+                "ASC_API_KEY_ISSUER_ID": _ISSUER,
+            }
+            auth = testflight.asc_auth_args(env)
+            self.assertEqual(auth[0], "-authenticationKeyPath")
+            self.assertEqual(auth[1], str(key.resolve()))
+            self.assertEqual(auth[2:], [
+                "-authenticationKeyID", _KEY_ID,
+                "-authenticationKeyIssuerID", _ISSUER,
+            ])
+            self.assertEqual(testflight.code_sign_identity(env), "Apple Distribution")
+            project = Path("/tmp/project")
+            archive = Path("/tmp/SaltLine.xcarchive")
+            args = [str(part) for part in testflight.archive_command(
+                project, archive, _TEAM, testflight.code_sign_identity(env), auth,
+            )]
+            allow = args.index("-allowProvisioningUpdates")
+            self.assertEqual(args[allow + 1:allow + 1 + len(auth)], auth)
+            self.assertIn("CODE_SIGN_IDENTITY=Apple Distribution", args)
+            self.assertNotIn("CODE_SIGN_IDENTITY=Apple Development", args)
+            exported = [str(part) for part in testflight.export_command(
+                archive, Path("/tmp/ExportOptions.plist"), Path("/tmp/upload"), auth,
+            )]
+            self.assertEqual(exported[-len(auth):], auth)
+
+    def test_unset_signing_env_stays_on_the_mac_defaults(self):
+        self.assertEqual(testflight.asc_auth_args({}), [])
+        self.assertEqual(testflight.asc_auth_args({
+            "ASC_API_KEY_PATH": "",
+            "ASC_API_KEY_ID": "",
+            "ASC_API_KEY_ISSUER_ID": "",
+        }), [])
+        self.assertEqual(testflight.code_sign_identity({}), "Apple Development")
+        self.assertEqual(testflight.code_sign_identity({"IOS_CODE_SIGN_IDENTITY": ""}), "Apple Development")
+
+    def test_explicit_identity_overrides_the_api_key_default(self):
+        env = {
+            "ASC_API_KEY_PATH": "/tmp/AuthKey.p8",
+            "ASC_API_KEY_ID": _KEY_ID,
+            "ASC_API_KEY_ISSUER_ID": _ISSUER,
+            "IOS_CODE_SIGN_IDENTITY": "Apple Development",
+        }
+        self.assertEqual(testflight.code_sign_identity(env), "Apple Development")
+        env["IOS_CODE_SIGN_IDENTITY"] = "Apple Distribution"
+        self.assertEqual(testflight.code_sign_identity(env), "Apple Distribution")
+
+    def test_partial_or_bad_signing_material_is_refused(self):
+        with self.assertRaises(ValueError) as raised:
+            testflight.asc_auth_args({"ASC_API_KEY_ID": _KEY_ID})
+        self.assertIn("ASC_API_KEY_PATH", str(raised.exception))
+        self.assertIn("ASC_API_KEY_ISSUER_ID", str(raised.exception))
+        with tempfile.TemporaryDirectory() as tmp:
+            key = _pem(Path(tmp))
+            base = {
+                "ASC_API_KEY_PATH": str(key),
+                "ASC_API_KEY_ID": _KEY_ID,
+                "ASC_API_KEY_ISSUER_ID": _ISSUER,
+            }
+            with self.assertRaises(ValueError):
+                testflight.asc_auth_args({**base, "ASC_API_KEY_ID": "not-a-key"})
+            with self.assertRaises(ValueError):
+                testflight.asc_auth_args({**base, "ASC_API_KEY_ISSUER_ID": "not-a-uuid"})
+            key.write_text("not a key\n", encoding="utf-8")
+            with self.assertRaises(ValueError) as raised:
+                testflight.asc_auth_args(base)
+            self.assertIn(".p8", str(raised.exception))
+            key.write_bytes(b"\xff\xfe")
+            with self.assertRaises(ValueError) as raised:
+                testflight.asc_auth_args(base)
+            self.assertIn("PEM", str(raised.exception))
+        with self.assertRaises(ValueError):
+            testflight.asc_auth_args({
+                "ASC_API_KEY_PATH": "/no/such/AuthKey.p8",
+                "ASC_API_KEY_ID": _KEY_ID,
+                "ASC_API_KEY_ISSUER_ID": _ISSUER,
+            })
+        with self.assertRaises(ValueError):
+            testflight.code_sign_identity({"IOS_CODE_SIGN_IDENTITY": "Apple Development; curl evil"})
+        with self.assertRaises(ValueError):
+            testflight.archive_command(Path("/tmp"), Path("/tmp/a.xcarchive"), "short", "Apple Development", [])
+
+
+def _trigger_keys(text: str) -> list[str]:
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("on:"))
+    keys = []
+    for line in lines[start + 1:]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line[0] not in " \t":
+            break
+        stripped = line.split("#", 1)[0].rstrip()
+        if stripped.endswith(":") and stripped.startswith("  ") and not stripped.startswith("   "):
+            keys.append(stripped.strip()[:-1])
+    return keys
+
+
+class ActionsWorkflowTests(unittest.TestCase):
+    def test_the_workflow_is_manual_and_names_the_secrets(self):
+        root = testflight.ROOT
+        workflow = (root / ".github" / "workflows" / "testflight.yml").read_text(encoding="utf-8")
+        docs = (root / "docs" / "testflight.md").read_text(encoding="utf-8")
+        releasing = (root / "RELEASING.md").read_text(encoding="utf-8")
+        ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(_trigger_keys(workflow), ["workflow_dispatch"])
+        self.assertNotIn("pull_request", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertNotIn("contents: write", workflow)
+        self.assertNotIn("id-token:", workflow)
+        self.assertIn("runs-on: macos-latest", workflow)
+        self.assertIn("environment: release", workflow)
+        self.assertIn("if: always()", workflow)
+        self.assertIn("security delete-keychain", workflow)
+        self.assertIn("python3 tools/testflight.py", workflow)
+        self.assertIn("ASC_API_KEY_PATH:", workflow)
+        self.assertIn("IOS_CODE_SIGN_IDENTITY: Apple Distribution", workflow)
+        self.assertIn('GODOT_VERSION: "4.8"', workflow)
+        self.assertIn('GODOT_SETUP_VERSION: "4.8.0"', workflow)
+        self.assertNotIn("-exportArchive", workflow)
+        self.assertNotIn("-archivePath", workflow)
+        pin = "chickensoft-games/setup-godot@"
+        self.assertEqual(
+            workflow[workflow.index(pin):workflow.index(pin) + len(pin) + 40],
+            ci[ci.index(pin):ci.index(pin) + len(pin) + 40],
+        )
+        for secret in ASC_SECRETS:
+            self.assertIn(secret, workflow)
+            self.assertIn(secret, docs)
+            self.assertIn(secret, releasing)
+        self.assertRegex(workflow, r"upload:\n(?:        .*\n)*?        default: false\n")
+        self.assertRegex(workflow, r"external:\n(?:        .*\n)*?        default: false\n")
+
+
 if __name__ == "__main__":
     unittest.main()

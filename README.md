@@ -197,8 +197,9 @@ and is the build to time on a phone plugged into the Mac. That local install
 is not what TestFlight ships.
 
 `just testflight` writes a signed archive and `just testflight --upload` sends
-it to App Store Connect for internal testing. `just testflight --upload
---external` is the public beta. See [docs/testflight.md](docs/testflight.md).
+it to App Store Connect for internal testing. The same archive can be started
+from the Actions tab with the manual `testflight` workflow. `just testflight
+--upload --external` is the public beta. See [docs/testflight.md](docs/testflight.md).
 TestFlight builds exist. Apple accepted build `2489.23.7` for internal
 processing on 25 October 2026, and the public invite is
 <https://testflight.apple.com/join/PgjfndD9>.

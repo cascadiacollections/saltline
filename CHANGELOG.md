@@ -100,6 +100,10 @@ second. See RELEASING.md for the release steps.
 
 - Engine target raised to Godot 4.8. The Rust extension keeps the 4.7 API
   level, which 4.8 loads.
+- For developers: the manual `testflight` GitHub Actions workflow builds a
+  signed iOS archive on a macOS runner and can upload it to TestFlight. It
+  runs `tools/testflight.py`, the same path as `just testflight`. On a Mac
+  the archive is still signed with the Xcode account.
 - For developers: `just testflight` requires the pinned iOS template. A
   missing or mismatched `ios.zip` fails the archive and the upload instead
   of falling back to the official Godot template.
