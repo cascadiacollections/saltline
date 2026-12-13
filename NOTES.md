@@ -834,6 +834,25 @@ fills the sky and redraws the ground each frame.
   profiling build, and `record` the per-function profile of the thread
   (`tools/android_simpleperf.py`, which says how: attach with `--app`, and
   name Salt Line's frames from an unstripped library of the same build).
+- **Still play presents nothing (December 2026).** `Redraw` already skipped
+  the raster and the upload while nothing moved, but in play the engine
+  still re-rendered and presented the old frame at the display's rate.
+  Aiming is most of a run, and on the A16 that still screen kept the GPU
+  78% busy with its clock raised to about 500 MHz, the GL thread at 22% of
+  a core, the Mali thread at 14% and a binder thread at 7%. Play now turns
+  low-processor mode on after `frame::STILL_AFTER` undrawn frames and off
+  with the next drawn one (`frame::Still`), as menus have done since #220.
+  Same screen after: GPU idle with its clock off, GL thread 9.6%, the other
+  two threads gone. A shell in flight, the profiling run (90 fps, 1439 and
+  1440 frames per 16 s) and the GPU check are unchanged. The GPU numbers
+  are `/sys/kernel/gpu/gpu_busy` and `gpu_clock`, which the A16's shell can
+  read; the CPU numbers are `/proc` ticks per thread over 12 s.
+  Why not after one undrawn frame: a frame drawn alone between two still
+  stretches (a tap pressed and released inside one frame) was then not
+  shown, and the angle read its old value until the next input. Four
+  frames in a row showed 12 taps out of 12. A bare Godot 4.8 project with
+  the official template shows such a lone frame, so the cause is in this
+  build and is not found yet.
 - **Written columns as tiles (December 2026).** A simpleperf profile of
   the A16's GL thread (profiling build, first updated phase) put 11% of it
   in `memcmp` (the strip comparison) and 6% in `memset` (the overlay's
