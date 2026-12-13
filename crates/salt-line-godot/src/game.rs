@@ -171,8 +171,10 @@ pub struct SaltLine {
     project_fps: i32,
     fps_cap: i32,
     /// Whether the engine is in low-processor mode, which `apply_frame_cap`
-    /// turns on with the menu cap.
+    /// turns on with the menu cap and for a still frame of play.
     low_processor: bool,
+    /// Whether play has been undrawn long enough to stop presenting.
+    still: frame::Still,
     /// The project cap tightened by the platform's power policy
     /// (`DevicePower`, set from `platform_services.gd`): the cap in play.
     play_fps: Option<i32>,
@@ -275,6 +277,7 @@ impl INode2D for SaltLine {
             project_fps: 0,
             fps_cap: 0,
             low_processor: false,
+            still: frame::Still::default(),
             play_fps: None,
             display: DisplayPoll::default(),
             safe: crate::input::Insets::default(),
@@ -564,6 +567,11 @@ impl INode2D for SaltLine {
         let rendered = self.redraw.due(self.busy());
         if rendered {
             self.render();
+        }
+        // After the draw decision, so a frame that is due is never held
+        // back by the mode it is about to leave.
+        if self.still.frame(rendered) {
+            self.apply_frame_cap();
         }
         // Every frame, drawn or not: an undrawn frame is the last one drawn.
         self.maybe_screenshot();
@@ -1654,8 +1662,14 @@ impl SaltLine {
     /// then skips the buffer swap, and with it the GPU driver's fixed cost
     /// for each frame shown, which is most of what a still menu spends.
     /// The cap still sets the rate when something moves (the engine waits
-    /// for the longer of the two). Play leaves it off, so its frames keep
-    /// the project's pacing.
+    /// for the longer of the two).
+    ///
+    /// Play turns it on once `Redraw` has skipped a few frames in a row and
+    /// off with the next frame it draws (`frame::Still`). Most of a run is
+    /// spent aiming at a screen where nothing moves, and without it the
+    /// engine re-rendered and presented that same frame at the display's
+    /// rate. A frame that moves keeps the project's pacing, because the mode
+    /// is off again before the engine waits for the next one.
     fn apply_frame_cap(&mut self) {
         let on_menu = self.g.idle() || self.g.in_demo();
         let cap = frame::frame_cap(on_menu, self.play_fps.unwrap_or(self.project_fps));
@@ -1663,9 +1677,10 @@ impl SaltLine {
             self.fps_cap = cap;
             Engine::singleton().set_max_fps(cap);
         }
-        if on_menu != self.low_processor {
-            self.low_processor = on_menu;
-            Os::singleton().set_low_processor_usage_mode(on_menu);
+        let low = frame::low_processor(on_menu, self.still.is_still());
+        if low != self.low_processor {
+            self.low_processor = low;
+            Os::singleton().set_low_processor_usage_mode(low);
         }
     }
 

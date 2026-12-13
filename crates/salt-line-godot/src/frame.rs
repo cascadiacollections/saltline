@@ -34,7 +34,9 @@
 //! Skipping the draw is only half the saving. Menus also lower the engine's
 //! frame cap to [`IDLE_FPS`] ([`frame_cap`]), so the engine's own loop wakes
 //! less often; play keeps the project's cap, because a shell in flight
-//! should be smooth.
+//! should be smooth. And where no frame is drawn, on a menu or in play,
+//! low-processor mode stops the engine presenting the old one again
+//! ([`low_processor`]).
 
 /// Menus and overlays run at this rate at most, in frames per second.
 /// Nothing on them moves on its own, and a highlight or a typed character a
@@ -82,6 +84,48 @@ impl Redraw {
         self.dirty = false;
         self.was_busy = busy;
         due
+    }
+}
+
+/// Whether the engine should be in low-processor mode, where a frame that
+/// draws nothing is not presented: everywhere the menu cap applies, and in
+/// play once the frame is still ([`Still`]).
+pub fn low_processor(on_menu: bool, still: bool) -> bool {
+    on_menu || still
+}
+
+/// How many frames in a row must go undrawn before play counts as still.
+///
+/// Not one. On a Galaxy A16 (Godot 4.8, Mali), a frame drawn alone between
+/// two still stretches did not reach the screen when low-processor mode came
+/// back on the very next frame: a tap that pressed and released inside one
+/// frame changed the angle and left the old number showing. With the engine
+/// presenting for a few more frames, as it does all the time outside this
+/// mode, the last frame drawn is the one left on screen.
+pub const STILL_AFTER: u8 = 4;
+
+/// Counts the frames [`Redraw`] skipped in a row, to say when play is still.
+#[derive(Debug, Default)]
+pub struct Still {
+    undrawn: u8,
+}
+
+impl Still {
+    /// Once per frame, with whether it was drawn. True when stillness
+    /// changed, which is when the engine's mode needs setting again.
+    pub fn frame(&mut self, rendered: bool) -> bool {
+        let was = self.is_still();
+        self.undrawn = if rendered {
+            0
+        } else {
+            self.undrawn.saturating_add(1).min(STILL_AFTER)
+        };
+        was != self.is_still()
+    }
+
+    /// Nothing has been drawn for [`STILL_AFTER`] frames.
+    pub fn is_still(&self) -> bool {
+        self.undrawn >= STILL_AFTER
     }
 }
 
@@ -193,6 +237,33 @@ mod tests {
 
     #[test]
     fn menus_cap_and_play_keeps_the_project_cap() {
+        assert!(low_processor(true, false) && low_processor(true, true));
+        assert!(low_processor(false, true) && !low_processor(false, false));
+    }
+
+    #[test]
+    fn play_is_still_only_after_several_undrawn_frames() {
+        let mut still = Still::default();
+        assert!(!still.is_still());
+        // A drawn frame, then undrawn ones: still on the last of them only.
+        assert!(!still.frame(true));
+        for _ in 1..STILL_AFTER {
+            assert!(!still.frame(false));
+            assert!(!still.is_still());
+        }
+        assert!(still.frame(false));
+        assert!(still.is_still());
+        // It stays still without reporting a change, however long.
+        for _ in 0..600 {
+            assert!(!still.frame(false));
+        }
+        assert!(still.is_still());
+        // One drawn frame ends it at once, and the count starts over.
+        assert!(still.frame(true));
+        assert!(!still.is_still());
+        assert!(!still.frame(false));
+        assert!(!still.frame(true));
+        assert!(!still.is_still());
         assert_eq!(frame_cap(true, 0), IDLE_FPS);
         assert_eq!(frame_cap(false, 0), 0);
         assert_eq!(frame_cap(true, 120), IDLE_FPS);
