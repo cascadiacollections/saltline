@@ -1792,6 +1792,11 @@ impl Painter<'_> {
         // is still visibly in the air gives the result away.
         if self.g.play.clear_hold > 0.0 {
             self.draw_clear_callout();
+        } else if self.g.play.supply_cheer > 0.0 {
+            // The gift has already been paid. The plate says how many shells
+            // the reserve took, and the player can aim under it.
+            let line = presentation::supply_line(self.g.play.supply_shells);
+            self.draw_line_plate(&line, self.g.play.supply_shells > 0);
         } else if let Some(read) = self.g.play.miss {
             // The crater is already on screen. The word is the correction,
             // in the same place as the clear plate, and it stays until the
@@ -2517,6 +2522,46 @@ mod tests {
         assert_eq!(challenge.headline(), "ACE");
         assert_eq!(challenge.detail(), None);
         assert_eq!(challenge.sting(), Some(presentation::ClearSting::Fanfare));
+    }
+
+    /// The supply plate sits where the clear plate does. A gift that paid
+    /// shells gets the warm border. A full reserve does not. A clear still
+    /// being held keeps its own plate.
+    #[test]
+    fn a_supply_plate_is_drawn_while_the_cheer_lasts() {
+        let mut g = game();
+        g.start_run(0xC0FFEE, false);
+        let (plain, _) = draw(&g);
+        g.play.supply_cheer = 0.4;
+        g.play.supply_shells = 6;
+        let (gift, _) = draw(&g);
+        assert_ne!(plain.bytes(), gift.bytes());
+        assert!(count_slot(&gift, slot::UI_BG) > count_slot(&plain, slot::UI_BG));
+        assert!(count_slot(&gift, slot::ST_HI) > count_slot(&plain, slot::ST_HI));
+        assert_eq!(
+            count_slot(&gift, slot::ALERT),
+            count_slot(&plain, slot::ALERT)
+        );
+
+        g.play.supply_shells = 0;
+        let (full, _) = draw(&g);
+        assert_eq!(
+            count_slot(&full, slot::ST_HI),
+            count_slot(&plain, slot::ST_HI),
+            "a full reserve keeps the plain plate border"
+        );
+        assert!(count_slot(&full, slot::UI_BG) > count_slot(&plain, slot::UI_BG));
+
+        g.play.supply_shells = 6;
+        g.play.clear_hold = 1.0;
+        g.play.run.as_mut().unwrap().phase = Phase::Cleared;
+        g.play.run.as_mut().unwrap().shots_on_screen = 5;
+        let (held, _) = draw(&g);
+        assert_eq!(
+            count_slot(&held, slot::ST_HI),
+            count_slot(&plain, slot::ST_HI),
+            "the clear plate wins while the screen is still held"
+        );
     }
 
     /// A miss uses the same plate as a clear and does not take the warm

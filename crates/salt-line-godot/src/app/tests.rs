@@ -957,6 +957,90 @@ fn a_scrape_says_clear_and_pays_nothing() {
 }
 
 #[test]
+fn a_supply_screen_cheers_the_shells_it_grants_and_leaves_the_gun_live() {
+    let mut g = playing(0xC0FFEE);
+    g.play
+        .run
+        .as_mut()
+        .unwrap()
+        .loadout
+        .take(salt_line_sim::modifiers::Modifier::ScavengerRites);
+    g.jump_to(4);
+    let before = g.play.run.as_ref().unwrap().shells;
+    g.play.run.as_mut().unwrap().phase = Phase::Cleared;
+    g.play.run.as_mut().unwrap().shots_on_screen = 1;
+    g.play.clear_hold = 0.05;
+    let fx = run_until(&mut g, 400, |g| g.play.supply_cheer > 0.0);
+    assert!(fx.contains(&Effect::Play(Sound::Hit)));
+    assert!(fx.contains(&Effect::Pulse(crate::haptics::Haptic::Hit)));
+    assert_eq!(g.play.supply_shells, 6);
+    assert_eq!(
+        crate::presentation::supply_line(g.play.supply_shells),
+        "SUPPLY  +6 SHELLS"
+    );
+    let run = g.play.run.as_ref().unwrap();
+    assert_eq!(run.screen_index, 6);
+    assert_eq!(run.phase, Phase::Firing);
+    // The shot was already counted. The clear pays 3, the gift pays 6.
+    assert_eq!(run.shells, before + 3 + 6);
+    let aim = g.play.angle_ticks;
+    tick(&mut g, keys(&[Key::Right]));
+    assert_ne!(g.play.angle_ticks, aim);
+    assert!(g.play.supply_cheer > 0.0);
+}
+
+#[test]
+fn a_full_reserve_says_the_supply_was_full() {
+    let mut g = playing(0xC0FFEE);
+    {
+        let run = g.play.run.as_mut().unwrap();
+        run.loadout
+            .take(salt_line_sim::modifiers::Modifier::ForcedMarch);
+        run.loadout
+            .take(salt_line_sim::modifiers::Modifier::ScavengerRites);
+        run.shells = run.loadout.cap();
+        run.phase = Phase::Cleared;
+        run.shots_on_screen = 4;
+    }
+    g.jump_to(4);
+    // jump_to rebuilds the screen and leaves the phase alone.
+    g.play.run.as_mut().unwrap().phase = Phase::Cleared;
+    g.play.run.as_mut().unwrap().shots_on_screen = 4;
+    g.play.clear_hold = 0.05;
+    let fx = run_until(&mut g, 400, |g| g.play.supply_cheer > 0.0);
+    assert!(!fx.contains(&Effect::Play(Sound::Hit)));
+    assert_eq!(g.play.supply_shells, 0);
+    assert_eq!(crate::presentation::supply_line(0), "SUPPLY  FULL");
+}
+
+#[test]
+fn a_draft_into_a_supply_screen_cheers_the_gift() {
+    let mut g = at_draft();
+    let before = g.play.run.as_ref().unwrap().shells;
+    let offer = g.play.run.as_ref().unwrap().offers[0];
+    let instant = offer.entry().effect.instant_shells;
+    g.play
+        .run
+        .as_mut()
+        .unwrap()
+        .loadout
+        .take(salt_line_sim::modifiers::Modifier::ScavengerRites);
+    g.play.run.as_mut().unwrap().screen_index = 19;
+    let fx = tick(&mut g, keys(&[Key::Num1]));
+    let run = g.play.run.as_ref().unwrap();
+    assert_eq!(run.screen_index, 21);
+    assert!(g.play.supply_cheer > 0.0);
+    let cap = run.loadout.cap();
+    let mid = before.saturating_add(instant).min(cap);
+    assert_eq!(run.shells, mid + g.play.supply_shells);
+    assert_eq!(
+        fx.contains(&Effect::Play(Sound::Hit)),
+        g.play.supply_shells > 0
+    );
+    assert!(fx.contains(&Effect::Play(Sound::Draft)));
+}
+
+#[test]
 fn a_miss_is_named_on_the_frame_the_crater_appears_and_clears_when_the_next_shell_leaves() {
     let mut g = playing(0xC0FFEE);
     g.play.angle_ticks = 20;
