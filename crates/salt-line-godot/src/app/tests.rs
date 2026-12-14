@@ -1019,6 +1019,8 @@ fn a_cup_ends_after_four_screens_and_leaves_the_board_and_the_saved_run() {
     assert_eq!(result.word, "ACE", "band 0 solves in one shot");
     assert!(g.save.scores.is_empty());
     assert!(g.run_file.resumable.is_some());
+    assert!(g.play.cup_new_best);
+    assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().aces, result.aces as u8);
     let seed = g.play.last_seed;
     tick(&mut g, keys(&[Key::R]));
     assert_eq!(g.mode, Mode::Playing);
@@ -1039,6 +1041,32 @@ fn a_cup_that_runs_out_of_shells_is_not_an_ace() {
     assert!(result.screens < 4);
     assert_eq!(result.word, "CLEAR");
     assert!(g.save.scores.is_empty());
+}
+
+#[test]
+fn a_worse_cup_is_not_a_new_best_and_an_endless_loss_starts_one() {
+    let mut g = game();
+    g.start_cup(0xC0FFEE);
+    g.finish_run();
+    assert!(g.play.cup_new_best);
+    let kept = g.save.cup_best(0xC0FFEE).unwrap();
+    g.start_cup(0xC0FFEE);
+    g.play.run.as_mut().unwrap().shells = 0;
+    g.finish_run();
+    assert!(
+        !g.play.cup_new_best,
+        "running out before the first mark is not better"
+    );
+    assert_eq!(g.save.cup_best(0xC0FFEE).unwrap(), kept);
+
+    let mut g = playing(0xC0FFEE);
+    g.finish_run();
+    assert!(!g.play.cup);
+    assert_eq!(g.mode, Mode::GameOver);
+    tick(&mut g, keys(&[Key::N]));
+    assert!(g.play.cup);
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(g.play.last_seed, 0xC0FFEE);
 }
 
 #[test]

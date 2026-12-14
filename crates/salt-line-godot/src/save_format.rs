@@ -13,6 +13,7 @@
 //! learned 0
 //! challenge <index> <shells_left>
 //! custom_challenge <layout_digest> <shells_left>
+//! cup <seed> <aces> <screens> <shells>
 //! seasonal <token>
 //! haptics 1
 //! bind fire SPACE A
@@ -23,7 +24,8 @@
 //! settings (`touch_aim`, `arc_hint`, `last_arc`, `idle_demo`, `controller`, `seasonal`, `haptics`) appear
 //! only once the player has chosen a value. There is one `challenge` line per bundled challenge
 //! cleared and one `custom_challenge` line per custom layout cleared (each keeping the most
-//! shells left over), one `bind` line per overridden action, and one `run` line per board
+//! shells left over), one `cup` line per remembered seed (aces, then screens,
+//! then shells left), one `bind` line per overridden action, and one `run` line per board
 //! entry, best first. Lines are written in the order shown.
 //!
 //! # A line-based format with forward-compatible versioning
@@ -57,6 +59,27 @@ pub const VERSION: u32 = 2;
 /// Leaderboard depth kept on disk. Entries past this rank are dropped when
 /// the board is sorted.
 pub const KEEP: usize = 20;
+/// Cup results kept, one per seed. Past this, a new seed is stored only
+/// when it outranks the weakest one already kept.
+pub const CUP_KEEP: usize = 32;
+
+/// Best four-screen cup on one seed. Not an endless-board entry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CupMark {
+    pub seed: u64,
+    /// Screens cleared in one shot.
+    pub aces: u8,
+    /// Screens cleared. A cup that runs out of shells stops short of four.
+    pub screens: u8,
+    /// Shells left. The last tiebreak, higher is better.
+    pub shells: i32,
+}
+
+impl CupMark {
+    fn rank(self) -> (u8, u8, i32) {
+        (self.screens, self.aces, self.shells)
+    }
+}
 
 /// One finished run. Score is screens cleared, tiebreak shells then shots
 /// (DESIGN §1).
@@ -207,6 +230,8 @@ pub struct Save {
     /// Custom challenges cleared: (layout digest, most shells left over).
     /// At most one entry per layout digest, in digest order.
     pub custom_challenges: Vec<(u64, u8)>,
+    /// Cup results, one per seed, in seed order, at most [`CUP_KEEP`].
+    pub cups: Vec<CupMark>,
     /// Cosmetic target skins. Missing or malformed settings use Auto.
     pub seasonal: Option<crate::seasonal::Seasonal>,
     /// The game is felt through the phone (`haptics.rs`). `None` until the
@@ -276,6 +301,45 @@ impl Save {
             }
         }
     }
+
+    /// Best cup on `seed`, if one is kept.
+    pub fn cup_best(&self, seed: u64) -> Option<CupMark> {
+        self.cups.iter().copied().find(|c| c.seed == seed)
+    }
+
+    /// Remember a cup when it beats the one kept for `seed`.
+    ///
+    /// More screens, then more aces, then more shells left. A first result
+    /// on a seed is a best. Returns whether the kept mark changed.
+    pub fn record_cup(&mut self, seed: u64, aces: u8, screens: u8, shells: i32) -> bool {
+        let next = CupMark {
+            seed,
+            aces,
+            screens,
+            shells,
+        };
+        if let Some(slot) = self.cups.iter_mut().find(|c| c.seed == seed) {
+            if slot.rank() >= next.rank() {
+                return false;
+            }
+            *slot = next;
+            return true;
+        }
+        if self.cups.len() >= CUP_KEEP {
+            let Some(weakest) = self.cups.iter().map(|c| c.rank()).min() else {
+                return false;
+            };
+            if next.rank() <= weakest {
+                return false;
+            }
+            if let Some(drop) = self.cups.iter().position(|c| c.rank() == weakest) {
+                self.cups.remove(drop);
+            }
+        }
+        self.cups.push(next);
+        self.cups.sort_by_key(|c| c.seed);
+        true
+    }
 }
 
 impl Default for Save {
@@ -294,6 +358,7 @@ impl Default for Save {
             controller: None,
             challenges: Vec::new(),
             custom_challenges: Vec::new(),
+            cups: Vec::new(),
             seasonal: None,
             haptics: None,
             from_the_future: false,
@@ -362,6 +427,17 @@ impl Save {
                     let left = it.next().and_then(|s| s.parse::<u8>().ok());
                     if let (Some(digest), Some(left)) = (digest, left) {
                         save.record_custom_challenge(digest, left);
+                    }
+                }
+                Some("cup") => {
+                    let seed = it.next().and_then(|s| s.parse::<u64>().ok());
+                    let aces = it.next().and_then(|s| s.parse::<u8>().ok());
+                    let screens = it.next().and_then(|s| s.parse::<u8>().ok());
+                    let shells = it.next().and_then(|s| s.parse::<i32>().ok());
+                    if let (Some(seed), Some(aces), Some(screens), Some(shells)) =
+                        (seed, aces, screens, shells)
+                    {
+                        save.record_cup(seed, aces, screens, shells);
                     }
                 }
                 Some("controller") => {
@@ -470,6 +546,12 @@ impl Save {
         }
         for (digest, left) in &self.custom_challenges {
             out.push_str(&format!("custom_challenge {digest} {left}\n"));
+        }
+        for cup in &self.cups {
+            out.push_str(&format!(
+                "cup {} {} {} {}\n",
+                cup.seed, cup.aces, cup.screens, cup.shells
+            ));
         }
         if let Some(season) = self.seasonal {
             out.push_str(&format!("seasonal {}\n", season.token()));
@@ -1005,6 +1087,29 @@ mod tests {
     #[case(ArcHint::Wind)]
     fn arc_hint_tokens_round_trip(#[case] h: ArcHint) {
         assert_eq!(ArcHint::from_token(h.token()), Some(h));
+    }
+
+    #[test]
+    fn a_cup_keeps_the_better_mark_and_round_trips() {
+        let mut save = Save::default();
+        assert!(save.record_cup(9, 1, 4, 3));
+        assert!(!save.record_cup(9, 1, 4, 2), "fewer shells is not a best");
+        assert!(save.record_cup(9, 2, 4, 0), "more aces is");
+        assert_eq!(save.cup_best(9).unwrap().aces, 2);
+        assert!(!save.record_cup(9, 4, 3, 99), "dying early is not a best");
+        let back = Save::parse(&save.serialize());
+        assert_eq!(back.cup_best(9), save.cup_best(9));
+        assert!(back.scores.is_empty(), "a cup is not an endless score");
+        // A full table keeps a new seed only when it outranks the weakest.
+        let mut full = Save::default();
+        for seed in 0..CUP_KEEP as u64 {
+            assert!(full.record_cup(seed, 4, 4, 10));
+        }
+        assert!(!full.record_cup(1000, 0, 1, 0));
+        assert!(full.cup_best(1000).is_none());
+        assert!(full.record_cup(1000, 4, 4, 11));
+        assert_eq!(full.cups.len(), CUP_KEEP);
+        assert_eq!(full.cup_best(1000).unwrap().shells, 11);
     }
 
     /// The on-disk format, pinned. Players edit this file by hand, so a change
