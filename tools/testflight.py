@@ -576,7 +576,12 @@ def profile_certificate_ids(profile):
     return found
 
 def choose_profile(profiles, bundle_resource_id, certificate_id):
-    """Newest ACTIVE App Store profile for this bundle id and certificate."""
+    """Newest ACTIVE App Store profile that includes this certificate.
+
+    The profile may list other certificates beside this one. A profile
+    that does not include it, such as an older Xcode profile that only
+    has a previous distribution certificate, is not a match.
+    """
     matches = []
     for profile in profiles:
         attrs = profile.get("attributes") or {}
@@ -635,8 +640,10 @@ def der_certificate_serial(der, read_serial=None):
     return normalize_serial(proc.stdout.decode("utf-8", "replace"))
 
 def profile_covers(plist_bytes, bundle_id, serial, read_serial=None):
-    """True when the profile's embedded cert and app id match this archive.
+    """True when any embedded certificate is the keychain certificate.
 
+    Xcode's App Store profile embeds the current distribution certificate
+    and an older one. The extra certificate does not reject the profile.
     application-identifier is TEAMID.bundle. The team id is ten letters or
     digits, so a longer bundle id cannot pass by being a suffix.
     """
