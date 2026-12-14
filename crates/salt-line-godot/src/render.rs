@@ -315,7 +315,11 @@ impl Painter<'_> {
         }
 
         if trial_state.hit_left > 0.0 && !simulation.finished() {
-            self.draw_line_plate(&format!("HIT +{}", trial_state.hit_points), true);
+            if trial_state.hit_points > 0 {
+                self.draw_line_plate(&format!("HIT +{}", trial_state.hit_points), true);
+            } else if let Some(word) = trial_state.miss_word {
+                self.draw_line_plate(word, false);
+            }
         }
 
         let seconds = (salt_line_sim::trial::ROUND_TICKS - simulation.tick()).div_ceil(120);
@@ -2305,6 +2309,12 @@ mod tests {
         g.trial.as_mut().unwrap().hit_left = 0.0;
         let (gone, _) = draw(&g);
         assert_eq!(plain.bytes(), gone.bytes());
+        g.trial.as_mut().unwrap().hit_left = 0.4;
+        g.trial.as_mut().unwrap().hit_points = 0;
+        g.trial.as_mut().unwrap().miss_word = Some("SHORT");
+        let (miss, _) = draw(&g);
+        assert_ne!(plain.bytes(), miss.bytes());
+        assert_ne!(hit.bytes(), miss.bytes());
     }
 
     /// Draw `g` as the node would, into a canvas the size the core asked for.

@@ -19,6 +19,14 @@ const MAX_DRONES: usize = 4;
 const WIDTH: f64 = 320.0;
 const HEIGHT: f64 = 180.0;
 const ORIGIN: Vec2 = Vec2::new(30.0, 15.0);
+/// Spawn height, inclusive. Every height in this range is a legal drone.
+pub const SPAWN_Y_MIN: f64 = 55.0;
+pub const SPAWN_Y_MAX: f64 = 150.0;
+/// Leftward speed, inclusive, world units per second.
+pub const SPAWN_SPEED_MIN: f64 = 25.0;
+pub const SPAWN_SPEED_MAX: f64 = 45.0;
+/// Wind is uniform in `[-WIND_SPAN, WIND_SPAN)`.
+pub const WIND_SPAN: f64 = 3.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drone {
@@ -53,10 +61,40 @@ pub enum FireResult {
 pub enum Event {
     Spawned(u32),
     Fired(u32),
-    Hit { projectile: u32, drone: u32 },
+    Hit {
+        projectile: u32,
+        drone: u32,
+    },
     Escaped(u32),
-    Missed(u32),
+    /// The shell left the arena. `read` is the correction.
+    Missed {
+        projectile: u32,
+        read: TrialMiss,
+    },
     Finished,
+}
+/// Where a missed shell was, relative to the nearest drone still in the air.
+/// A player who can read this can tell a fair shot from a miss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrialMiss {
+    /// Fell short of the drone.
+    Short,
+    /// Flew past the drone.
+    Long,
+    /// Reached the drone's line and was above it.
+    High,
+    /// Reached the drone's line and was below it.
+    Low,
+}
+impl TrialMiss {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Short => "SHORT",
+            Self::Long => "LONG",
+            Self::High => "HIGH",
+            Self::Low => "LOW",
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub struct Trial {
@@ -75,7 +113,7 @@ pub struct Trial {
 impl Trial {
     pub fn new(seed: u64) -> Self {
         let mut rng = Pcg32::new(seed);
-        let wind = rng.signed(3.0);
+        let wind = rng.signed(WIND_SPAN);
         Self {
             tick: 0,
             ammo: START_AMMO,
@@ -187,8 +225,8 @@ impl Trial {
             self.next_drone += 1;
             self.drones.push(Drone {
                 id,
-                position: Vec2::new(WIDTH + 5.0, self.rng.range_f64(55.0, 150.0)),
-                velocity: Vec2::new(-self.rng.range_f64(25.0, 45.0), 0.0),
+                position: Vec2::new(WIDTH + 5.0, self.rng.range_f64(SPAWN_Y_MIN, SPAWN_Y_MAX)),
+                velocity: Vec2::new(-self.rng.range_f64(SPAWN_SPEED_MIN, SPAWN_SPEED_MAX), 0.0),
             });
             self.events.push(Event::Spawned(id));
         }
@@ -218,18 +256,29 @@ impl Trial {
             self.score += HIT_POINTS;
             self.events.push(Event::Hit { projectile, drone });
         }
+        let misses: Vec<_> = self
+            .projectiles
+            .iter()
+            .filter(|p| !hit_shells.contains(&p.id))
+            .filter(|p| {
+                p.position.x < 0.0
+                    || p.position.x > WIDTH
+                    || p.position.y < 0.0
+                    || p.position.y > HEIGHT
+            })
+            .map(|p| (p.id, miss_read(p.position, &self.drones)))
+            .collect();
+        for (projectile, read) in misses {
+            self.events.push(Event::Missed { projectile, read });
+        }
         self.projectiles.retain(|p| {
             if hit_shells.contains(&p.id) {
                 return false;
             }
-            let alive = p.position.x >= 0.0
+            p.position.x >= 0.0
                 && p.position.x <= WIDTH
                 && p.position.y >= 0.0
-                && p.position.y <= HEIGHT;
-            if !alive {
-                self.events.push(Event::Missed(p.id));
-            }
-            alive
+                && p.position.y <= HEIGHT
         });
         self.drones.retain_mut(|d| {
             if hit_drones.contains(&d.id) {
@@ -249,6 +298,124 @@ impl Trial {
             self.events.push(Event::Finished);
         }
     }
+}
+
+/// The correction for a shell that left the arena at `shell`.
+///
+/// Within 12 units of a drone's x the miss is vertical. Otherwise it is
+/// short or long of that drone. With no drone left, the edge it left by
+/// is the word.
+pub fn miss_read(shell: Vec2, drones: &[Drone]) -> TrialMiss {
+    let Some(drone) = drones.iter().min_by(|a, b| {
+        (a.position.x - shell.x)
+            .abs()
+            .total_cmp(&(b.position.x - shell.x).abs())
+    }) else {
+        return if shell.y > HEIGHT {
+            TrialMiss::High
+        } else if shell.y < 0.0 {
+            TrialMiss::Low
+        } else if shell.x > WIDTH {
+            TrialMiss::Long
+        } else {
+            TrialMiss::Short
+        };
+    };
+    if (shell.x - drone.position.x).abs() <= 12.0 {
+        if shell.y >= drone.position.y {
+            TrialMiss::High
+        } else {
+            TrialMiss::Low
+        }
+    } else if shell.x < drone.position.x {
+        TrialMiss::Short
+    } else {
+        TrialMiss::Long
+    }
+}
+
+/// Whether `shot`, fired `delay` ticks after the drone appears, hits it.
+///
+/// One drone, one shell, the round's wind. The same integrator and the same
+/// swept box as [`Trial::step`]. `delay` of 0 fires on the spawn tick.
+pub fn shot_hits(wind: f64, spawn_y: f64, speed: f64, delay: u32, shot: Shot) -> bool {
+    let mut drone = Drone {
+        id: 0,
+        position: Vec2::new(WIDTH + 5.0, spawn_y),
+        velocity: Vec2::new(-speed, 0.0),
+    };
+    for _ in 0..delay {
+        drone.position.x += drone.velocity.x * DT;
+        if drone.position.x < -5.0 {
+            return false;
+        }
+    }
+    let shot = shot.quantized(&Loadout::default());
+    let mut velocity = shot.velocity(&Loadout::default());
+    let mut position = ORIGIN;
+    for _ in 0..720 {
+        let before = position;
+        advance_projectile(&mut position, &mut velocity, wind);
+        let delta = Vec2::new(drone.velocity.x * DT, 0.0);
+        if translating_box_contact(before, position, drone.bounds(), delta, SHELL_RADIUS).is_some()
+        {
+            return true;
+        }
+        let alive =
+            position.x >= 0.0 && position.x <= WIDTH && position.y >= 0.0 && position.y <= HEIGHT;
+        if !alive {
+            return false;
+        }
+        drone.position.x += delta.x;
+        if drone.position.x < -5.0 {
+            return false;
+        }
+    }
+    false
+}
+
+/// A dialable shot that hits this spawn, if one exists.
+///
+/// Angle and power are on the 10-tick grid the trial actually aims with.
+/// The search aims a closed-form shell at the drone, then checks that shot
+/// and its grid neighbours in the real integrator.
+pub fn legal_intercept(wind: f64, spawn_y: f64, speed: f64) -> Option<(Shot, u32)> {
+    for delay in (0..960).step_by(24) {
+        let born = WIDTH + 5.0 - speed * DT * delay as f64;
+        if born < 40.0 {
+            break;
+        }
+        for flight in (20..360).step_by(10) {
+            let moved = delay as f64 + flight as f64 - 1.0;
+            let x = WIDTH + 5.0 - speed * DT * moved;
+            if !(20.0..WIDTH).contains(&x) {
+                continue;
+            }
+            let n = flight as f64;
+            let half = n * (n + 1.0) / 2.0;
+            let vx = (x - ORIGIN.x - wind * DT * DT * half) / (DT * n);
+            let vy = (spawn_y - ORIGIN.y + crate::GRAVITY * DT * DT * half) / (DT * n);
+            if vx <= 0.0 {
+                continue;
+            }
+            let aim = crate::dmath::angle_ticks_from_dir(vx, vy);
+            let aim = ((aim + 5) / 10) * 10;
+            let speed_v = (vx * vx + vy * vy).sqrt();
+            let t = ((speed_v - crate::POWER_MIN) / (crate::POWER_MAX - crate::POWER_MIN))
+                .clamp(0.0, 1.0);
+            let power = ((t * crate::POWER_TICKS_MAX as f64).round() as i32 + 5) / 10 * 10;
+            for (da, dp) in [(0, 0), (10, 0), (-10, 0), (0, 10), (0, -10)] {
+                let shot = Shot::new(
+                    (aim + da).clamp(0, crate::dmath::MAX_ANGLE_TICKS),
+                    (power + dp).clamp(0, crate::POWER_TICKS_MAX),
+                );
+                if shot_hits(wind, spawn_y, speed, delay, shot) {
+                    return Some((shot, delay));
+                }
+            }
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -449,5 +616,66 @@ mod tests {
             shot: Shot::default(),
         });
         assert!(matches!(r.play(), Err(ReplayError::InvalidTickOrder)));
+    }
+
+    #[test]
+    fn the_shot_the_search_names_does_hit() {
+        let (shot, delay) = legal_intercept(0.0, 80.0, 30.0).expect("a legal shot");
+        assert!(shot_hits(0.0, 80.0, 30.0, delay, shot));
+    }
+
+    #[test]
+    fn a_miss_above_the_drone_reads_high_and_a_short_fall_reads_short() {
+        let drone = Drone {
+            id: 0,
+            position: Vec2::new(120.0, 80.0),
+            velocity: Vec2::default(),
+        };
+        let drones = [drone];
+        assert_eq!(miss_read(Vec2::new(120.0, 140.0), &drones), TrialMiss::High);
+        assert_eq!(miss_read(Vec2::new(120.0, 40.0), &drones), TrialMiss::Low);
+        assert_eq!(miss_read(Vec2::new(40.0, 80.0), &drones), TrialMiss::Short);
+        assert_eq!(miss_read(Vec2::new(200.0, 80.0), &drones), TrialMiss::Long);
+        assert_eq!(TrialMiss::Short.word(), "SHORT");
+    }
+
+    #[test]
+    fn every_spawn_in_the_box_can_be_hit_by_a_legal_shot() {
+        let heights = [SPAWN_Y_MIN, 80.0, 110.0, 140.0, SPAWN_Y_MAX];
+        let speeds = [SPAWN_SPEED_MIN, 35.0, SPAWN_SPEED_MAX];
+        let winds = [-WIND_SPAN + 0.05, 0.0, WIND_SPAN - 0.05];
+        for y in heights {
+            for speed in speeds {
+                for wind in winds {
+                    assert!(
+                        legal_intercept(wind, y, speed).is_some(),
+                        "no legal shot for wind {wind} height {y} speed {speed}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spawned_drones_stay_inside_the_certified_box() {
+        for seed in [1u64, 42, 20_000, 0xC0FFEE] {
+            let mut t = Trial::new(seed);
+            assert!(t.wind > -WIND_SPAN && t.wind < WIND_SPAN);
+            let mut seen = 0;
+            while !t.finished() {
+                t.step();
+                for d in t.drones() {
+                    if d.position.x > WIDTH {
+                        seen += 1;
+                        assert!((SPAWN_Y_MIN..=SPAWN_Y_MAX).contains(&d.position.y));
+                        let speed = -d.velocity.x;
+                        assert!((SPAWN_SPEED_MIN..=SPAWN_SPEED_MAX).contains(&speed));
+                    }
+                }
+                // Only count the spawn tick, when x is still past the edge.
+                t.drones.clear();
+            }
+            assert!(seen > 0, "seed {seed} spawned nothing");
+        }
     }
 }

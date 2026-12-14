@@ -12,7 +12,10 @@ pub(crate) struct TrialState {
     /// Seconds left on the hit plate. Zero hides it. It does not block fire.
     pub(crate) hit_left: f64,
     /// Points named on the plate, 25 per drone caught in this flash.
+    /// Zero while the plate is a miss word.
     pub(crate) hit_points: u32,
+    /// The miss word, when the plate is a miss rather than a hit.
+    pub(crate) miss_word: Option<&'static str>,
     /// The result line, set once when the round ends. Empty when there is
     /// no best to name.
     pub(crate) result_line: String,
@@ -30,6 +33,7 @@ impl TrialState {
             power_ticks: 600,
             hit_left: 0.0,
             hit_points: 0,
+            miss_word: None,
             result_line: String::new(),
         }
     }
@@ -144,7 +148,7 @@ impl Game {
             if auto_fire {
                 self.fire_trial();
             }
-            let (hits, finished, replay) = {
+            let (hits, finished, replay, miss) = {
                 let trial = self.trial.as_mut().unwrap();
                 trial.simulation.step();
                 trial.accumulator -= salt_line_sim::DT;
@@ -154,6 +158,10 @@ impl Game {
                     .filter(|e| matches!(e, salt_line_sim::trial::Event::Hit { .. }))
                     .count();
                 let finished = events.contains(&salt_line_sim::trial::Event::Finished);
+                let miss = events.iter().rev().find_map(|e| match e {
+                    salt_line_sim::trial::Event::Missed { read, .. } => Some(read.word()),
+                    _ => None,
+                });
                 let replay = finished.then(|| {
                     salt_line_sim::trial::Replay {
                         rules_version: salt_line_sim::trial::RULES_VERSION,
@@ -163,7 +171,7 @@ impl Game {
                     .encode()
                     .ok()
                 });
-                (hits, finished, replay.flatten())
+                (hits, finished, replay.flatten(), miss)
             };
             if hits > 0 {
                 let trial = self.trial.as_mut().unwrap();
@@ -171,8 +179,14 @@ impl Game {
                     trial.hit_points = 0;
                 }
                 trial.hit_points += salt_line_sim::trial::HIT_POINTS * hits as u32;
+                trial.miss_word = None;
                 trial.hit_left = 0.45;
                 self.play(Sound::Structure);
+            } else if let Some(word) = miss {
+                let trial = self.trial.as_mut().unwrap();
+                trial.hit_points = 0;
+                trial.miss_word = Some(word);
+                trial.hit_left = 0.45;
             }
             if finished {
                 let score = self
