@@ -15,12 +15,14 @@ then sends the archive with xcodebuild destination=upload.
 
 GitHub Actions sets all three (docs/testflight.md). Xcode 26 rejects
 CODE_SIGN_STYLE=Automatic together with CODE_SIGN_IDENTITY=Apple
-Distribution: automatic signing is development-only. The CI archive is
-therefore manual. The script downloads an App Store profile for the
-bundle id that contains the Apple Distribution certificate already in
-the keychain, creating one only when none is active. Creating that
-profile needs an Admin team key. It then archives and exports with that
-profile.
+Distribution: automatic signing is development-only. A manually created
+App Store profile is archived with CODE_SIGN_STYLE=Manual. An
+Xcode-managed profile (IsXcodeManaged) cannot be used that way, so the
+archive leaves the identity unset and uses automatic signing with
+-allowProvisioningUpdates. The script downloads an App Store profile for
+the bundle id that contains the Apple Distribution certificate already
+in the keychain, creating one only when none is active. Creating that
+profile needs an Admin team key.
 An upload exports an IPA (destination=export) and sends it with xcrun
 altool. destination=upload ignores -authenticationKeyPath on a CI runner
 and asks for a signed-in Apple ID, which the runner does not have.
@@ -313,13 +315,16 @@ _ASC_RESOURCE_ID = re.compile(r"[A-Za-z0-9-]{1,64}\Z")
 _PROFILE_UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
 _ASC_API = "https://api.appstoreconnect.apple.com"
 
-def archive_command(project, archive, team, identity, auth, profile_name=None):
+def archive_command(project, archive, team, identity, auth, profile_name=None, xcode_managed=False):
     """xcodebuild archive.
 
     Apple Development keeps automatic signing and an empty profile
     specifier: that is the signed-in Xcode account (`just testflight`).
-    Apple Distribution is manual. Xcode 26 treats automatic signing as
-    development, so Automatic plus this identity fails before it signs.
+    A manually created App Store profile is manual. Xcode 26 treats
+    automatic signing as development, so Automatic plus an explicit
+    Apple Distribution identity fails before it signs. An Xcode-managed
+    profile is the other way around: Manual rejects it, so the identity
+    is left unset and -allowProvisioningUpdates stays on.
     """
     if identity not in _CODE_SIGN_IDENTITIES:
         raise ValueError("refusing to pass this code sign identity to xcodebuild")
@@ -335,9 +340,12 @@ def archive_command(project, archive, team, identity, auth, profile_name=None):
         f"PRODUCT_BUNDLE_IDENTIFIER={BUNDLE}",
         f"CODE_SIGN_IDENTITY={identity}",
     ]
-    if identity == "Apple Development":
-        if profile_name:
+    if identity == "Apple Development" or xcode_managed:
+        if identity == "Apple Development" and profile_name:
             raise ValueError("Apple Development archive does not take a provisioning profile name")
+        # Empty identity: Xcode picks the distribution cert in the keychain.
+        # Naming Apple Distribution here is the conflict Xcode 26 rejects.
+        sign_as = "" if xcode_managed else identity
         return [
             *shared,
             "-allowProvisioningUpdates",
@@ -345,7 +353,7 @@ def archive_command(project, archive, team, identity, auth, profile_name=None):
             f"DEVELOPMENT_TEAM={team}",
             f"PRODUCT_BUNDLE_IDENTIFIER={BUNDLE}",
             "CODE_SIGN_STYLE=Automatic",
-            f"CODE_SIGN_IDENTITY={identity}",
+            f"CODE_SIGN_IDENTITY={sign_as}",
             "PROVISIONING_PROFILE_SPECIFIER=",
             "archive",
         ]
@@ -688,6 +696,23 @@ def profiles_for_bundle(profiles, bundle_resource_id):
     )
     return found[:15]
 
+class InstalledProfile:
+    """The profile name Xcode matches, and whether Xcode created it."""
+
+    __slots__ = ("name", "xcode_managed")
+
+    def __init__(self, name, xcode_managed):
+        self.name = name
+        self.xcode_managed = xcode_managed
+
+def profile_is_xcode_managed(plist_bytes):
+    """True when the profile was created by Xcode automatic signing.
+
+    Manual signing rejects that profile. The key is absent on a profile
+    created in Certificates, Identifiers & Profiles.
+    """
+    return plistlib.loads(plist_bytes).get("IsXcodeManaged") is True
+
 def read_profile_metadata(plist_bytes):
     data = plistlib.loads(plist_bytes)
     name = data.get("Name")
@@ -897,7 +922,8 @@ def prepare_distribution_profile(
 ):
     """Download or create the App Store profile and install it.
 
-    Returns the profile Name for PROVISIONING_PROFILE_SPECIFIER.
+    Returns the installed profile. name is for PROVISIONING_PROFILE_SPECIFIER
+    when the profile is not Xcode-managed.
     get(path, token) and post(path, token, body) return decoded JSON.
     sign(data) returns a raw 64-byte ES256 signature. Production uses openssl.
     read_serial replaces openssl when a profile's certificate link is missing.
@@ -952,7 +978,10 @@ def prepare_distribution_profile(
         raw, plist_bytes = fetch_profile_parts(profile_id, read, decoder)
     else:
         raw, plist_bytes = matched
-    return install_provisioning_profile(raw, plist_bytes, profiles_dir)
+    return InstalledProfile(
+        install_provisioning_profile(raw, plist_bytes, profiles_dir),
+        profile_is_xcode_managed(plist_bytes),
+    )
 
 def upload_destination(has_api_key):
     """export when an API key is set; upload for a signed-in Xcode account.
@@ -1148,9 +1177,9 @@ def main():
     with info.open("wb") as f:
         plistlib.dump(metadata, f)
     archive = stage / f"{APP}.xcarchive"
-    profile_name = None
+    installed = None
     if identity == "Apple Distribution":
-        profile_name = prepare_distribution_profile(
+        installed = prepare_distribution_profile(
             os.environ,
             BUNDLE,
             Path.home() / "Library" / "MobileDevice" / "Provisioning Profiles",
@@ -1160,9 +1189,18 @@ def main():
             keychain_distribution_serial(),
             None,
         )
-        print(f"App Store profile: {profile_name}", flush=True)
-        force_manual_signing(project)
-    run(*archive_command(project, archive, team, identity, auth, profile_name))
+        print(f"App Store profile: {installed.name}", flush=True)
+        if installed.xcode_managed:
+            print("Xcode-managed profile: automatic signing", flush=True)
+        else:
+            force_manual_signing(project)
+    # A manual profile name goes on the archive command. An Xcode-managed
+    # profile is installed for Xcode to find, and the command stays automatic.
+    profile_name = None if installed is None or installed.xcode_managed else installed.name
+    run(*archive_command(
+        project, archive, team, identity, auth, profile_name,
+        xcode_managed=installed is not None and installed.xcode_managed,
+    ))
     install_dsyms(archive, dsyms)
     print(f"Archive: {archive}", flush=True)
     if args.upload:

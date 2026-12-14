@@ -251,6 +251,16 @@ class SigningCommandTests(unittest.TestCase):
             self.assertIn("CODE_SIGN_IDENTITY=Apple Distribution", args)
             self.assertNotIn("CODE_SIGN_IDENTITY=Apple Development", args)
             self.assertIn("PROVISIONING_PROFILE_SPECIFIER=Salt Line App Store", args)
+            managed = [str(part) for part in testflight.archive_command(
+                project, archive, _TEAM, "Apple Distribution", auth, xcode_managed=True,
+            )]
+            self.assertIn("-allowProvisioningUpdates", managed)
+            self.assertIn("CODE_SIGN_STYLE=Automatic", managed)
+            self.assertIn("CODE_SIGN_IDENTITY=", managed)
+            self.assertNotIn("CODE_SIGN_IDENTITY=Apple Distribution", managed)
+            self.assertIn("PROVISIONING_PROFILE_SPECIFIER=", managed)
+            start = managed.index("-authenticationKeyPath")
+            self.assertEqual(managed[start:start + len(auth)], auth)
             with self.assertRaises(ValueError):
                 testflight.archive_command(
                     project, archive, _TEAM, "Apple Distribution", auth,
@@ -778,7 +788,8 @@ class DistributionProfileTests(unittest.TestCase):
                 lambda _raw: plist,
                 sign=lambda _data: b"\x22" * 64,
             )
-            self.assertEqual(name, "com.cascadiacollections.saltline App Store")
+            self.assertEqual(name.name, "com.cascadiacollections.saltline App Store")
+            self.assertFalse(name.xcode_managed)
             self.assertEqual(len(posts), 1)
             installed = Path(tmp) / "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.mobileprovision"
             self.assertEqual(installed.read_bytes(), b"profile-bytes")
@@ -840,7 +851,8 @@ class DistributionProfileTests(unittest.TestCase):
                 sign=lambda _data: b"\x22" * 64,
                 read_serial=lambda der: "serial=AB" if der == b"der-cert" else "ff",
             )
-            self.assertIn(":", name)
+            self.assertIn(":", name.name)
+            self.assertFalse(name.xcode_managed)
             installed = Path(tmp) / "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.mobileprovision"
             self.assertEqual(installed.read_bytes(), b"profile-bytes")
 
@@ -946,7 +958,8 @@ class DistributionProfileTests(unittest.TestCase):
                 lambda _raw: plist,
                 sign=lambda _data: b"\x22" * 64,
             )
-            self.assertEqual(name, "com.cascadiacollections.saltline App Store")
+            self.assertEqual(name.name, "com.cascadiacollections.saltline App Store")
+            self.assertFalse(name.xcode_managed)
 
     def test_profile_bytes_must_name_this_bundle_and_certificate(self):
         def covers(app_id):
@@ -975,6 +988,7 @@ class DistributionProfileTests(unittest.TestCase):
         current_plist = plistlib.dumps({
             "Name": current_name,
             "UUID": current_uuid,
+            "IsXcodeManaged": True,
             "Entitlements": {"application-identifier": app_id},
             "DeveloperCertificates": [b"old-cert", b"ci-cert"],
         })
@@ -1066,10 +1080,18 @@ class DistributionProfileTests(unittest.TestCase):
                 sign=lambda _data: b"\x22" * 64,
                 read_serial=lambda der: "serial=E8A6" if der == b"ci-cert" else "serial=91CE",
             )
-            self.assertEqual(name, current_name)
+            self.assertEqual(name.name, current_name)
+            self.assertTrue(name.xcode_managed)
             installed = Path(tmp) / f"{current_uuid}.mobileprovision"
             self.assertEqual(installed.read_bytes(), b"current-profile")
             self.assertFalse((Path(tmp) / "11111111-2222-4333-8444-555555555555.mobileprovision").exists())
+
+    def test_only_an_xcode_managed_flag_selects_automatic_signing(self):
+        plain = plistlib.dumps({"IsXcodeManaged": False, "Name": "n", "UUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"})
+        managed = plistlib.dumps({"IsXcodeManaged": True})
+        self.assertFalse(testflight.profile_is_xcode_managed(plain))
+        self.assertTrue(testflight.profile_is_xcode_managed(managed))
+        self.assertFalse(testflight.profile_is_xcode_managed(plistlib.dumps({"Name": "n"})))
 
     def test_an_xcode_profile_name_is_usable(self):
         name, _uuid = testflight.read_profile_metadata(plistlib.dumps({
