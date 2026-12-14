@@ -17,6 +17,7 @@
 //! streak <best>
 //! seasonal <token>
 //! haptics 1
+//! motion 1
 //! bind fire SPACE A
 //! run <seed> <screens> <shells> <shots> <daily>
 //! ```
@@ -241,6 +242,9 @@ pub struct Save {
     /// The game is felt through the phone (`haptics.rs`). `None` until the
     /// player toggles VIBRATION in Controls, which reads as on.
     pub haptics: Option<bool>,
+    /// Landing shake off. `None` until the player toggles SHAKE in Controls,
+    /// which reads as on. Not a sim input.
+    pub reduced_motion: Option<bool>,
     /// The file on disk was written by a newer build than this one. The save
     /// is treated as empty and, more importantly, is never overwritten — a
     /// player who downgrades for one session should not lose their board.
@@ -366,6 +370,7 @@ impl Default for Save {
             streak_best: 0,
             seasonal: None,
             haptics: None,
+            reduced_motion: None,
             from_the_future: false,
             unreadable: false,
         }
@@ -452,6 +457,13 @@ impl Save {
                 }
                 Some("controller") => {
                     save.controller = match it.next() {
+                        Some("1") => Some(true),
+                        Some("0") => Some(false),
+                        _ => None,
+                    }
+                }
+                Some("motion") => {
+                    save.reduced_motion = match it.next() {
                         Some("1") => Some(true),
                         Some("0") => Some(false),
                         _ => None,
@@ -571,6 +583,9 @@ impl Save {
         }
         if let Some(on) = self.haptics {
             out.push_str(&format!("haptics {}\n", on as u8));
+        }
+        if let Some(on) = self.reduced_motion {
+            out.push_str(&format!("motion {}\n", on as u8));
         }
         for (action, key, pad) in &self.bindings {
             out.push_str(&format!("bind {action} {key} {pad}\n"));

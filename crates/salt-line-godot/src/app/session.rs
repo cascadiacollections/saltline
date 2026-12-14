@@ -49,6 +49,11 @@ impl Game {
         self.save.haptics.unwrap_or(true)
     }
 
+    /// Landing shake. On until the player turns SHAKE off in Controls.
+    pub(crate) fn reduced_motion_on(&self) -> bool {
+        self.save.reduced_motion.unwrap_or(false)
+    }
+
     /// Ask for the players' volume to follow the save's.
     pub(super) fn apply_volume(&mut self) {
         self.fx.push(Effect::Volume(self.volume_db()));
