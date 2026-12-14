@@ -1,6 +1,7 @@
 """The TestFlight export declares the same iOS floor the Rust binary is linked at."""
 import base64
 import contextlib
+import email.message
 import io
 import json
 import plistlib
@@ -1023,6 +1024,7 @@ class DistributionProfileTests(unittest.TestCase):
                             "profileType": "IOS_APP_STORE",
                             "profileState": "ACTIVE",
                             "expirationDate": "2026-12-06T00:00:00Z",
+                            "profileContent": content(b"december-profile"),
                         },
                         "relationships": {"bundleId": {"data": {"id": "BID"}}},
                     },
@@ -1033,18 +1035,16 @@ class DistributionProfileTests(unittest.TestCase):
                             "profileType": "IOS_APP_STORE",
                             "profileState": "ACTIVE",
                             "expirationDate": "2027-12-13T00:00:00Z",
+                            "profileContent": content(b"current-profile"),
                         },
                         "relationships": {"bundleId": {"data": {"id": "BID"}}},
                     },
                 ]}
-            if path == "/v1/profiles/STORE2027":
-                return {"data": {"id": "STORE2027", "attributes": {
-                    "profileContent": content(b"current-profile"),
-                }}}
-            if path == "/v1/profiles/DEC6PROF":
-                return {"data": {"id": "DEC6PROF", "attributes": {
-                    "profileContent": content(b"december-profile"),
-                }}}
+            if path.startswith("/v1/profiles/"):
+                raise RuntimeError(
+                    "App Store Connect GET failed (404): "
+                    "The specified resource does not exist"
+                )
             raise AssertionError(path)
 
         def post(path, token, body):
@@ -1086,7 +1086,7 @@ class DistributionProfileTests(unittest.TestCase):
 
         def opener(request, timeout):
             raise urllib.error.HTTPError(
-                request.full_url, 403, "Forbidden", {}, io.BytesIO(body),
+                request.full_url, 403, "Forbidden", email.message.Message(), io.BytesIO(body),
             )
 
         with self.assertRaises(RuntimeError) as raised:
