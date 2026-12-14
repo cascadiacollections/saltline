@@ -80,6 +80,14 @@ Salvage still refunds inside 30, and Chalk Marks still paints the exact
 landing. The word stays until the next shell leaves. It is not logged and
 it does not change a replay's outcome.
 
+**Cup.** Four screens, one band, then a grade and a stop. The draft that
+would open there is an endless-run choice, so a cup does not offer it.
+The grade is ACE when every screen was a one-shot, NICE for two or more
+one-shots, OK for one, CLEAR for none. SAME SEED plays those four again.
+NEXT CUP is another seed. A cup is not written to the endless board and
+does not replace a run kept for CONTINUE. Running out of shells ends it
+early, with the screens it did clear.
+
 ---
 
 ## 2. Terrain generator

@@ -615,6 +615,14 @@ impl Painter<'_> {
                     seed_text,
                     fg,
                 );
+                let cup = self.g.input_label(Action::Cup);
+                y = self.menu_row(
+                    y,
+                    Action::Cup,
+                    &format!("{cup}      4 SCREEN CUP"),
+                    "CUP",
+                    fg,
+                );
                 if !self.plated() {
                     let challenges = self.g.input_label(Action::Challenges);
                     let total = salt_line_sim::challenge::ALL.len();
@@ -930,11 +938,14 @@ impl Painter<'_> {
                 let is_challenge =
                     self.g.play.challenge.is_some() || self.g.play.custom_challenge.is_some();
                 let challenge_over = is_challenge && self.g.challenge_failed();
-                let heading = if is_challenge {
+                let cup = self.g.play.cup.then(|| self.g.cup_result());
+                let heading = if let Some(cup) = cup {
+                    format!("CUP {}", cup.word)
+                } else if is_challenge {
                     if challenge_over {
-                        "CHALLENGE FAILED"
+                        "CHALLENGE FAILED".to_string()
                     } else {
-                        "CHALLENGE COMPLETE"
+                        "CHALLENGE COMPLETE".to_string()
                     }
                 } else if self
                     .g
@@ -943,11 +954,11 @@ impl Painter<'_> {
                     .as_ref()
                     .is_some_and(|r| !r.is_over() && self.g.tier.run_capped(r.screens_cleared))
                 {
-                    "END OF SHAREWARE"
+                    "END OF SHAREWARE".to_string()
                 } else {
-                    "OUT OF SHELLS"
+                    "OUT OF SHELLS".to_string()
                 };
-                self.centred(y, heading, alert);
+                self.centred(y, &heading, alert);
                 y += 14;
                 if let Some(layout) = self.g.play.custom_challenge.as_ref() {
                     let best = self
@@ -981,6 +992,17 @@ impl Painter<'_> {
                     y += 8;
                     self.centred(y, "BEST SHELLS LEFT", dim);
                     y += 14;
+                } else if let Some(cup) = cup {
+                    let shells = self.g.play.run.as_ref().map(|r| r.shells).unwrap_or(0);
+                    let aces = if cup.aces == 1 {
+                        "1 ACE".to_string()
+                    } else {
+                        format!("{} ACES", cup.aces)
+                    };
+                    self.centred(y, &format!("{aces}  {} SCREENS", cup.screens), fg);
+                    y += 8;
+                    self.centred(y, &format!("{shells} SHELLS LEFT"), dim);
+                    y += 14;
                 } else if let Some(run) = self.g.play.run.as_ref() {
                     let (screens, shells, shots) = run.score();
                     let seed = run.run_seed;
@@ -994,7 +1016,13 @@ impl Painter<'_> {
                 // WATCH only for a run kept to watch (not a `--salt-screen`
                 // jump, whose log cannot rebuild it).
                 let challenge = is_challenge;
-                let rows: Vec<(Action, &str)> = if challenge {
+                let rows: Vec<(Action, &str)> = if self.g.play.cup {
+                    vec![
+                        (Action::Replay, "SAME SEED"),
+                        (Action::NewRun, "NEXT CUP"),
+                        (Action::Confirm, "TITLE"),
+                    ]
+                } else if challenge {
                     let again = if challenge_over {
                         "RETRY"
                     } else {
@@ -1641,7 +1669,11 @@ impl Painter<'_> {
 
         // Screen index, bottom right, small. No score during the run
         // (DESIGN §1).
-        let idx = format!("{}", index + 1);
+        let idx = if self.g.play.cup {
+            format!("{}/{}", index + 1, salt_line_sim::BAND_LEN)
+        } else {
+            format!("{}", index + 1)
+        };
         let ix = w - crate::font::small_width(&idx) as i32 - 3 - ex;
         self.canvas.text_small(ix, self.canvas.h - 8 - ey, &idx, fg);
 
@@ -2688,6 +2720,7 @@ mod tests {
                 Action::Challenges,
                 Action::Confirm,
                 Action::Seed,
+                Action::Cup,
                 Action::Versus,
                 Action::Controls,
                 Action::Back
@@ -2710,6 +2743,7 @@ mod tests {
                 Action::Confirm,
                 Action::NewRun,
                 Action::Seed,
+                Action::Cup,
                 Action::Versus,
                 Action::Controls,
                 Action::Back,
@@ -2844,6 +2878,7 @@ mod tests {
                 Action::Confirm,
                 Action::NewRun,
                 Action::Seed,
+                Action::Cup,
                 Action::Versus,
                 Action::Controls,
                 Action::Back,

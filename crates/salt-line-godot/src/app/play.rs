@@ -42,6 +42,7 @@ impl Game {
         self.new_preview();
         self.play.clear_hold = 0.0;
         self.play.miss = None;
+        self.play.cup = false;
         self.play.sky_time = 0.0;
         self.play.cam_x = 0;
         self.play.cam_target = 0.0;
@@ -57,6 +58,19 @@ impl Game {
         self.apply_buffer_size();
         self.begin_persisting();
         self.note(format!("SEED {}", format_seed(seed)));
+    }
+
+    /// Four screens of `seed`, then a grade. The run kept for CONTINUE is
+    /// left where it was: a cup is not written over it and is not resumed.
+    pub(crate) fn start_cup(&mut self, seed: u64) {
+        let saved = self.run_file.resumable.take();
+        let saved_len = self.run_file.run_saved_len;
+        self.start_run(seed, false);
+        self.run_file.resumable = saved;
+        self.run_file.run_saved_len = saved_len;
+        self.run_file.run_persist = false;
+        self.play.cup = true;
+        self.note("CUP  4 SCREENS".into());
     }
 
     /// Start the bundled one-gun course without touching the saved run.
@@ -339,7 +353,11 @@ impl Game {
                         // like any other run.
                         self.finish_run();
                     } else if advanced {
-                        self.after_screen_change();
+                        if self.cup_over() {
+                            self.finish_cup();
+                        } else {
+                            self.after_screen_change();
+                        }
                     }
                 }
             }
@@ -489,6 +507,10 @@ impl Game {
         if self.spectating() {
             return;
         }
+        if self.play.cup {
+            self.finish_cup();
+            return;
+        }
         if self.play.challenge.is_some() || self.play.custom_challenge.is_some() {
             self.run_file.run_persist = false;
             self.mode = Mode::GameOver;
@@ -614,6 +636,49 @@ impl Game {
                     .total_cmp(&(b.centre_x() - x).abs())
             })?;
         Some(crate::presentation::miss_read(x, target.centre_x()))
+    }
+
+    /// The cup has cleared its four screens. The draft that would open
+    /// there belongs to an endless run, so the cup stops instead.
+    fn cup_over(&self) -> bool {
+        self.play.cup
+            && self
+                .play
+                .run
+                .as_ref()
+                .is_some_and(|r| r.screens_cleared >= salt_line_sim::BAND_LEN && !r.is_over())
+    }
+
+    /// End a cup. Not scored on the endless board, and not kept to continue.
+    fn finish_cup(&mut self) {
+        self.run_file.run_persist = false;
+        self.play.miss = None;
+        self.status_time = 0.0;
+        self.mode = Mode::GameOver;
+    }
+
+    /// Aces and the word for the cup on screen.
+    pub(crate) fn cup_result(&self) -> crate::presentation::CupResult {
+        let mut counts: Vec<u32> = Vec::new();
+        let screens = self
+            .play
+            .run
+            .as_ref()
+            .map(|run| {
+                for shot in &run.log {
+                    if shot.angle_ticks == salt_line_sim::replay::DRAFT_MARK {
+                        continue;
+                    }
+                    let i = shot.screen_index as usize;
+                    if counts.len() <= i {
+                        counts.resize(i + 1, 0);
+                    }
+                    counts[i] = counts[i].saturating_add(1);
+                }
+                run.screens_cleared
+            })
+            .unwrap_or(0);
+        crate::presentation::cup_result(&counts, screens)
     }
 
     /// What the clear plate says for the run on screen.

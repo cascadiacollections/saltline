@@ -12,6 +12,11 @@ second. See RELEASING.md for the release steps.
 
 ### Added
 
+- A four-screen cup. It ends on a grade (ACE, NICE, OK, or CLEAR) instead
+  of opening the draft, then offers the same four screens or a new seed.
+  It is not saved on the endless board and does not replace CONTINUE.
+  The corner counts the screens as 1/4 through 4/4.
+
 - A miss names itself when the crater appears: SHORT, LONG, or CLOSE.
   CLOSE is a wide band around the target and does not say which side.
   The word stays until the next shell leaves. A shot that hits a

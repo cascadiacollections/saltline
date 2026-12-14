@@ -276,6 +276,47 @@ pub fn miss_read(landing_x: f64, target_x: f64) -> MissRead {
     }
 }
 
+/// How a finished or abandoned cup reads.
+///
+/// Four screens, every one a one-shot, is ACE. Two or more one-shots is
+/// NICE. One is OK. None is CLEAR. The per-shot plates already said this
+/// one screen at a time; the word is the session.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CupResult {
+    /// ACE, NICE, OK, or CLEAR.
+    pub word: &'static str,
+    /// Screens cleared in one shot.
+    pub aces: u32,
+    /// Screens cleared, including a supply screen, which is not an ace.
+    pub screens: u32,
+}
+
+/// `shot_counts[i]` is how many shots screen `i` took. A cleared screen
+/// with a count of 1 is an ace. Shots on a screen that was not cleared
+/// (the shell that ended the cup) are past `screens` and do not count.
+/// `screens` can be higher than the counts when a supply screen took none.
+pub fn cup_result(shot_counts: &[u32], screens: u32) -> CupResult {
+    let aces = shot_counts
+        .iter()
+        .take(screens as usize)
+        .filter(|&&n| n == 1)
+        .count() as u32;
+    let word = if screens >= 4 && aces == screens {
+        "ACE"
+    } else if aces >= 2 {
+        "NICE"
+    } else if aces == 1 {
+        "OK"
+    } else {
+        "CLEAR"
+    };
+    CupResult {
+        word,
+        aces,
+        screens,
+    }
+}
+
 /// The plate for a screen cleared in `shots`, leaving `streak_after` as the
 /// one-shot streak, banking `banked` shells.
 ///
@@ -420,6 +461,24 @@ mod tests {
         assert_eq!(MissRead::Short.word(), "SHORT");
         assert_eq!(MissRead::Long.word(), "LONG");
         assert_eq!(MissRead::Close.word(), "CLOSE");
+    }
+
+    #[test]
+    fn a_cup_of_four_aces_is_an_ace_and_a_short_one_is_not() {
+        let four = cup_result(&[1, 1, 1, 1], 4);
+        assert_eq!(four.word, "ACE");
+        assert_eq!(four.aces, 4);
+        assert_eq!(cup_result(&[1, 1, 2, 1], 4).word, "NICE");
+        assert_eq!(cup_result(&[1, 3, 4, 2], 4).word, "OK");
+        assert_eq!(cup_result(&[2, 2, 2, 5], 4).word, "CLEAR");
+        // Ran out before the four. Two one-shots is still NICE, not ACE.
+        assert_eq!(cup_result(&[1, 1], 2).word, "NICE");
+        assert_eq!(cup_result(&[4], 1).word, "CLEAR");
+        // The shot that ends the cup is logged and did not clear.
+        assert_eq!(cup_result(&[1], 0).word, "CLEAR");
+        assert_eq!(cup_result(&[1], 0).aces, 0);
+        // A supply screen adds a clear and no shot, so it is not an ace.
+        assert_eq!(cup_result(&[1, 1, 1], 4).word, "NICE");
     }
 
     #[test]
