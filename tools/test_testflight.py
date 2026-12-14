@@ -572,6 +572,7 @@ class ActionsWorkflowTests(unittest.TestCase):
         self.assertIn("write_api_key_file", workflow)
         self.assertIn("ASC_API_KEY_PATH:", workflow)
         self.assertIn("IOS_CODE_SIGN_IDENTITY: Apple Distribution", workflow)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", workflow)
         self.assertIn('GODOT_VERSION: "4.8"', workflow)
         self.assertIn('GODOT_SETUP_VERSION: "4.8.0"', workflow)
         self.assertNotIn("-exportArchive", workflow)
