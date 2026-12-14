@@ -550,7 +550,7 @@ impl Game {
                     self.apply_buffer_size();
                 }
             }
-            Phase::Cleared => self.play.clear_hold = CLEAR_HOLD,
+            Phase::Cleared => self.begin_clear_hold(),
             Phase::Firing => {
                 if d.pending.is_none() {
                     if !d.ready(Cue::Aim, 0.0) {

@@ -10,6 +10,16 @@ second. See RELEASING.md for the release steps.
 
 ## [Unreleased]
 
+### Added
+
+- Clearing a screen names how it went and the shells it earned. One shot
+  is ACE, two is NICE, three is OK, and four or more is CLEAR. When the
+  clear pays shells, the plate says how many. A one-shot plays a short
+  fanfare, and two shots a ding. A run of one-shots counts up (ACE 2,
+  ACE 3). Challenges show the
+  grade only. The score during a run is still the shell count and the
+  screen number.
+
 ### Fixed
 
 - A touch that went down again without an up (the lift was lost) kept the

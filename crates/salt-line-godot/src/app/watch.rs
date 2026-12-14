@@ -1064,7 +1064,7 @@ impl Game {
         let next = replay.log.get(w.cursor).copied();
         match phase {
             Phase::Over(_) => self.watch_end(),
-            Phase::Cleared => self.play.clear_hold = CLEAR_HOLD,
+            Phase::Cleared => self.begin_clear_hold(),
             // A shareware run's record stops at the cap, before the draft.
             Phase::Drafting if next.is_none() && crate::tier::ended_at_cap(run) => self.watch_end(),
             Phase::Drafting => {

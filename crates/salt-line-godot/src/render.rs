@@ -1713,9 +1713,7 @@ impl Painter<'_> {
         // the instant the trigger is pulled, and announcing it while the shot
         // is still visibly in the air gives the result away.
         if self.g.play.clear_hold > 0.0 {
-            let text = "SCREEN CLEAR";
-            let x = (w - crate::font::small_width(text) as i32) / 2;
-            self.canvas.text_small(x, 34 + ey, text, fg);
+            self.draw_clear_callout();
         }
 
         if self.g.debug {
@@ -1738,6 +1736,40 @@ impl Painter<'_> {
                 dy += 7;
             }
         }
+    }
+
+    /// The clear plate: the refund tier and the shells it is about to pay,
+    /// on one line so it can be read during the clear hold.
+    ///
+    /// Centred, under the wind and shell plates and clear of the instruments.
+    /// A one-shot or a two-shot gets a warm outline; the words stay in the
+    /// UI colour. The alert accent stays on the wind and a low shell count
+    /// (DESIGN §5.2). The score stays off the plate (DESIGN §1).
+    fn draw_clear_callout(&mut self) {
+        let Some(call) = self.g.clear_callout() else {
+            return;
+        };
+        // One line. The hold is half a second, and two lines do not fit in it.
+        let head = call.headline();
+        let text = match call.detail() {
+            Some(line) => format!("{head}  {line}"),
+            None => head,
+        };
+        let tw = crate::font::small_width(&text) as i32;
+        let (pw, ph) = (tw + 10, 13);
+        let w = self.canvas.w;
+        let x = ((w - pw) / 2).clamp(1, (w - pw - 1).max(1));
+        let y = (40 + self.g.display.corner_pad.1).min((self.canvas.h - ph - 2).max(0));
+        let pal = self.pal;
+        self.canvas.plate(x, y, pw, ph, pal);
+        if matches!(
+            call.grade,
+            presentation::ClearGrade::Ace | presentation::ClearGrade::Nice
+        ) {
+            self.canvas.rect_outline(x, y, pw, ph, pal.get(slot::ST_HI));
+        }
+        self.canvas
+            .text_small(x + (pw - tw) / 2, y + 4, &text, pal.get(slot::UI_FG));
     }
 
     /// The windsock plate, top left: a sock flying the way the wind blows
@@ -2349,6 +2381,60 @@ mod tests {
         assert_eq!(g.mode, Mode::Playing);
         let (canvas, _) = draw(&g);
         insta::assert_snapshot!(canvas.palette_text(&Palette::default()));
+    }
+
+    /// A cleared screen grows a plate the playing screen does not have.
+    /// An ace's outline is the warm structure highlight; a scrape's is the
+    /// ordinary plate border. Neither uses the alert accent.
+    #[test]
+    fn a_clear_plate_is_drawn_only_while_the_screen_is_held() {
+        let mut g = game();
+        g.start_run(0xC0FFEE, false);
+        g.play.run.as_mut().unwrap().shots_on_screen = 1;
+        g.play.run.as_mut().unwrap().phase = Phase::Cleared;
+        let (plain, _) = draw(&g);
+        g.play.clear_hold = 1.0;
+        let (ace, _) = draw(&g);
+        assert_ne!(plain.bytes(), ace.bytes());
+        assert!(count_slot(&ace, slot::UI_BG) > count_slot(&plain, slot::UI_BG));
+        assert!(count_slot(&ace, slot::ST_HI) > count_slot(&plain, slot::ST_HI));
+        assert_eq!(
+            count_slot(&ace, slot::ALERT),
+            count_slot(&plain, slot::ALERT)
+        );
+        let call = g.clear_callout().unwrap();
+        assert_eq!(call.headline(), "ACE");
+        assert_eq!(call.detail().as_deref(), Some("+3 SHELLS"));
+
+        g.play.run.as_mut().unwrap().shots_on_screen = 5;
+        let (scrape, _) = draw(&g);
+        assert_eq!(
+            count_slot(&scrape, slot::ST_HI),
+            count_slot(&plain, slot::ST_HI),
+            "a scrape keeps the plain plate border"
+        );
+        assert!(count_slot(&scrape, slot::UI_BG) > count_slot(&plain, slot::UI_BG));
+        assert_eq!(g.clear_callout().unwrap().headline(), "CLEAR");
+        assert_eq!(g.clear_callout().unwrap().detail(), None);
+
+        // A challenge shows the grade and does not promise shells.
+        g.play.run.as_mut().unwrap().shots_on_screen = 1;
+        g.play.challenge = Some(0);
+        let challenge = g.clear_callout().unwrap();
+        assert_eq!(challenge.headline(), "ACE");
+        assert_eq!(challenge.detail(), None);
+        assert_eq!(challenge.sting(), Some(presentation::ClearSting::Fanfare));
+    }
+
+    fn count_slot(canvas: &Canvas, index: usize) -> usize {
+        let colour = Palette::default().get(index);
+        canvas
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| **px == colour)
+            .count()
     }
 
     /// The demo's first frame of each leg, banner and all: a run on its

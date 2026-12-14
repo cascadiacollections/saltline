@@ -1,5 +1,5 @@
-//! Engine-free helpers for presentation timing, held-input repeat and
-//! onboarding bits.
+//! Engine-free helpers for presentation timing, held-input repeat,
+//! onboarding bits and the clear plate.
 //!
 //! Everything here runs on wall-clock seconds from Godot's frame `delta` and
 //! only changes what is drawn or how input is paced. None of it feeds back
@@ -130,6 +130,122 @@ pub fn flash_strength(now: f64, at: f64, duration: f64) -> f64 {
     (1.0 - ((now - at) / duration).max(0.0)).clamp(0.0, 1.0)
 }
 
+/// How a cleared screen reads, from the shots it took.
+///
+/// The words are the refund tiers (DESIGN §1): one shot is the best, four
+/// or more still cleared the screen. `shots` of 0 is treated as a one-shot,
+/// matching [`base_refund`](salt_line_sim::run::base_refund), though a shot
+/// that clears has always been fired.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClearGrade {
+    /// One shot.
+    Ace,
+    /// Two shots.
+    Nice,
+    /// Three shots.
+    Okay,
+    /// Four or more.
+    Clear,
+}
+
+impl ClearGrade {
+    /// The tier for a screen cleared in `shots`.
+    pub fn of(shots: u32) -> Self {
+        match shots {
+            0 | 1 => Self::Ace,
+            2 => Self::Nice,
+            3 => Self::Okay,
+            _ => Self::Clear,
+        }
+    }
+
+    /// The word on the plate. Capitals, and short enough for the 3×5 face.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Ace => "ACE",
+            Self::Nice => "NICE",
+            Self::Okay => "OK",
+            Self::Clear => "CLEAR",
+        }
+    }
+}
+
+/// A sound that marks a clear above a scrape. Menus and the collapse
+/// already have their own; these two are the reward.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClearSting {
+    /// A one-shot: the short rising fanfare.
+    Fanfare,
+    /// Two shots: the two-note ding.
+    Ding,
+}
+
+/// What the clear plate says, and whether it earns a sting.
+///
+/// Built from numbers the sim already has while a clear is unpaid
+/// (`shots` on the screen, the streak a one-shot would leave, and how many
+/// shells the reserve can still take). Nothing here decides a payout.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ClearCallout {
+    /// The refund tier.
+    pub grade: ClearGrade,
+    /// One-shot streak after this clear. Zero unless the clear was a one-shot.
+    pub streak: u32,
+    /// Shells the reserve gains when the clear resolves. `None` when this
+    /// clear does not pay: a challenge keeps its own shell budget.
+    pub shells: Option<i32>,
+}
+
+impl ClearCallout {
+    /// The top line. A one-shot streak of two or more is named, so a run of
+    /// them reads as a run. The first is just ACE.
+    pub fn headline(&self) -> String {
+        if self.grade == ClearGrade::Ace && self.streak >= 2 {
+            format!("ACE {}", self.streak)
+        } else {
+            self.grade.word().to_string()
+        }
+    }
+
+    /// The shell line, or nothing when the clear pays no shells. One shell
+    /// is singular.
+    pub fn detail(&self) -> Option<String> {
+        match self.shells {
+            Some(1) => Some("+1 SHELL".to_string()),
+            Some(n) if n > 1 => Some(format!("+{n} SHELLS")),
+            _ => None,
+        }
+    }
+
+    /// The sting for a clear worth marking. A scrape, and a three-shot, are
+    /// the collapse the player already heard.
+    pub fn sting(&self) -> Option<ClearSting> {
+        match self.grade {
+            ClearGrade::Ace => Some(ClearSting::Fanfare),
+            ClearGrade::Nice => Some(ClearSting::Ding),
+            ClearGrade::Okay | ClearGrade::Clear => None,
+        }
+    }
+}
+
+/// The plate for a screen cleared in `shots`, leaving `streak_after` as the
+/// one-shot streak, banking `banked` shells.
+///
+/// `pays` is false for a challenge: the grade and the sting still happen,
+/// and the shell line does not, because those shells are not granted.
+pub fn clear_callout(shots: u32, streak_after: u32, banked: i32, pays: bool) -> ClearCallout {
+    let grade = ClearGrade::of(shots);
+    ClearCallout {
+        grade,
+        streak: if grade == ClearGrade::Ace {
+            streak_after
+        } else {
+            0
+        },
+        shells: if pays { Some(banked.max(0)) } else { None },
+    }
+}
+
 /// A tiny deterministic shake pattern. It uses animation time only, never
 /// randomness or simulation state.
 ///
@@ -213,5 +329,42 @@ mod tests {
         assert!(flash_strength(1.05, 1.0, 0.2) > 0.0);
         assert_eq!(shake_offset(0.01, 1), shake_offset(0.01, 1));
         assert_eq!(shake_offset(1.0, 2), (0, 0));
+    }
+
+    #[test]
+    fn a_clear_plate_names_the_tier_and_the_shells_it_paid() {
+        let ace = clear_callout(1, 1, 3, true);
+        assert_eq!(ace.grade, ClearGrade::Ace);
+        assert_eq!(ace.headline(), "ACE");
+        assert_eq!(ace.detail().as_deref(), Some("+3 SHELLS"));
+        assert_eq!(ace.sting(), Some(ClearSting::Fanfare));
+
+        let streak = clear_callout(1, 4, 7, true);
+        assert_eq!(streak.headline(), "ACE 4");
+        assert_eq!(streak.detail().as_deref(), Some("+7 SHELLS"));
+
+        let nice = clear_callout(2, 0, 2, true);
+        assert_eq!(nice.headline(), "NICE");
+        assert_eq!(nice.detail().as_deref(), Some("+2 SHELLS"));
+        assert_eq!(nice.sting(), Some(ClearSting::Ding));
+
+        let okay = clear_callout(3, 0, 1, true);
+        assert_eq!(okay.headline(), "OK");
+        assert_eq!(okay.detail().as_deref(), Some("+1 SHELL"));
+        assert_eq!(okay.sting(), None);
+
+        let scrape = clear_callout(6, 0, 0, true);
+        assert_eq!(scrape.headline(), "CLEAR");
+        assert_eq!(scrape.detail(), None);
+        assert_eq!(scrape.sting(), None);
+    }
+
+    #[test]
+    fn a_challenge_clear_keeps_the_grade_and_drops_the_shell_line() {
+        let ace = clear_callout(1, 1, 3, false);
+        assert_eq!(ace.headline(), "ACE");
+        assert_eq!(ace.detail(), None);
+        assert_eq!(ace.sting(), Some(ClearSting::Fanfare));
+        assert_eq!(clear_callout(4, 0, 2, false).detail(), None);
     }
 }
