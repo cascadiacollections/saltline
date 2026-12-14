@@ -70,6 +70,7 @@ impl Game {
         self.run_file.run_saved_len = saved_len;
         self.run_file.run_persist = false;
         self.play.cup = true;
+        self.play.cup_new_best = false;
         self.note("CUP  4 SCREENS".into());
     }
 
@@ -650,10 +651,28 @@ impl Game {
     }
 
     /// End a cup. Not scored on the endless board, and not kept to continue.
+    ///
+    /// The mark for this seed updates when the result beats the one kept:
+    /// more screens, then more aces, then more shells left.
     fn finish_cup(&mut self) {
         self.run_file.run_persist = false;
         self.play.miss = None;
         self.status_time = 0.0;
+        let result = self.cup_result();
+        let shells = self.play.run.as_ref().map(|r| r.shells).unwrap_or(0);
+        let seed = self.play.last_seed;
+        self.play.cup_new_best = false;
+        if !self.save.from_the_future && !self.save.unreadable {
+            self.play.cup_new_best = self.save.record_cup(
+                seed,
+                result.aces.min(u32::from(u8::MAX)) as u8,
+                result.screens.min(u32::from(u8::MAX)) as u8,
+                shells,
+            );
+            if self.play.cup_new_best {
+                self.settings.touch();
+            }
+        }
         self.mode = Mode::GameOver;
     }
 

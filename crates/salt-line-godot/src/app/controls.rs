@@ -415,6 +415,10 @@ impl Game {
                     self.start_cup(seed);
                 } else if self.play.cup && self.action_pressed(Action::Replay) {
                     self.start_cup(self.play.last_seed);
+                } else if !self.play.cup && !challenge && self.action_pressed(Action::NewRun) {
+                    // The endless run just ended. A cup of its seed is a
+                    // finished session on the same ground.
+                    self.start_cup(self.play.last_seed);
                 } else if challenge && self.action_pressed(Action::Replay) {
                     // A failed course tries the same one again; a finished
                     // one starts over.

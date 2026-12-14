@@ -1002,6 +1002,16 @@ impl Painter<'_> {
                     self.centred(y, &format!("{aces}  {} SCREENS", cup.screens), fg);
                     y += 8;
                     self.centred(y, &format!("{shells} SHELLS LEFT"), dim);
+                    y += 8;
+                    if self.g.play.cup_new_best {
+                        self.centred(y, "NEW BEST", alert);
+                    } else if let Some(best) = self.g.save.cup_best(self.g.play.last_seed) {
+                        self.centred(
+                            y,
+                            &format!("BEST {} ACES  {} SHELLS", best.aces, best.shells),
+                            dim,
+                        );
+                    }
                     y += 14;
                 } else if let Some(run) = self.g.play.run.as_ref() {
                     let (screens, shells, shots) = run.score();
@@ -1036,6 +1046,7 @@ impl Painter<'_> {
                     rows
                 } else {
                     [
+                        (Action::NewRun, "CUP"),
                         (Action::Replay, "SAME SEED AGAIN"),
                         (Action::Watch, "WATCH"),
                         (Action::Copy, "COPY SEED"),

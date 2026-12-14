@@ -924,6 +924,9 @@ pub(crate) struct Play {
     /// This run ends after one band (four screens) instead of when the
     /// shells do. Not saved. A continued run is never a cup.
     pub(crate) cup: bool,
+    /// The cup on the result screen beat the mark kept for its seed.
+    /// Cleared when the next cup starts. Not saved on its own: the mark is.
+    pub(crate) cup_new_best: bool,
 }
 
 impl Default for Play {
@@ -948,6 +951,7 @@ impl Default for Play {
             hint_arc: Vec::new(),
             miss: None,
             cup: false,
+            cup_new_best: false,
         }
     }
 }
