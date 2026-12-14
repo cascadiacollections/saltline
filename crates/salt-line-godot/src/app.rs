@@ -927,6 +927,9 @@ pub(crate) struct Play {
     /// The cup on the result screen beat the mark kept for its seed.
     /// Cleared when the next cup starts. Not saved on its own: the mark is.
     pub(crate) cup_new_best: bool,
+    /// The out-of-shells line, captured when the run ended, before this
+    /// run joins the board. `None` until then, and cleared on the next run.
+    pub(crate) endless_result: Option<crate::presentation::EndlessMark>,
 }
 
 impl Default for Play {
@@ -952,6 +955,7 @@ impl Default for Play {
             miss: None,
             cup: false,
             cup_new_best: false,
+            endless_result: None,
         }
     }
 }

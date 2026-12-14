@@ -43,6 +43,7 @@ impl Game {
         self.play.clear_hold = 0.0;
         self.play.miss = None;
         self.play.cup = false;
+        self.play.endless_result = None;
         self.play.sky_time = 0.0;
         self.play.cam_x = 0;
         self.play.cam_target = 0.0;
@@ -530,25 +531,30 @@ impl Game {
         // a crash in between costs this score, where the other order would
         // record it twice (the next launch scores a finished log).
         let persisted = self.stop_persisting();
-        let Some(run) = self.play.run.as_ref() else {
+        let daily = self.play.daily;
+        let scored = self.play.run.as_ref().map(|run| {
+            let (screens, shells, shots) = run.score();
+            let line = persisted.then(|| resume::Saved::of(run, daily).to_line());
+            (run.run_seed, screens, shells, shots, line)
+        });
+        let Some((seed, screens, shells, shots, line)) = scored else {
             if persisted {
                 self.fx.push(Effect::RunFile(RunFile::Discard));
             }
             self.mode = Mode::GameOver;
             return;
         };
-        let (screens, shells, shots) = run.score();
+        self.note_endless_result(screens, seed);
         let entry = Entry {
-            seed: run.run_seed,
+            seed,
             screens,
             shells,
             shots,
-            daily: self.play.daily,
+            daily,
         };
         self.history.last_run = None;
-        if persisted {
+        if let Some(line) = line {
             // Scored with any earlier runs still waiting in the run file.
-            let line = resume::Saved::of(run, self.play.daily).to_line();
             self.run_file.unscored.push(Unscored { entry, line });
             self.score_unscored(false);
             // Kept to watch again (DESIGN §9), after the score: a crash in
@@ -676,28 +682,54 @@ impl Game {
         self.mode = Mode::GameOver;
     }
 
+    /// Shots fired on each screen index, draft marks left out.
+    fn screen_shot_counts(&self) -> Vec<u32> {
+        let mut counts = Vec::new();
+        let Some(run) = self.play.run.as_ref() else {
+            return counts;
+        };
+        for shot in &run.log {
+            if shot.angle_ticks == salt_line_sim::replay::DRAFT_MARK {
+                continue;
+            }
+            let i = shot.screen_index as usize;
+            if counts.len() <= i {
+                counts.resize(i + 1, 0);
+            }
+            counts[i] = counts[i].saturating_add(1);
+        }
+        counts
+    }
+
+    /// Freeze the out-of-shells line before this run is placed on the board.
+    fn note_endless_result(&mut self, screens: u32, seed: u64) {
+        let peak = crate::presentation::one_shot_peak(screens, &self.screen_shot_counts());
+        let prior = self.save.best_on(seed).map(|e| e.screens);
+        let mut streak_best = self.save.streak_best;
+        let mut streak_new = false;
+        if peak > streak_best && peak > 0 && !self.save.from_the_future && !self.save.unreadable {
+            self.save.streak_best = peak;
+            streak_best = peak;
+            streak_new = true;
+        }
+        self.play.endless_result = Some(crate::presentation::EndlessMark {
+            prior_screens: prior,
+            new_best: screens > 0 && prior.map(|n| screens > n).unwrap_or(true),
+            streak: peak,
+            streak_best,
+            streak_new,
+        });
+    }
+
     /// Aces and the word for the cup on screen.
     pub(crate) fn cup_result(&self) -> crate::presentation::CupResult {
-        let mut counts: Vec<u32> = Vec::new();
         let screens = self
             .play
             .run
             .as_ref()
-            .map(|run| {
-                for shot in &run.log {
-                    if shot.angle_ticks == salt_line_sim::replay::DRAFT_MARK {
-                        continue;
-                    }
-                    let i = shot.screen_index as usize;
-                    if counts.len() <= i {
-                        counts.resize(i + 1, 0);
-                    }
-                    counts[i] = counts[i].saturating_add(1);
-                }
-                run.screens_cleared
-            })
+            .map(|run| run.screens_cleared)
             .unwrap_or(0);
-        crate::presentation::cup_result(&counts, screens)
+        crate::presentation::cup_result(&self.screen_shot_counts(), screens)
     }
 
     /// What the clear plate says for the run on screen.

@@ -291,6 +291,76 @@ pub struct CupResult {
     pub screens: u32,
 }
 
+/// Longest run of one-shot clears in the first `screens` cleared screens.
+///
+/// A screen with no shots is a supply screen. `shots` of 0 or 1 advances
+/// the streak, the same rule as [`salt_line_sim::run::clear_gain`]. A later
+/// screen that was not cleared is not in `screens`.
+pub fn one_shot_peak(screens: u32, shot_counts: &[u32]) -> u32 {
+    let mut streak = 0u32;
+    let mut peak = 0u32;
+    for i in 0..screens {
+        let shots = shot_counts.get(i as usize).copied().unwrap_or(0);
+        if shots <= 1 {
+            streak = streak.saturating_add(1);
+            peak = peak.max(streak);
+        } else {
+            streak = 0;
+        }
+    }
+    peak
+}
+
+/// The out-of-shells comparison, frozen when the run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndlessMark {
+    /// Best screens still on the board for this seed, before this run.
+    pub prior_screens: Option<u32>,
+    /// This run cleared more screens than that, and cleared at least one.
+    pub new_best: bool,
+    /// Longest one-shot streak in this run.
+    pub streak: u32,
+    /// Longest one-shot streak kept on this device, after this run.
+    pub streak_best: u32,
+    /// This run set `streak_best`.
+    pub streak_new: bool,
+}
+
+/// What the out-of-shells screen says under the seed.
+///
+/// `prior_screens` is the best still on the board for this seed, not
+/// counting the run that just ended. A first clear of one or more screens
+/// is a new best. The streak is the longest one-shot run this device has
+/// kept; `streak_new` means this run set it.
+pub fn endless_result_line(
+    screens: u32,
+    prior_screens: Option<u32>,
+    streak: u32,
+    streak_best: u32,
+    streak_new: bool,
+) -> Option<String> {
+    let here = if screens > 0 && prior_screens.map(|n| screens > n).unwrap_or(true) {
+        Some("NEW BEST HERE".to_string())
+    } else {
+        prior_screens
+            .filter(|&n| n > 0)
+            .map(|n| format!("BEST HERE {n}"))
+    };
+    let streak_line = if streak_new && streak > 0 {
+        Some(format!("NEW STREAK {streak}"))
+    } else if streak_best > 0 {
+        Some(format!("STREAK {streak_best}"))
+    } else {
+        None
+    };
+    match (here, streak_line) {
+        (Some(a), Some(b)) => Some(format!("{a}   {b}")),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 /// `shot_counts[i]` is how many shots screen `i` took. A cleared screen
 /// with a count of 1 is an ace. Shots on a screen that was not cleared
 /// (the shell that ended the cup) are past `screens` and do not count.
@@ -365,6 +435,32 @@ pub fn shake_offset(age: f64, strength: i32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_one_shot_peak_counts_supply_screens_and_stops_at_cleared() {
+        // Screen 2 took two shots, so the streak breaks. A supply screen
+        // (no shots) in the middle keeps it. Shots past `screens` do not.
+        assert_eq!(one_shot_peak(4, &[1, 0, 2, 1, 1]), 2);
+        assert_eq!(one_shot_peak(4, &[1, 1, 1, 1]), 4);
+        assert_eq!(one_shot_peak(0, &[1]), 0);
+    }
+
+    #[test]
+    fn the_out_of_shells_line_names_the_record_or_says_it_is_new() {
+        assert_eq!(
+            endless_result_line(8, Some(12), 2, 4, false).as_deref(),
+            Some("BEST HERE 12   STREAK 4")
+        );
+        assert_eq!(
+            endless_result_line(13, Some(12), 5, 5, true).as_deref(),
+            Some("NEW BEST HERE   NEW STREAK 5")
+        );
+        assert_eq!(endless_result_line(0, None, 0, 0, false), None);
+        assert_eq!(
+            endless_result_line(3, None, 0, 0, false).as_deref(),
+            Some("NEW BEST HERE")
+        );
+    }
 
     #[test]
     fn repeat_has_edge_delay_and_regular_ticks() {
