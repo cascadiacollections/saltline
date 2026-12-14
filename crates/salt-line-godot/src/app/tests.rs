@@ -237,7 +237,22 @@ fn confirm_on_the_title_starts_todays_daily() {
     assert_eq!(g.play.run.as_ref().unwrap().width, 320);
     assert!(fx.contains(&Effect::Play(Sound::Ui)));
     assert!(fx.contains(&Effect::Aspect(Aspect::Keep)));
-    assert_eq!(g.status, format!("SEED {}", format_seed(daily_seed(TODAY))));
+    let bias = salt_line_sim::run::daily_wind_bias(TODAY);
+    let sign = if bias > 0 {
+        format!("+{bias}")
+    } else {
+        bias.to_string()
+    };
+    assert_eq!(g.play.run.as_ref().unwrap().wind_bias, bias);
+    assert_eq!(
+        g.play.run.as_ref().unwrap().screen.wind,
+        f64::from(bias),
+        "the first screen's own wind is calm, so the gust is all of it"
+    );
+    assert_eq!(
+        g.status,
+        format!("WIND {sign}   SEED {}", format_seed(daily_seed(TODAY)))
+    );
     // A new run goes to disk at once, log and all.
     assert_eq!(count(&fx, is_run_write), 1);
 }

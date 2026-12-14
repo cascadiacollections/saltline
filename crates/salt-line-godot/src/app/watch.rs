@@ -785,7 +785,7 @@ impl Game {
                 // A run keeps the width it was played at, letterboxed on
                 // another device (DESIGN §9.2).
                 self.set_run_width(Some(replay.width));
-                let run = RunState::new(replay.run_seed, replay.width);
+                let run = RunState::with_wind_bias(replay.run_seed, replay.width, replay.wind_bias);
                 self.play.last_seed = run.run_seed;
                 self.play.daily = daily;
                 self.play.challenge = None;

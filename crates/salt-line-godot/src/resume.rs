@@ -163,6 +163,10 @@ pub struct Saved {
     /// whatever the device reports now.
     pub width: usize,
     pub daily: bool,
+    /// Whole units of wind on top of the generated wind. Zero when the
+    /// line does not say otherwise, which is every resume written before
+    /// the daily gust, and every run that is not the daily.
+    pub wind_bias: i8,
     pub log: Vec<LoggedShot>,
 }
 
@@ -173,6 +177,7 @@ impl Saved {
             seed: run.run_seed,
             width: run.width,
             daily,
+            wind_bias: run.wind_bias,
             log: run.log.clone(),
         }
     }
@@ -188,7 +193,7 @@ impl Saved {
             self.seed,
             self.width,
             u8::from(self.daily),
-            encode_log(&self.log)
+            salt_line_sim::replay::join_wind_bias(self.wind_bias, &encode_log(&self.log))
         )
     }
 
@@ -225,12 +230,16 @@ impl Saved {
             Some("1") => true,
             _ => return Err(Stale::Damaged),
         };
-        let log = decode_log(fields.next().ok_or(Stale::Damaged)?).map_err(|_| Stale::Damaged)?;
+        let rest = fields.next().ok_or(Stale::Damaged)?;
+        let (wind_bias, log_text) =
+            salt_line_sim::replay::split_wind_bias(rest).ok_or(Stale::Damaged)?;
+        let log = decode_log(log_text).map_err(|_| Stale::Damaged)?;
         Ok(Self {
             epoch,
             seed,
             width,
             daily,
+            wind_bias,
             log,
         })
     }
@@ -240,6 +249,7 @@ impl Saved {
             run_seed: self.seed,
             width: self.width,
             log: self.log.clone(),
+            wind_bias: self.wind_bias,
         }
     }
 
@@ -778,9 +788,19 @@ mod tests {
             seed: 1,
             width: 320,
             daily: false,
+            wind_bias: 0,
             log,
         };
         assert_eq!(saved.aim(), Some((870, 640)));
+        let gust = salt_line_sim::run::RunState::with_wind_bias(1, 320, -2);
+        let line = Saved::of(&gust, true).to_line();
+        let back = Saved::parse(&line).unwrap();
+        assert_eq!(back.wind_bias, -2);
+        assert_eq!(back.reconstruct().unwrap().screen.wind, gust.screen.wind);
+        // A line from before the gust has no w token and still resumes.
+        let plain = Saved::of(&salt_line_sim::run::RunState::new(1, 320), false).to_line();
+        assert!(!plain.contains(" w"));
+        assert_eq!(Saved::parse(&plain).unwrap().wind_bias, 0);
         assert_eq!(
             Saved {
                 log: vec![],

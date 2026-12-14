@@ -740,6 +740,7 @@ fn a_run_already_back_in_place_outlives_the_copy_left_set_aside() {
         seed: played.live.as_ref().unwrap().0,
         width: 320,
         daily: false,
+        wind_bias: 0,
         log: played.live.as_ref().unwrap().1.clone(),
     };
     disk.set_aside = disk.run.take();

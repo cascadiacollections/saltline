@@ -129,6 +129,9 @@ pub const CODE_PREFIX: &str = "SR";
 /// can say but cannot read. Independent of the epochs, which are inside: a
 /// change to the sim changes what a log replays to, not how it is written.
 pub const CODE_FORMAT: u8 = 1;
+/// A run whose daily gust is not zero. Format 1 is every other code, byte
+/// for byte what it was. An older build reads this byte as a newer code.
+pub const CODE_FORMAT_WIND: u8 = 2;
 
 /// The longest code made or read: about a 600-shot run, or a long match on
 /// a busy map. Every honest game a family plays fits many times over (see
@@ -220,12 +223,19 @@ impl Record {
     /// [`MAX_CODE_CHARS`].
     pub fn to_code(&self) -> Result<String, ShareError> {
         self.version().map_err(ShareError::Version)?;
-        let body = match &self.kind {
-            Kind::Run(r) => encode_run(self.day, r),
-            Kind::Duel(d) => encode_duel(self.day, d),
-        }
-        .ok_or(ShareError::Unencodable)?;
-        let mut bytes = vec![CODE_FORMAT];
+        let (body, format) = match &self.kind {
+            Kind::Run(r) => {
+                let format = if r.wind_bias == 0 {
+                    CODE_FORMAT
+                } else {
+                    CODE_FORMAT_WIND
+                };
+                (encode_run(self.day, r), format)
+            }
+            Kind::Duel(d) => (encode_duel(self.day, d), CODE_FORMAT),
+        };
+        let body = body.ok_or(ShareError::Unencodable)?;
+        let mut bytes = vec![format];
         bytes.extend(body);
         let code = frame(CODE_PREFIX, bytes);
         if code.len() > MAX_CODE_CHARS {
@@ -254,8 +264,9 @@ impl Record {
             FrameError::Base32(_) | FrameError::Short | FrameError::Checksum => ReadError::Damaged,
         })?;
         match bytes[0] {
-            CODE_FORMAT => decode(&bytes[1..]),
-            f if f > CODE_FORMAT => Err(ReadError::Newer),
+            CODE_FORMAT => decode(&bytes[1..], false),
+            CODE_FORMAT_WIND => decode(&bytes[1..], true),
+            f if f > CODE_FORMAT_WIND => Err(ReadError::Newer),
             _ => Err(ReadError::Damaged),
         }
     }
@@ -418,6 +429,10 @@ fn encode_run(day: u64, r: &RunRecord) -> Option<Vec<u8>> {
     put_wide(&mut b, r.seed);
     b.put(r.width as u32, 9);
     b.put(u32::from(r.daily), 1);
+    if r.wind_bias != 0 {
+        // `bias + 2` is 0..=4. Format 2 is the only reader.
+        b.put((r.wind_bias + 2) as u32, 3);
+    }
     put_gamma(&mut b, r.score.0);
     put_wide(&mut b, zigzag64(r.score.1 as i64));
     put_gamma(&mut b, r.score.2);
@@ -537,11 +552,12 @@ fn encode_duel(day: u64, d: &DuelRecord) -> Option<Vec<u8>> {
 
 // ------------------------------------------------------------- decoding
 
-fn decode(body: &[u8]) -> Result<Record, ReadError> {
+fn decode(body: &[u8], wind: bool) -> Result<Record, ReadError> {
     let mut r = BitReader::new(body);
     let record = match r.get(2) {
-        Some(KIND_RUN) => decode_run(&mut r),
-        Some(KIND_DUEL) => decode_duel(&mut r)?,
+        Some(KIND_RUN) => decode_run(&mut r, wind),
+        Some(KIND_DUEL) if !wind => decode_duel(&mut r)?,
+        Some(KIND_DUEL) => return Err(ReadError::Damaged),
         // The two kinds not yet used are a later build's (a challenge, a
         // course): say so, rather than damaged.
         Some(_) => return Err(ReadError::Newer),
@@ -572,7 +588,7 @@ fn changed(r: &mut BitReader, from: i32) -> Option<i32> {
     i32::try_from((from as i64).checked_add(unzigzag64(z))?).ok()
 }
 
-fn decode_run(r: &mut BitReader) -> Option<Record> {
+fn decode_run(r: &mut BitReader, wind: bool) -> Option<Record> {
     let epoch = get_gamma(r)?;
     let day = get_wide(r)?;
     if day > MAX_DAY {
@@ -581,6 +597,15 @@ fn decode_run(r: &mut BitReader) -> Option<Record> {
     let seed = get_wide(r)?;
     let width = width(r)?;
     let daily = r.get(1)? == 1;
+    let wind_bias = if wind {
+        let n = r.get(3)? as i8 - 2;
+        if !matches!(n, -2 | -1 | 1 | 2) {
+            return None;
+        }
+        n
+    } else {
+        0
+    };
     let screens = get_gamma(r)?;
     let shells = i32::try_from(unzigzag64(get_wide(r)?)).ok()?;
     let shots = get_gamma(r)?;
@@ -652,6 +677,7 @@ fn decode_run(r: &mut BitReader) -> Option<Record> {
             seed,
             width,
             daily,
+            wind_bias,
             score: (screens, shells, shots),
             log: encode_log(&log),
         }),

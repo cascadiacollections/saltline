@@ -41,7 +41,7 @@
 //! | `sim epoch` | a run's `SIM_EPOCH` (DESIGN §9.3). A match's epochs are in its match line |
 //! | `seed`, `width`, `daily` | the run's identity, as the run file has them (`resume`) |
 //! | `screens`, `shells`, `shots` | the run's result, as the board records it |
-//! | `log` | the run's shot log, `replay::encode_log`'s text (it starts with its own format, `v2`), to the end of the line |
+//! | `log` | the run's shot log, `replay::encode_log`'s text (it starts with its own format, `v2`), to the end of the line. A daily gust prefixes `wN ` (`N` is `-2`, `-1`, `1`, or `2`) |
 //! | `opponent` | `2p` for two players, or the AI's level (`easy`, `medium`, `hard`) |
 //! | `ground` | `-` for generated screens, `=` for a map with no name, else the map's name (A–Z, 0–9, as the keypad types it) |
 //! | `winner`, `rounds L`, `rounds R` | who took the match (`L` or `R`) and the rounds each side won |
@@ -145,6 +145,10 @@ pub const HISTORY_TEMP_PATH: &str = "user://history.txt.new";
 /// leaves it alone. 2 added `star` lines; a file with none is written as
 /// [`FORMAT_PLAIN`], which is all a format-1 build needs to read it.
 pub const FORMAT: u32 = 2;
+/// A file that holds a daily wind bias. An older build reads a header past
+/// [`FORMAT`] as a newer build's and does not write the file, so the gust
+/// is not dropped on the way through.
+pub const FORMAT_WIND: u32 = 3;
 /// The header of a file holding no star: format 1's, unchanged, so a build
 /// from before stars still reads and writes it (see "Stars").
 pub const FORMAT_PLAIN: u32 = 1;
@@ -194,6 +198,9 @@ pub struct RunRecord {
     /// Buffer width it was generated at: a replay must use it.
     pub width: usize,
     pub daily: bool,
+    /// Whole units of wind added for a daily gust. Zero when the line has
+    /// no `wN` prefix.
+    pub wind_bias: i8,
     /// Screens cleared, shells left, shots fired: `RunState::score`.
     pub score: (u32, i32, u32),
     /// The shot log's text (`encode_log`), verbatim: another epoch's may
@@ -338,7 +345,8 @@ impl Record {
     pub fn same_game(&self, other: &Record) -> bool {
         match (&self.kind, &other.kind) {
             (Kind::Run(a), Kind::Run(b)) => {
-                (a.epoch, a.seed, a.width, &a.log) == (b.epoch, b.seed, b.width, &b.log)
+                (a.epoch, a.seed, a.width, a.wind_bias, &a.log)
+                    == (b.epoch, b.seed, b.width, b.wind_bias, &b.log)
             }
             (Kind::Duel(a), Kind::Duel(b)) => a.line == b.line,
             _ => false,
@@ -360,6 +368,7 @@ impl Record {
                 seed: run.run_seed,
                 width: run.width,
                 daily,
+                wind_bias: run.wind_bias,
                 score: run.score(),
                 log: encode_log(&run.log),
             }),
@@ -406,6 +415,7 @@ impl Record {
                     run_seed: r.seed,
                     width: r.width,
                     log,
+                    wind_bias: r.wind_bias,
                 };
                 let rebuilt = replay.reconstruct().map_err(|_| Refused::Mismatch)?;
                 let whole = rebuilt.is_over() || crate::tier::ended_at_cap(&rebuilt);
@@ -442,7 +452,7 @@ impl Record {
                 r.score.0,
                 r.score.1,
                 r.score.2,
-                r.log
+                salt_line_sim::replay::join_wind_bias(r.wind_bias, &r.log)
             ),
             Kind::Duel(d) => format!(
                 "{DUEL} {LINE_FORMAT} {} {} {} {} {} {} {}\n",
@@ -494,14 +504,17 @@ impl Record {
         }
         let daily = flag(f.next())?;
         let score = (number(f.next())?, number(f.next())?, number(f.next())?);
-        let log = f.next()?.to_string();
-        // This build's log must decode; another epoch's is kept as it is,
-        // as long as it is one line of tokens.
-        if epoch == SIM_EPOCH {
-            decode_log(&log).ok()?;
-        } else if log.trim().is_empty() || log != log.trim() {
+        let raw = f.next()?;
+        let (wind_bias, log) = if epoch == SIM_EPOCH {
+            let (bias, text) = salt_line_sim::replay::split_wind_bias(raw)?;
+            decode_log(text).ok()?;
+            (bias, text.to_string())
+        } else if raw.trim().is_empty() || raw != raw.trim() {
             return None;
-        }
+        } else {
+            // Another epoch's log is kept verbatim, gust prefix included.
+            (0, raw.to_string())
+        };
         Some(Record::new(
             day,
             Kind::Run(RunRecord {
@@ -509,6 +522,7 @@ impl Record {
                 seed,
                 width,
                 daily,
+                wind_bias,
                 score,
                 log,
             }),
@@ -569,7 +583,12 @@ impl Record {
                     n => format!("{n} SCREENS"),
                 };
                 if r.daily {
-                    format!("{date}DAILY RUN  {screens}")
+                    let gust = match r.wind_bias {
+                        0 => "DAILY RUN".to_string(),
+                        n if n > 0 => format!("DAILY +{n}"),
+                        n => format!("DAILY {n}"),
+                    };
+                    format!("{date}{gust}  {screens}")
                 } else {
                     format!("{date}RUN  {screens}  SEED {}", format_seed(r.seed))
                 }
@@ -690,7 +709,7 @@ impl History {
             let mut f = first.split(' ');
             if f.next() == Some(HEADER) {
                 match (number::<u32>(f.next()), f.next()) {
-                    (Some(v), _) if v > FORMAT => out.from_the_future = true,
+                    (Some(v), _) if v > FORMAT_WIND => out.from_the_future = true,
                     (Some(_), None) => {}
                     _ => out.damaged += 1,
                 }
@@ -759,7 +778,13 @@ impl History {
     /// each starred one after a `star` line. The header says [`FORMAT`] only
     /// if something is starred (see "Stars").
     pub fn serialize(&self) -> String {
-        let format = if self.stars() > 0 {
+        let biased = self
+            .records
+            .iter()
+            .any(|r| matches!(&r.kind, Kind::Run(run) if run.wind_bias != 0));
+        let format = if biased {
+            FORMAT_WIND
+        } else if self.stars() > 0 {
             FORMAT
         } else {
             FORMAT_PLAIN
