@@ -541,9 +541,10 @@ changed screen digest is a determinism change and belongs in NOTES.md.
 catches undefined behaviour. The GDExtension entry point is left out of that
 run (`cfg(miri)` in `salt-line-godot`): it defines `__cxa_thread_atexit_impl`,
 which recent nightly Miri already shims in the standard library.
-`just bench` runs the divan benchmarks. On this machine a whole screen,
+`just bench` runs the divan benchmarks: the sim, then the per-frame strip
+comparison, blit, fill and upload copy. On this machine a whole screen,
 solvability proof included, takes 40–105 µs, and a shot takes under a
-microsecond. Two slower checks run weekly (`.github/workflows/weekly.yml`)
+microsecond. The frame baseline is in `docs/perf/frame.md`. Two slower checks run weekly (`.github/workflows/weekly.yml`)
 rather than on every pull request. Mutation testing (cargo-mutants,
 `.cargo/mutants.toml`) reports code changes that no test notices; run it on one
 file with `just mutants <file>`. Fuzzing (cargo-fuzz, `fuzz/`) runs the save

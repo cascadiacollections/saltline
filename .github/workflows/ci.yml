@@ -493,6 +493,10 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The opt-in profiling build is compiled nowhere else; lint it so it can't rot.
       - run: cargo clippy -p salt-line-godot --all-targets --features profiling --locked -- -D warnings
+      # The frame benches (crates/salt-line-godot/benches/frame.rs) only need
+      # to build here. Running them would time a shared runner, and this job
+      # is the Linux one: the macOS jobs do not gain a bench step.
+      - run: cargo bench -p salt-line-godot --no-run --locked
       - name: the sim crate must stay dependency-free
         run: |
           set -eu

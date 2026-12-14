@@ -383,9 +383,12 @@ miri:
     PROPTEST_CASES=4 MIRIFLAGS=-Zmiri-disable-isolation rustup run nightly cargo miri test -p salt-line-sim --lib -- dmath:: rng::
     PROPTEST_CASES=4 MIRIFLAGS=-Zmiri-disable-isolation rustup run nightly cargo miri test -p salt-line-godot --lib -- save_format:: touch:: aim:: icons::
 
-# Benchmarks: screen generation, the solvability proof, a shot, a replay (divan).
+# Benchmarks (divan): the sim (screen generation, the solvability proof, a shot,
+# a replay) and the per-frame strip comparison, blit, fill and upload copy.
+# The frame baseline is docs/perf/frame.md.
 bench:
     cargo bench -p salt-line-sim --bench sim
+    cargo bench -p salt-line-godot --bench frame
 
 # Fuzz one target for a while (nightly + cargo-fuzz): save_parse, seed_parse, replay, match_log
 # or layout_code.

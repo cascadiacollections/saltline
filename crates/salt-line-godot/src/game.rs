@@ -2266,20 +2266,10 @@ impl Layer {
         self.texture.update(&self.image);
     }
 
-    /// Fill `rows` (whole rows of `w` pixels) from columns `x..x + w` of
-    /// `frame`, a frame `frame_w` pixels wide, starting at its row `y`.
+    /// [`crate::strips::copy_window`]: `rows` gets columns `x..x + w` of
+    /// `frame`, from row `y`.
     fn copy(rows: &mut [u8], frame: &[u8], frame_w: i32, x: i32, w: i32, y: i32) {
-        let stride = frame_w as usize * 4;
-        let from = y as usize * stride;
-        if w == frame_w {
-            rows.copy_from_slice(&frame[from..from + rows.len()]);
-            return;
-        }
-        let n = w as usize * 4;
-        for (r, row) in rows.chunks_exact_mut(n).enumerate() {
-            let at = from + r * stride + x as usize * 4;
-            row.copy_from_slice(&frame[at..at + n]);
-        }
+        strips::copy_window(rows, frame, frame_w, x, w, y);
     }
 }
 
