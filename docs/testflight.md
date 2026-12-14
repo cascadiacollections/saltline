@@ -62,7 +62,7 @@ Creating that profile needs an **Admin** team key. A Developer key can download 
 
 A Mac that leaves `ASC_API_KEY_PATH`, `ASC_API_KEY_ID`, and `ASC_API_KEY_ISSUER_ID` unset still archives as Apple Development through the Xcode account. `just testflight` and `just testflight --upload` are that path, and `--upload` keeps `destination=upload`. Set the three variables, with the Apple Distribution certificate in the keychain, to sign with the API key; `--upload` then exports an IPA and calls `altool`. Set `IOS_CODE_SIGN_IDENTITY` to `Apple Development` or `Apple Distribution` only when you need to override the choice. `Apple Distribution` also requires the API key, because the profile comes from App Store Connect.
 
-`prepare-ios --require` runs first, as on a Mac, and uses the `ios.sha256` pin in `tools/godot_templates.lock.json`.
+`prepare-ios --require` runs first, as on a Mac, and uses the `ios.sha256` pin in `tools/godot_templates.lock.json`. The download is `gh release download` with `GH_TOKEN` set to the workflow token (`contents: read`). Without that token the runner is anonymous, and the shared IP rate limit fails the archive before it signs.
 
 ### Secrets
 

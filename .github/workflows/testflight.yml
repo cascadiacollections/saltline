@@ -259,6 +259,10 @@ jobs:
           UPLOAD: ${{ inputs.upload }}
           EXTERNAL: ${{ inputs.external }}
           BUILD_NUMBER: ${{ inputs.build_number }}
+          # prepare-ios downloads the pinned ios.zip with gh. Anonymous gh
+          # shares the runner IP's rate limit and the archive dies before
+          # it signs. contents: read is enough for that release asset.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           security unlock-keychain -p "$(cat "$RUNNER_TEMP/keychain.password")" "$RUNNER_TEMP/signing.keychain-db"
