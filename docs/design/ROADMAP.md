@@ -52,8 +52,8 @@ Done items stay in the list so the order is still readable.
 
 | Order | Item | Size | Why it earns the next session |
 |---|---|---|---|
-| 1 | **Clear plate** (this round) | S | Name the refund tier and the shells it paid, with a fanfare on a one-shot. The player feels the economy on the first screen. |
-| 2 | **Close-call marker** | S | After a miss, mark how near the crater was and which way to correct. The core skill is reading the arc; right now a miss is only a hole. Chalk Marks already does a version of this as a draft pick, so the always-on mark should be coarser than that pick, or the pick stops mattering. |
+| 1 | **Clear plate** (round 1) | S | Name the refund tier and the shells it paid, with a fanfare on a one-shot. The player feels the economy on the first screen. |
+| 2 | **Close-call marker** (this round) | S | After a miss, one word: SHORT, LONG, or CLOSE. The hole is already the exact mark. The word is the correction, coarser than Chalk Marks and wider than Salvage. |
 | 3 | **One-band cup** | M | Four screens, then a result and a rematch on the same seed or the next. Endless runs are the long game. A cup is a complete session a kid can finish and immediately replay. Same sim, a shorter wrapper. |
 | 4 | **Result-screen goals** | S | On the result, show best-on-this-seed (already stored) and a local one-shot streak best. No account, no server. "Beat 12" is a reason to press again. |
 | 5 | **Reduced motion** | S | A Controls toggle that skips screen shake. Haptics already have a switch. The bitmap font and the sixteen-color roles stay; they are the readability, not a setting. |
@@ -68,24 +68,30 @@ the table before changing it.
 
 ## This round
 
-**Clear plate**, landed with the code that shows it.
+**Close-call marker.** A whiff gets one word on the frame the crater
+appears: SHORT, LONG, or CLOSE. CLOSE is within 40 units of the nearest
+standing target (the minimum gap between targets) and does not say which
+side. Outside that, the word is the direction. A shell that strikes a
+structure, or brings one down, gets no word: the building already answered.
+The word stays until the next shell leaves.
 
-While a clear is unpaid (`Phase::Cleared`), the plate reads ACE, NICE, OK,
-or CLEAR, and `+N SHELLS` when the reserve will actually gain that many.
-The number comes from `clear_gain` and `shells_banked`, which are the same
-arithmetic the clear pays with, including Quartermaster, Forced March,
-Dead Reckoning, Standing Orders, and the reserve cap. A one-shot streak of
-two or more reads `ACE 2`, `ACE 3`, and so on. The shell line already
-includes a Standing Orders bonus, so the bonus is not a second number.
+It is not a second Chalk Mark. Chalk Marks still paints the exact landing,
+and Salvage still refunds inside 30. The always-on read is coarser than
+both, so those picks still pay.
 
-A one-shot plays the existing win fanfare. Two shots play the versus ding.
-Three or more keep the collapse the player just heard. The plate stays up
-for the clear hold that was already there (0.55s), and the camera still
-pans during it. Challenges show the grade and play the sting, and they do
-not show a shell line, because resolving a challenge does not pay a run's
-refund.
+Measured on seed `0xC0FFEE`: one power step (5 ticks) short of a hit lands
+about 50 units short of the target and reads SHORT. A one-quantum angle
+nudge the other way still hits the structure and gets no word. The close
+band stays at 40, so that 50-unit miss still says which way to correct.
 
-Nothing in a replay's outcome changes. `SIM_EPOCH` stays 6.
+Measured and left alone: a fire key starts the shell on that same tick
+(`firing_replays_the_shot`). Input-to-sim is one `process` call. The flight
+the player watches is a replay of a shot that already resolved, so a
+tighter input path would not move the hole. The miss word is tied to the
+impact, not to the 0.34s settle after it.
+
+Round 1's clear plate is on the branch under this one. Nothing in a
+replay's outcome changes. `SIM_EPOCH` stays 6.
 
 ## Production checklist
 
@@ -110,9 +116,9 @@ Still open for a store build:
 - [ ] Age rating questionnaire (youth, no unrestricted web, no commerce)
 - [ ] Reduced-motion toggle (backlog 5). Haptics and mute already cover the
       other two sensory switches
-- [ ] A playtest pass of the clear plate on an iPhone: fanfare, haptics, and
-      the one-second hold at the real size. The logical buffer is what the
-      tests draw
+- [ ] A playtest pass on an iPhone: the clear plate, the miss word, the
+      fanfare, and haptics, at the real size. The logical buffer is what
+      the tests draw
 - [ ] Drone Trial either finished to the plan's gates or left out of the
       build that is called finished
 - [ ] TestFlight is wired to `main`. A merge deploys. This checklist is not
@@ -120,12 +126,12 @@ Still open for a store build:
 
 ## Next rounds
 
-1. **Close-call marker.** The miss is the common case, and it currently
-   teaches nothing except "that was not it." A coarse near/far and
-   left/right mark, weaker than Chalk Marks, makes the second shot feel
-   aimed.
-2. **One-band cup.** Four screens, a grade, rematch. This is the session
-   length the pillars describe, using the clear plate as the per-screen beat.
-3. **Result-screen goals.** Best on this seed and best one-shot streak,
+1. **One-band cup.** Four screens, a grade, rematch. The clear plate and
+   the miss word are the per-shot beat. The cup is the session a kid can
+   finish.
+2. **Result-screen goals.** Best on this seed and best one-shot streak,
    local only, so the cup and the endless run both end on a number the
    player can beat.
+3. **Reduced motion.** A Controls toggle that skips the landing shake.
+   Haptics and mute already exist. Do this before calling the build
+   finished for a phone a kid holds.

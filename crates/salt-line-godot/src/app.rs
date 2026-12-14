@@ -918,6 +918,9 @@ pub(crate) struct Play {
     /// The solver's ghost arc for the challenge on screen, shown once the
     /// player has spent a shell. Empty outside challenges.
     pub(crate) hint_arc: Vec<Vec2>,
+    /// The coarse read of the last miss, from the frame the crater appears
+    /// until the next shot. Not saved and not part of the sim.
+    pub(crate) miss: Option<crate::presentation::MissRead>,
 }
 
 impl Default for Play {
@@ -940,6 +943,7 @@ impl Default for Play {
             challenge: None,
             custom_challenge: None,
             hint_arc: Vec::new(),
+            miss: None,
         }
     }
 }

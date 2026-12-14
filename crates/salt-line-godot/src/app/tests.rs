@@ -956,6 +956,51 @@ fn a_scrape_says_clear_and_pays_nothing() {
     assert_eq!(g.play.run.as_ref().unwrap().shells, before - 4);
 }
 
+#[test]
+fn a_miss_is_named_on_the_frame_the_crater_appears_and_clears_when_the_next_shell_leaves() {
+    let mut g = playing(0xC0FFEE);
+    g.play.angle_ticks = 20;
+    g.play.power_ticks = 40;
+    let fx = tick(&mut g, keys(&[Key::Space]));
+    assert!(fx.contains(&Effect::Play(Sound::Fire)));
+    assert!(
+        g.play.anim.is_some(),
+        "the shell is in the air on the fire frame"
+    );
+    assert_eq!(g.play.miss, None, "the read waits for the hole");
+    assert!(std::ptr::eq(
+        g.shown_screen().unwrap(),
+        &g.play.anim.as_ref().unwrap().before
+    ));
+
+    run_until(&mut g, 4000, |g| g.play.miss.is_some());
+    assert_eq!(g.play.miss, Some(crate::presentation::MissRead::Short));
+    assert!(
+        g.play.anim.as_ref().is_some_and(|a| a.done()),
+        "the word and the crater are the same frame"
+    );
+    assert!(std::ptr::eq(
+        g.shown_screen().unwrap(),
+        &g.play.run.as_ref().unwrap().screen
+    ));
+    run_until(&mut g, 4000, |g| g.play.anim.is_none());
+    assert_eq!(
+        g.play.miss,
+        Some(crate::presentation::MissRead::Short),
+        "the read stays while the next shot is aimed"
+    );
+    tick(&mut g, keys(&[Key::Space]));
+    assert_eq!(g.play.miss, None, "gone the frame the next shell leaves");
+}
+
+#[test]
+fn a_clear_does_not_keep_a_miss_read() {
+    let mut g = playing(0xC0FFEE);
+    fire_solver(&mut g);
+    run_until(&mut g, 4000, |g| g.play.clear_hold > 0.0);
+    assert_eq!(g.play.miss, None);
+}
+
 fn fire_solver(g: &mut Game) {
     let (angle, power, fuse) = {
         let run = g.play.run.as_ref().unwrap();
