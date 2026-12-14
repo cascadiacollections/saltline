@@ -1497,18 +1497,25 @@ jobs:
 
   # iOS can only be signed with a developer account, so CI stops short of that: it
   # builds the extension, exports the Xcode project with a placeholder team, and
-  # builds the app unsigned. That still proves the export and the link, which is
-  # everything `just ios` does before signing.
+  # archives the app unsigned. Nothing is uploaded. The archive's Mach-O SDK
+  # is what App Store Connect reads. The runner is xcode-27, pinned to
+  # Xcode 27.1, because macos-latest still has the iOS 26.5 SDK.
   ios:
     needs: [changes, platforms]
     name: ios (arm64, unsigned)
     if: ${{ needs.changes.outputs.relevant == 'true' && needs.platforms.result == 'success' && needs.platforms.outputs.apple == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: pin Xcode 27
+        run: |
+          set -eu
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
       - uses: chickensoft-games/setup-godot@669df51f7f4c210f0b1d58fde5dd0a1b0f031c63 # v2.5.0
         with:
           version: ${{ env.GODOT_SETUP_VERSION }}
@@ -1549,14 +1556,22 @@ jobs:
           sed -i '' '/^#pragma once$/d' build/ios/SaltLine/dummy.h
           # A missing extension library is skipped silently, so check it was wrapped.
           find build/ios -name 'libsalt_line_godot.framework' | grep -q .
-      # xcodebuild -quiet below prints no version. Record it before the build
-      # so a failure still shows which Xcode and iPhoneOS SDK compiled the app.
+      # Record the toolchain, then fail unless it is Xcode 27 and an
+      # iOS 27 SDK. The archive below does not upload.
       - name: Xcode version
         run: |
           set -eu
           xcode=$(xcodebuild -version)
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           printf '%s\niphoneos SDK %s\n' "$xcode" "$sdk"
+          case "$(printf '%s\n' "$xcode" | head -1)" in
+            "Xcode 27."*) ;;
+            *) echo "::error::expected Xcode 27, got $(printf '%s\n' "$xcode" | head -1)"; exit 1 ;;
+          esac
+          case "$sdk" in
+            27.*) ;;
+            *) echo "::error::iphoneos SDK $sdk is not 27.x"; exit 1 ;;
+          esac
           {
             echo "### Xcode"
             echo
@@ -1564,15 +1579,38 @@ jobs:
             printf '%s\niphoneos SDK %s\n' "$xcode" "$sdk"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: build the app, unsigned
+      - name: archive the app, unsigned, do not upload
         run: |
           set -eu
-          xcodebuild -project build/ios/SaltLine.xcodeproj -configuration Debug -sdk iphoneos \
-            CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build/ios/out" -quiet build
-          app=$(ls -d build/ios/out/Debug-iphoneos/*.app | head -1)
-          echo "built $app"
+          xcodebuild -project build/ios/SaltLine.xcodeproj -scheme SaltLine \
+            -configuration Debug -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/ios/SaltLine.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive
+          app=$(find build/ios/SaltLine.xcarchive/Products -name '*.app' -type d | head -1)
+          test -n "$app"
+          echo "archived $app"
           find "$app" -maxdepth 3 \( -name '*salt_line*' -o -name '*.pck' \) | tee found.txt
           grep -q salt_line found.txt
+          bin="$app/$(basename "$app" .app)"
+          vtool -show-build "$bin" | tee build-version.txt
+          linked=$(awk '/^[[:space:]]*sdk / { print $2; exit }' build-version.txt)
+          echo "linked iphoneos SDK $linked"
+          case "$linked" in
+            27.*) ;;
+            *) echo "::error::linked SDK $linked is not 27.x"; exit 1 ;;
+          esac
+          bytes=$(du -sk "$app" | awk '{ print $1 }')
+          echo "app payload ${bytes}K"
+          {
+            echo "### Unsigned archive"
+            echo
+            echo "Linked iphoneos SDK \`$linked\`. App payload \`${bytes}K\`. Not uploaded."
+            echo
+            echo '```'
+            cat build-version.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Native build for Windows on ARM (e.g. Snapdragon laptops). The ARM runner
   # both exports and launches the shipped executable, so a missing ARM

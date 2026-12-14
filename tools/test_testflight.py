@@ -558,7 +558,9 @@ class ActionsWorkflowTests(unittest.TestCase):
         self.assertIn("contents: read", workflow)
         self.assertNotIn("contents: write", workflow)
         self.assertNotIn("id-token:", workflow)
-        self.assertIn("runs-on: macos-latest", workflow)
+        self.assertIn("runs-on: xcode-27", workflow)
+        self.assertIn("/Applications/Xcode_27.1.app", workflow)
+        self.assertNotIn("runs-on: macos-latest", workflow)
         self.assertNotIn("environment: release", workflow)
         self.assertIn(
             "github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')",
