@@ -60,8 +60,9 @@ Done items stay in the list so the order is still readable.
 | 6 | **Reduced motion** (round 6) | S | SHAKE off skips the landing shake. It takes the slot beside vibration. Idle demo moves up beside the last arc. No new row. |
 | 7 | **Daily wind** (round 8) | S | The daily run adds a gust of one or two units, the same for everyone that day. The first band is otherwise calm, so the number is the wind on the opening shots. A typed seed is unchanged. Old logs carry no gust. |
 | 8 | **Supply-screen cheer** (round 7) | S | A Scavenger Rites supply screen grants shells with no plate. Same idea as the clear plate, for the screen that is a gift. |
-| 9 | **Drone Trial as a real mode** | L | The prototype is aimed, timed, and scored, and it is the most immediately readable "shoot the things" mode for a kid. It is not release-ready: reachability is uncertified, and the plan in `design/DRONE_TRIAL_PLAN.md` still wants playtesting before more art. |
-| 10 | **Trial hit and best** (this round) | S | A hit says HIT +25. The result names NEW BEST or BEST n, kept on this device, off the artillery board. A reason to play the round again. |
+| 9 | **Drone Trial as a real mode** | L | Aimed, timed, and scored. Reachability of the spawn box is certified (round 10). Still not release-ready: no playtest on a phone, and no more art until that pass. |
+| 10 | **Trial hit and best** (round 9) | S | A hit says HIT +25. The result names NEW BEST or BEST n, kept on this device, off the artillery board. A reason to play the round again. |
+| 11 | **Trial reachability** (this round) | S | Every height, speed, and wind the spawner can draw has a dialable shot that hits. A miss says SHORT, LONG, HIGH, or LOW. |
 
 Not in this list on purpose: ads, purchases, accounts, live ops, gore, and
 a second currency. Also not here: retuning the refund table. The batch
@@ -70,13 +71,12 @@ the table before changing it.
 
 ## This round
 
-**Trial hit and best.** A drone that falls says `HIT +25` for under
-half a second, and the gun stays live. When the 30 seconds end, the
-result says `NEW BEST` if this round beat the mark on this device, or
-`BEST n` if a mark is already there. A round that scores nothing does
-not become a best. The number is a `trial` line in the save, absent
-until one is set, and it is not an artillery score. The trial rules
-are unchanged. `SIM_EPOCH` stays 6.
+**Trial reachability.** Every drone the spawner can draw — height 55
+to 150, speed 25 to 45, wind in `[-3, 3)` — has a shot on the 10-tick
+aim grid that hits it. The search uses the same integrator as the
+round. A shell that leaves the arena says SHORT, LONG, HIGH, or LOW,
+so a miss is a correction and a hit stays `HIT +25`. Spawn numbers
+did not change, so old trial replays still play. `SIM_EPOCH` stays 6.
 
 ## Production checklist
 
@@ -106,17 +106,19 @@ Still open for a store build:
       plate, the daily gust, and haptics. The logical buffer is what
       the tests draw
 - [ ] Drone Trial either finished to the plan's gates or left out of the
-      build that is called finished
+      build that is called finished. Reachability of the spawn box is
+      certified. A phone playtest is the gate still open
 - [ ] TestFlight is wired to `main`. A merge deploys. This checklist is not
       a request to tag or upload
 
 ## Next rounds
 
-1. **Drone Trial, still.** Reachability is uncertified. Finish that, or
-   leave the mode out of a build that is called finished. Not more art
-   until a player can tell a fair shot from a miss.
-2. **Device pass.** The plates, the cup, the daily gust, and the trial
-   result, on an iPhone. Cut anything that does not read in a hand.
-3. **Gust before the gate.** The daily bias is added after a screen is
+1. **Device pass.** The plates, the cup, the daily gust, and a trial
+   hit and miss, on an iPhone. That pass is what is left before the
+   trial can be called finished. Not more art until then.
+2. **Gust before the gate.** The daily bias is added after a screen is
    accepted as solvable. Two bands stayed solvable under all four
    gusts. Fold the bias into generation if a later band is unfair.
+3. **Leave the trial out** of a build that is called finished, if the
+   device pass says the drones are not readable. The spawn box is
+   certified; the phone is not.
