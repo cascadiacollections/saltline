@@ -495,6 +495,7 @@ dependencies = [
 name = "salt-line-godot"
 version = "0.2.0"
 dependencies = [
+ "divan",
  "godot",
  "insta",
  "pretty_assertions",

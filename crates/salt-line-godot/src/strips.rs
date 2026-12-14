@@ -28,7 +28,8 @@
 //!
 //! A strip that changes in only a few columns (a shell in flight) sends an
 //! *inset* instead, a texture a few columns wide drawn over it: see
-//! [`Layers`].
+//! [`Layers`]. [`copy_window`] packs those columns, a whole strip, or the
+//! whole frame into the bytes that get uploaded.
 //!
 //! Every row is drawn from exactly one base texture: a shown strip's rows from the
 //! strip, the rest from the whole-frame texture ([`Layers::whole_rows`]). The
@@ -283,6 +284,41 @@ impl Shadow {
 /// there is 47 KB.
 pub fn inset_w(w: i32) -> i32 {
     (w / 8).max(64).min(w)
+}
+
+/// Fill `rows` (whole rows of `w` pixels) from columns `x..x + w` of
+/// `frame`, a frame `frame_w` pixels wide, starting at its row `y`.
+///
+/// `frame` and `rows` are RGBA8. This is the copy a strip, an inset or the
+/// whole frame makes into its upload buffer (`game`'s `Layer` calls it).
+/// When `w == frame_w` the rows are contiguous and the copy is one slice;
+/// otherwise each row is copied on its own.
+///
+/// `frame_w`, `x`, `w` and `y` are pixel counts and must not be negative.
+/// A cast to `usize` would wrap a negative count into a huge index and read
+/// some other column, so each goes through [`usize::try_from`] and a
+/// negative one panics.
+pub fn copy_window(rows: &mut [u8], frame: &[u8], frame_w: i32, x: i32, w: i32, y: i32) {
+    let frame_w = pixels(frame_w);
+    let x = pixels(x);
+    let w = pixels(w);
+    let y = pixels(y);
+    let stride = frame_w * 4;
+    let from = y * stride;
+    if w == frame_w {
+        rows.copy_from_slice(&frame[from..from + rows.len()]);
+        return;
+    }
+    let n = w * 4;
+    for (r, row) in rows.chunks_exact_mut(n).enumerate() {
+        let at = from + r * stride + x * 4;
+        row.copy_from_slice(&frame[at..at + n]);
+    }
+}
+
+/// `n` as a `usize`. Panics if `n` is negative: see [`copy_window`].
+fn pixels(n: i32) -> usize {
+    usize::try_from(n).expect("a pixel count is non-negative")
 }
 
 /// Which textures hold what is on screen: the whole-frame texture, with
@@ -756,5 +792,100 @@ mod tests {
         assert_eq!(dirty, [4]);
         // Taken: the same frame again changes nothing.
         assert!((0..STRIPS).all(|i| !shadow.take_if_changed(&f, i, |_| Written::all(w))));
+    }
+
+    /// The bytes `Layer::copy` used to write. A known frame, so a shifted
+    /// window fails by inspection, and the full width, which is the one-slice
+    /// path.
+    #[test]
+    fn copy_window_copies_those_columns_and_the_whole_width_in_one_slice() {
+        let fw = 5;
+        let mut frame = vec![0u8; 5 * 3 * 4];
+        for y in 0..3 {
+            for x in 0..5 {
+                let i = (y * 5 + x) * 4;
+                frame[i..i + 4].copy_from_slice(&[x as u8, y as u8, 7, 9]);
+            }
+        }
+        let mut rows = vec![0u8; 3 * 2 * 4];
+        copy_window(&mut rows, &frame, fw, 1, 3, 1);
+        assert_eq!(
+            rows,
+            [
+                1, 1, 7, 9, 2, 1, 7, 9, 3, 1, 7, 9, //
+                1, 2, 7, 9, 2, 2, 7, 9, 3, 2, 7, 9,
+            ]
+        );
+        let mut rows = vec![0u8; 5 * 4];
+        copy_window(&mut rows, &frame, fw, 0, fw, 1);
+        assert_eq!(rows, frame[5 * 4..10 * 4]);
+    }
+
+    /// A negative count used to wrap through `as usize`. It panics instead,
+    /// including on the full-width path, which does not otherwise read `x`.
+    #[test]
+    fn a_negative_pixel_count_panics_instead_of_wrapping() {
+        let frame = vec![0u8; 8 * 4];
+        let run = |fw, x, w, y| {
+            let mut rows = vec![0u8; 8 * 4];
+            copy_window(&mut rows, &frame, fw, x, w, y);
+        };
+        for args in [
+            (-1, 0, 2, 0),
+            (8, -1, 2, 0),
+            (8, 0, -2, 0),
+            (8, 0, 2, -1),
+            // Full width, so `x` is not used as an index. It still must not wrap.
+            (8, -1, 8, 0),
+        ] {
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run(args.0, args.1, args.2, args.3);
+            }));
+            assert!(caught.is_err(), "{args:?}");
+        }
+    }
+
+    proptest::proptest! {
+        /// Any in-range window is exactly those pixels, full width and inset
+        /// alike. This is the contract `Layer::copy` had.
+        #[test]
+        fn copy_window_is_the_pixels_of_that_window(
+            fw in 1i32..40,
+            h in 1i32..20,
+            full in proptest::bool::ANY,
+            x_num in 0u32..64,
+            w_num in 0u32..64,
+            y_num in 0u32..64,
+            rh_num in 0u32..64,
+        ) {
+            // Inside the frame, so every case is a window the game can ask
+            // for. `full` takes the one-slice path; the rest is narrower
+            // (a frame one pixel wide has no narrower window).
+            let (x, w) = if full {
+                (0, fw)
+            } else {
+                let x = (x_num as i32) % fw;
+                let room = fw - x;
+                let w = if room == 1 {
+                    1
+                } else {
+                    1 + (w_num as i32) % (room - 1)
+                };
+                (x, w)
+            };
+            let y = (y_num as i32) % h;
+            let rows_h = 1 + (rh_num as i32) % (h - y);
+            let mut frame = vec![0u8; (fw * h * 4) as usize];
+            for (i, b) in frame.iter_mut().enumerate() {
+                *b = (i % 251) as u8;
+            }
+            let mut rows = vec![0u8; (w * rows_h * 4) as usize];
+            copy_window(&mut rows, &frame, fw, x, w, y);
+            let n = (w * 4) as usize;
+            for r in 0..rows_h {
+                let at = ((y + r) as usize * fw as usize + x as usize) * 4;
+                proptest::prop_assert_eq!(&rows[(r as usize) * n..][..n], &frame[at..at + n]);
+            }
+        }
     }
 }
