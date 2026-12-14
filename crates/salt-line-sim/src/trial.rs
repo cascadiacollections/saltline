@@ -9,6 +9,8 @@ use crate::{
 };
 
 pub const RULES_VERSION: u32 = 1;
+/// Points for one drone. The plate in the game says this number.
+pub const HIT_POINTS: u32 = 25;
 pub const ROUND_TICKS: u32 = 30 * 120;
 pub const RELOAD_TICKS: u32 = 60;
 pub const START_AMMO: u32 = 8;
@@ -213,7 +215,7 @@ impl Trial {
             }
             hit_shells.push(projectile);
             hit_drones.push(drone);
-            self.score += 25;
+            self.score += HIT_POINTS;
             self.events.push(Event::Hit { projectile, drone });
         }
         self.projectiles.retain(|p| {

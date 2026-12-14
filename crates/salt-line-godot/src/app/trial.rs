@@ -9,6 +9,13 @@ pub(crate) struct TrialState {
     commands: Vec<salt_line_sim::trial::FireCommand>,
     pub(crate) angle_ticks: i32,
     pub(crate) power_ticks: i32,
+    /// Seconds left on the hit plate. Zero hides it. It does not block fire.
+    pub(crate) hit_left: f64,
+    /// Points named on the plate, 25 per drone caught in this flash.
+    pub(crate) hit_points: u32,
+    /// The result line, set once when the round ends. Empty when there is
+    /// no best to name.
+    pub(crate) result_line: String,
 }
 
 impl TrialState {
@@ -21,6 +28,9 @@ impl TrialState {
             commands: Vec::new(),
             angle_ticks: 900,
             power_ticks: 600,
+            hit_left: 0.0,
+            hit_points: 0,
+            result_line: String::new(),
         }
     }
 }
@@ -89,10 +99,32 @@ impl Game {
         }
     }
 
+    /// What the result screen says, and the best it keeps. A zero round
+    /// does not become a best. Beating the mark writes the save.
+    pub(super) fn trial_result_line(&mut self, score: u32) -> String {
+        let best = self.save.trial_best;
+        if score > best {
+            self.save.trial_best = score;
+            self.write_settings();
+            if score == 0 {
+                String::new()
+            } else {
+                "NEW BEST".to_string()
+            }
+        } else if best > 0 {
+            format!("BEST {best}")
+        } else {
+            String::new()
+        }
+    }
+
     pub(super) fn step_trial(&mut self, delta: f64) {
         let Some(trial) = self.trial.as_mut() else {
             return;
         };
+        if trial.hit_left > 0.0 && !trial.paused {
+            trial.hit_left = (trial.hit_left - delta).max(0.0);
+        }
         if trial.paused || trial.simulation.finished() {
             return;
         }
@@ -112,14 +144,15 @@ impl Game {
             if auto_fire {
                 self.fire_trial();
             }
-            let (hit, finished, replay) = {
+            let (hits, finished, replay) = {
                 let trial = self.trial.as_mut().unwrap();
                 trial.simulation.step();
                 trial.accumulator -= salt_line_sim::DT;
                 let events = trial.simulation.take_events();
-                let hit = events
+                let hits = events
                     .iter()
-                    .any(|e| matches!(e, salt_line_sim::trial::Event::Hit { .. }));
+                    .filter(|e| matches!(e, salt_line_sim::trial::Event::Hit { .. }))
+                    .count();
                 let finished = events.contains(&salt_line_sim::trial::Event::Finished);
                 let replay = finished.then(|| {
                     salt_line_sim::trial::Replay {
@@ -130,12 +163,27 @@ impl Game {
                     .encode()
                     .ok()
                 });
-                (hit, finished, replay.flatten())
+                (hits, finished, replay.flatten())
             };
-            if hit {
+            if hits > 0 {
+                let trial = self.trial.as_mut().unwrap();
+                if trial.hit_left <= 0.0 {
+                    trial.hit_points = 0;
+                }
+                trial.hit_points += salt_line_sim::trial::HIT_POINTS * hits as u32;
+                trial.hit_left = 0.45;
                 self.play(Sound::Structure);
             }
             if finished {
+                let score = self
+                    .trial
+                    .as_ref()
+                    .map(|t| t.simulation.score())
+                    .unwrap_or(0);
+                let line = self.trial_result_line(score);
+                if let Some(trial) = self.trial.as_mut() {
+                    trial.result_line = line;
+                }
                 if let Some(text) = replay {
                     self.fx.push(Effect::TrialReplay(text));
                     self.note("TRIAL COMPLETE".into());
