@@ -2,6 +2,7 @@
 import base64
 import contextlib
 import io
+import json
 import plistlib
 import re
 import stat
@@ -9,6 +10,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 import testflight
@@ -690,6 +692,37 @@ class DistributionProfileTests(unittest.TestCase):
             "NEW",
         )
         self.assertIsNone(testflight.choose_profile([older], "OTHER", "CERT1"))
+        # The current Xcode profile lists the CI cert and an older one.
+        # The Dec 6 profile lists only the older cert.
+        current = {
+            "id": "STORE2027",
+            "attributes": {
+                "profileType": "IOS_APP_STORE",
+                "profileState": "ACTIVE",
+                "expirationDate": "2027-12-13T00:00:00Z",
+            },
+            "relationships": {
+                "bundleId": {"data": {"id": "BID"}},
+                "certificates": {"data": [{"id": "OLD"}, {"id": "CI"}]},
+            },
+        }
+        december = {
+            "id": "DEC6",
+            "attributes": {
+                "profileType": "IOS_APP_STORE",
+                "profileState": "ACTIVE",
+                "expirationDate": "2026-12-06T00:00:00Z",
+            },
+            "relationships": {
+                "bundleId": {"data": {"id": "BID"}},
+                "certificates": {"data": [{"id": "OLD"}]},
+            },
+        }
+        self.assertEqual(
+            testflight.choose_profile([december, current], "BID", "CI")["id"],
+            "STORE2027",
+        )
+        self.assertIsNone(testflight.choose_profile([december], "BID", "CI"))
 
     def test_a_matching_profile_is_installed_and_a_missing_one_is_created(self):
         plist = plistlib.dumps({
@@ -707,12 +740,12 @@ class DistributionProfileTests(unittest.TestCase):
                     "id": "CERT1",
                     "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
                 }]}
-            if path.startswith("/v1/bundleIds"):
+            if path.startswith("/v1/bundleIds?"):
                 return {"data": [{
                     "id": "BID",
                     "attributes": {"identifier": "com.cascadiacollections.saltline"},
                 }]}
-            if path.startswith("/v1/profiles?"):
+            if path.startswith("/v1/bundleIds/BID/profiles"):
                 return {"data": []}
             if path == "/v1/profiles/PROF1":
                 return {"data": {"id": "PROF1", "attributes": {"profileContent": content}}}
@@ -749,6 +782,321 @@ class DistributionProfileTests(unittest.TestCase):
             installed = Path(tmp) / "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.mobileprovision"
             self.assertEqual(installed.read_bytes(), b"profile-bytes")
             self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o600)
+
+    def test_a_profile_without_a_certificate_link_is_installed_from_its_bytes(self):
+        plist = plistlib.dumps({
+            "Name": "iOS Team Store Provisioning Profile: com.cascadiacollections.saltline",
+            "UUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+            "Entitlements": {
+                "application-identifier": "9L45FNA7XM.com.cascadiacollections.saltline",
+            },
+            "DeveloperCertificates": [b"der-cert"],
+        })
+        content = base64.b64encode(b"profile-bytes").decode()
+
+        def get(path, token):
+            self.assertNotIn("BEGIN", token)
+            if path.startswith("/v1/certificates"):
+                return {"data": [{
+                    "id": "CERT1",
+                    "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
+                }]}
+            if path.startswith("/v1/bundleIds?"):
+                return {"data": [{
+                    "id": "BID",
+                    "attributes": {"identifier": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/bundleIds/BID/profiles"):
+                return {"data": [{
+                    "id": "PROF1",
+                    "attributes": {
+                        "profileType": "IOS_APP_STORE",
+                        "profileState": "ACTIVE",
+                        "expirationDate": "2027-01-01T00:00:00Z",
+                    },
+                    "relationships": {"bundleId": {"data": {"id": "BID"}}},
+                }]}
+            if path == "/v1/profiles/PROF1":
+                return {"data": {"id": "PROF1", "attributes": {"profileContent": content}}}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            raise AssertionError(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            name = testflight.prepare_distribution_profile(
+                {
+                    "ASC_API_KEY_ID": _KEY_ID,
+                    "ASC_API_KEY_ISSUER_ID": _ISSUER,
+                },
+                "com.cascadiacollections.saltline",
+                Path(tmp),
+                1_700_000_000,
+                get,
+                post,
+                "serial=AB",
+                lambda _raw: plist,
+                sign=lambda _data: b"\x22" * 64,
+                read_serial=lambda der: "serial=AB" if der == b"der-cert" else "ff",
+            )
+            self.assertIn(":", name)
+            installed = Path(tmp) / "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.mobileprovision"
+            self.assertEqual(installed.read_bytes(), b"profile-bytes")
+
+    def test_a_forbidden_profile_create_names_the_admin_key(self):
+        seen = {}
+
+        def get(path, token):
+            if path.startswith("/v1/certificates"):
+                return {"data": [{
+                    "id": "CERT1",
+                    "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
+                }]}
+            if path.startswith("/v1/bundleIds?"):
+                return {"data": [{
+                    "id": "BID",
+                    "attributes": {"identifier": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/bundleIds/BID/profiles"):
+                return {"data": []}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            seen["token"] = token
+            raise RuntimeError(
+                "App Store Connect POST failed (403): "
+                "This request is forbidden for security reasons: "
+                "This operation can only be performed by the Account Holder."
+            )
+
+        with self.assertRaises(RuntimeError) as raised:
+            testflight.prepare_distribution_profile(
+                {
+                    "ASC_API_KEY_ID": _KEY_ID,
+                    "ASC_API_KEY_ISSUER_ID": _ISSUER,
+                },
+                "com.cascadiacollections.saltline",
+                Path("unused"),
+                1_700_000_000,
+                get,
+                post,
+                "serial=AB",
+                lambda _raw: b"",
+                sign=lambda _data: b"\x22" * 64,
+            )
+        message = str(raised.exception)
+        self.assertIn("Admin", message)
+        self.assertIn("Account Holder", message)
+        self.assertNotIn(seen["token"], message)
+        self.assertNotIn("BEGIN", message)
+
+    def test_a_bundle_route_403_uses_the_team_profile_list(self):
+        plist = plistlib.dumps({
+            "Name": "com.cascadiacollections.saltline App Store",
+            "UUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        })
+        content = base64.b64encode(b"profile-bytes").decode()
+
+        def get(path, token):
+            if path.startswith("/v1/certificates"):
+                return {"data": [{
+                    "id": "CERT1",
+                    "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
+                }]}
+            if path.startswith("/v1/bundleIds?"):
+                return {"data": [{
+                    "id": "BID",
+                    "attributes": {"identifier": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/bundleIds/BID/profiles"):
+                raise RuntimeError("App Store Connect GET failed (403): no")
+            if path.startswith("/v1/profiles?"):
+                return {"data": [{
+                    "id": "PROF1",
+                    "attributes": {
+                        "profileType": "IOS_APP_STORE",
+                        "profileState": "ACTIVE",
+                        "expirationDate": "2027-06-01T00:00:00Z",
+                    },
+                    "relationships": {
+                        "bundleId": {"data": {"id": "BID"}},
+                        "certificates": {"data": [{"id": "CERT1"}]},
+                    },
+                }]}
+            if path == "/v1/profiles/PROF1":
+                return {"data": {"id": "PROF1", "attributes": {"profileContent": content}}}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            raise AssertionError(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            name = testflight.prepare_distribution_profile(
+                {
+                    "ASC_API_KEY_ID": _KEY_ID,
+                    "ASC_API_KEY_ISSUER_ID": _ISSUER,
+                },
+                "com.cascadiacollections.saltline",
+                Path(tmp),
+                1_700_000_000,
+                get,
+                post,
+                "serial=AB",
+                lambda _raw: plist,
+                sign=lambda _data: b"\x22" * 64,
+            )
+            self.assertEqual(name, "com.cascadiacollections.saltline App Store")
+
+    def test_profile_bytes_must_name_this_bundle_and_certificate(self):
+        def covers(app_id):
+            return testflight.profile_covers(
+                plistlib.dumps({
+                    "Entitlements": {"application-identifier": app_id},
+                    "DeveloperCertificates": [b"der"],
+                }),
+                "com.cascadiacollections.saltline",
+                "serial=AB",
+                lambda _der: "AB",
+            )
+
+        self.assertTrue(covers("9L45FNA7XM.com.cascadiacollections.saltline"))
+        self.assertFalse(covers("9L45FNA7XM.com.cascadiacollections.saltline.extra"))
+        self.assertFalse(covers("TEAM.com.cascadiacollections.saltline"))
+
+    def test_the_xcode_store_profile_matches_when_it_also_embeds_an_older_cert(self):
+        # Kevin's Xcode profile, UUID 564d64ea-1223-48f3-9b6a-d71e31993348,
+        # expires 2027-12-13 and embeds the CI distribution cert plus an
+        # older one. The Dec 6 profile embeds only the older cert. The CI
+        # cert is second, so a check of only the first cert would miss it.
+        app_id = "9L45FNA7XM.com.cascadiacollections.saltline"
+        current_uuid = "564d64ea-1223-48f3-9b6a-d71e31993348"
+        current_name = "iOS Team Store Provisioning Profile: com.cascadiacollections.saltline"
+        current_plist = plistlib.dumps({
+            "Name": current_name,
+            "UUID": current_uuid,
+            "Entitlements": {"application-identifier": app_id},
+            "DeveloperCertificates": [b"old-cert", b"ci-cert"],
+        })
+        december_plist = plistlib.dumps({
+            "Name": "iOS Team Store Provisioning Profile: com.cascadiacollections.saltline",
+            "UUID": "11111111-2222-4333-8444-555555555555",
+            "Entitlements": {"application-identifier": app_id},
+            "DeveloperCertificates": [b"old-cert"],
+        })
+        self.assertTrue(testflight.profile_covers(
+            current_plist, "com.cascadiacollections.saltline", "serial=E8A6",
+            lambda der: "serial=E8A6" if der == b"ci-cert" else "serial=91CE",
+        ))
+        self.assertFalse(testflight.profile_covers(
+            december_plist, "com.cascadiacollections.saltline", "serial=E8A6",
+            lambda der: "serial=91CE",
+        ))
+
+        def decoder(raw):
+            if raw == b"current-profile":
+                return current_plist
+            if raw == b"december-profile":
+                return december_plist
+            raise AssertionError(raw)
+
+        def content(raw):
+            return base64.b64encode(raw).decode()
+
+        def get(path, token):
+            self.assertNotIn("BEGIN", token)
+            if path.startswith("/v1/certificates"):
+                return {"data": [{
+                    "id": "CERTCI",
+                    "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "E8A6"},
+                }]}
+            if path.startswith("/v1/bundleIds?"):
+                return {"data": [{
+                    "id": "BID",
+                    "attributes": {"identifier": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/bundleIds/BID/profiles"):
+                return {"data": [
+                    {
+                        "id": "DEC6PROF",
+                        "attributes": {
+                            "name": "iOS Team Store Provisioning Profile: com.cascadiacollections.saltline",
+                            "profileType": "IOS_APP_STORE",
+                            "profileState": "ACTIVE",
+                            "expirationDate": "2026-12-06T00:00:00Z",
+                        },
+                        "relationships": {"bundleId": {"data": {"id": "BID"}}},
+                    },
+                    {
+                        "id": "STORE2027",
+                        "attributes": {
+                            "name": current_name,
+                            "profileType": "IOS_APP_STORE",
+                            "profileState": "ACTIVE",
+                            "expirationDate": "2027-12-13T00:00:00Z",
+                        },
+                        "relationships": {"bundleId": {"data": {"id": "BID"}}},
+                    },
+                ]}
+            if path == "/v1/profiles/STORE2027":
+                return {"data": {"id": "STORE2027", "attributes": {
+                    "profileContent": content(b"current-profile"),
+                }}}
+            if path == "/v1/profiles/DEC6PROF":
+                return {"data": {"id": "DEC6PROF", "attributes": {
+                    "profileContent": content(b"december-profile"),
+                }}}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            raise AssertionError(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            name = testflight.prepare_distribution_profile(
+                {
+                    "ASC_API_KEY_ID": _KEY_ID,
+                    "ASC_API_KEY_ISSUER_ID": _ISSUER,
+                },
+                "com.cascadiacollections.saltline",
+                Path(tmp),
+                1_700_000_000,
+                get,
+                post,
+                "serial=E8A6",
+                decoder,
+                sign=lambda _data: b"\x22" * 64,
+                read_serial=lambda der: "serial=E8A6" if der == b"ci-cert" else "serial=91CE",
+            )
+            self.assertEqual(name, current_name)
+            installed = Path(tmp) / f"{current_uuid}.mobileprovision"
+            self.assertEqual(installed.read_bytes(), b"current-profile")
+            self.assertFalse((Path(tmp) / "11111111-2222-4333-8444-555555555555.mobileprovision").exists())
+
+    def test_an_xcode_profile_name_is_usable(self):
+        name, _uuid = testflight.read_profile_metadata(plistlib.dumps({
+            "Name": "iOS Team Store Provisioning Profile: com.cascadiacollections.saltline",
+            "UUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        }))
+        self.assertIn(":", name)
+
+    def test_api_error_keeps_apple_detail(self):
+        body = json.dumps({"errors": [{
+            "title": "This request is forbidden for security reasons",
+            "detail": "This operation can only be performed by the Account Holder.",
+        }]}).encode()
+
+        def opener(request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden", {}, io.BytesIO(body),
+            )
+
+        with self.assertRaises(RuntimeError) as raised:
+            testflight.asc_json(
+                "POST", "/v1/profiles", "header.payload.sig", {"data": {}}, urlopen=opener,
+            )
+        message = str(raised.exception)
+        self.assertIn("403", message)
+        self.assertIn("Account Holder", message)
+        self.assertNotIn("header.payload.sig", message)
 
     def test_godot_automatic_style_is_rewritten_for_distribution(self):
         with tempfile.TemporaryDirectory() as tmp:
