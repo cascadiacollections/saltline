@@ -1076,13 +1076,17 @@ impl Game {
                 }
                 w.cue = None;
                 w.cursor += 1;
+                let before = self.play.run.as_ref().map(|r| (r.screen_index, r.shells));
                 let taken = self
                     .play
                     .run
                     .as_mut()
                     .and_then(|r| r.take_offer(e.power_ticks as usize));
-                if taken.is_none() {
+                let Some(m) = taken else {
                     return self.watch_diverged();
+                };
+                if let Some((index, shells)) = before {
+                    self.note_supply_walk(index, shells, m.entry().effect.instant_shells);
                 }
                 self.new_preview();
                 self.play(Sound::Draft);

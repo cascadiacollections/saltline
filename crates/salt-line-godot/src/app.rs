@@ -932,6 +932,12 @@ pub(crate) struct Play {
     /// The out-of-shells line, captured when the run ended, before this
     /// run joins the board. `None` until then, and cleared on the next run.
     pub(crate) endless_result: Option<crate::presentation::EndlessMark>,
+    /// Seconds left on the supply plate. Zero hides it. It does not block
+    /// aiming: the sim has already walked the gift screen.
+    pub(crate) supply_cheer: f64,
+    /// Shells the walked supply screen actually added, after the clear's
+    /// refund and the reserve cap. Zero means the reserve was already full.
+    pub(crate) supply_shells: i32,
 }
 
 impl Default for Play {
@@ -958,6 +964,8 @@ impl Default for Play {
             cup: false,
             cup_new_best: false,
             endless_result: None,
+            supply_cheer: 0.0,
+            supply_shells: 0,
         }
     }
 }

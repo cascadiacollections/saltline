@@ -538,13 +538,11 @@ impl Game {
                 }
                 d.cue = None;
                 let pick = ((cycle + screen) % offers as u64) as usize;
-                if self
-                    .play
-                    .run
-                    .as_mut()
-                    .and_then(|r| r.take_offer(pick))
-                    .is_some()
-                {
+                let before = self.play.run.as_ref().map(|r| (r.screen_index, r.shells));
+                if let Some(m) = self.play.run.as_mut().and_then(|r| r.take_offer(pick)) {
+                    if let Some((index, shells)) = before {
+                        self.note_supply_walk(index, shells, m.entry().effect.instant_shells);
+                    }
                     self.new_preview();
                     self.play(Sound::Draft);
                     self.apply_buffer_size();

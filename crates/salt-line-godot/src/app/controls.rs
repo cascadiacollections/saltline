@@ -537,8 +537,12 @@ impl Game {
                 .enumerate()
             {
                 if self.action_pressed(action) {
+                    let before = self.play.run.as_ref().map(|r| (r.screen_index, r.shells));
                     let taken = self.play.run.as_mut().and_then(|r| r.take_offer(i));
                     if let Some(m) = taken {
+                        if let Some((index, shells)) = before {
+                            self.note_supply_walk(index, shells, m.entry().effect.instant_shells);
+                        }
                         self.new_preview();
                         self.learn(LEARN_DRAFT);
                         self.play(Sound::Draft);

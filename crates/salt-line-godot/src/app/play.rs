@@ -19,7 +19,9 @@
 //!  fire ─► anim.t runs to `longest` ─► shells down: impact and collapse sounds
 //!        ─► `settled` passes TOPPLE_TIME + 0.12 s ─► anim ends
 //!        ─► cleared?  clear_hold = CLEAR_HOLD, the grade and its shells are
-//!                     said, the camera pans, then next screen
+//!                     said, the camera pans, then next screen. A supply
+//!                     screen walked on the way gets a plate; the gun is
+//!                     already live
 //!           over?     finish_run: run file discarded, score stored, GameOver
 //! ```
 
@@ -41,6 +43,8 @@ impl Game {
         self.play.last_arc.clear();
         self.new_preview();
         self.play.clear_hold = 0.0;
+        self.play.supply_cheer = 0.0;
+        self.play.supply_shells = 0;
         self.play.miss = None;
         self.play.cup = false;
         self.play.endless_result = None;
@@ -96,6 +100,8 @@ impl Game {
         self.play.anim = None;
         self.play.last_arc.clear();
         self.play.clear_hold = 0.0;
+        self.play.supply_cheer = 0.0;
+        self.play.supply_shells = 0;
         self.play.miss = None;
         self.play.sky_time = 0.0;
         self.play.cam_x = 0;
@@ -137,6 +143,8 @@ impl Game {
         self.play.anim = None;
         self.play.last_arc.clear();
         self.play.clear_hold = 0.0;
+        self.play.supply_cheer = 0.0;
+        self.play.supply_shells = 0;
         self.play.miss = None;
         self.play.sky_time = 0.0;
         self.play.cam_x = 0;
@@ -249,6 +257,9 @@ impl Game {
         if self.mode != Mode::Playing {
             return;
         }
+        if self.play.supply_cheer > 0.0 {
+            self.play.supply_cheer = (self.play.supply_cheer - delta).max(0.0);
+        }
 
         // Star changes need a redraw only five times a second. Daylight
         // remains fully static, preserving the idle texture-upload saving.
@@ -344,6 +355,16 @@ impl Game {
                     // it had failed.
                     self.finish_run();
                 } else {
+                    let (index, shells) = self
+                        .play
+                        .run
+                        .as_ref()
+                        .map(|r| (r.screen_index, r.shells))
+                        .unwrap_or((0, 0));
+                    // The clear's own refund, read while the clear is still
+                    // unpaid. The supply grant is whatever the reserve takes
+                    // on top of this.
+                    let banked = self.clear_callout().and_then(|c| c.shells).unwrap_or(0);
                     let advanced = self.play.run.as_mut().map(|r| r.resolve_clear()) == Some(true);
                     let capped = self
                         .play
@@ -355,6 +376,7 @@ impl Game {
                         // like any other run.
                         self.finish_run();
                     } else if advanced {
+                        self.note_supply_walk(index, shells, banked);
                         if self.cup_over() {
                             self.finish_cup();
                         } else {
@@ -775,6 +797,54 @@ impl Game {
         }
     }
 
+    /// A supply screen the sim just walked through: name the shells it
+    /// actually added. The sim does not stop on the gift, so this is a plate
+    /// over the screen the run already moved to, and aiming is not held.
+    ///
+    /// `other` is shells granted in the same step that are not the gift: the
+    /// clear's refund, or a draft card's instant shells. `before_index` and
+    /// `before_shells` are the run before that step.
+    pub(super) fn note_supply_walk(&mut self, before_index: u32, before_shells: i32, other: i32) {
+        let Some(run) = self.play.run.as_ref() else {
+            return;
+        };
+        if !run.loadout.scavenger_rites() {
+            return;
+        }
+        let after = run.screen_index;
+        let mut crossed = 0u32;
+        let mut i = before_index.saturating_add(1);
+        while i < after {
+            if i.is_multiple_of(5) {
+                crossed += 1;
+            }
+            i += 1;
+        }
+        // Stopped on the gift itself: a draft opened on the far side of it,
+        // or the reserve was empty after the grant.
+        if run.screen.supply && after > before_index {
+            crossed += 1;
+        }
+        if crossed == 0 {
+            return;
+        }
+        let cap = run.loadout.cap();
+        let mut shells = before_shells.saturating_add(other).min(cap);
+        let mut paid = 0i32;
+        for _ in 0..crossed {
+            let add = cap.saturating_sub(shells).min(6);
+            paid += add;
+            shells += add;
+        }
+        self.play.supply_shells = paid;
+        self.play.supply_cheer = CLEAR_HOLD;
+        if paid > 0 {
+            // The same ding as a two-shot. A gift is a small reward, and it
+            // already has a pulse.
+            self.play(Sound::Hit);
+        }
+    }
+
     /// A shot the solver says brings down the first standing target, and
     /// that target's index: the autopilot's aim, and the demo's.
     pub(super) fn solver_shot(&self) -> Option<(Shot, usize)> {
@@ -805,7 +875,12 @@ impl Game {
                 if self.dev.auto_hold_draft {
                     return;
                 }
-                self.play.run.as_mut().map(|r| r.take_offer(0));
+                let before = self.play.run.as_ref().map(|r| (r.screen_index, r.shells));
+                if let Some(m) = self.play.run.as_mut().and_then(|r| r.take_offer(0)) {
+                    if let Some((index, shells)) = before {
+                        self.note_supply_walk(index, shells, m.entry().effect.instant_shells);
+                    }
+                }
                 self.apply_buffer_size();
                 self.dev.auto_cooldown = 0.4;
             }

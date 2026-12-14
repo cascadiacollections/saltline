@@ -228,6 +228,18 @@ impl ClearCallout {
     }
 }
 
+/// The supply plate. `shells` is what the reserve actually took from the
+/// gift, after the clear's own refund and the cap. Zero means the reserve
+/// was already full, so the plate says so instead of cheering a gain that
+/// did not happen.
+pub fn supply_line(shells: i32) -> String {
+    match shells {
+        1 => "SUPPLY  +1 SHELL".to_string(),
+        n if n > 1 => format!("SUPPLY  +{n} SHELLS"),
+        _ => "SUPPLY  FULL".to_string(),
+    }
+}
+
 /// How far a miss landed from the nearest standing target, horizontally.
 ///
 /// Coarse on purpose. Salvage refunds a miss inside 30 units, and Chalk
@@ -584,5 +596,13 @@ mod tests {
         assert_eq!(ace.detail(), None);
         assert_eq!(ace.sting(), Some(ClearSting::Fanfare));
         assert_eq!(clear_callout(4, 0, 2, false).detail(), None);
+    }
+
+    #[test]
+    fn a_supply_plate_names_the_shells_the_reserve_took() {
+        assert_eq!(supply_line(6), "SUPPLY  +6 SHELLS");
+        assert_eq!(supply_line(1), "SUPPLY  +1 SHELL");
+        assert_eq!(supply_line(0), "SUPPLY  FULL");
+        assert_eq!(supply_line(-3), "SUPPLY  FULL");
     }
 }
