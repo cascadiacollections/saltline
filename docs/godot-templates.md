@@ -399,7 +399,7 @@ static library replaces
 Android key.
 
 `.github/workflows/godot-templates-ios.yml` does the same build on
-`macos-latest` and, on `main`, uploads `ios.zip` onto the existing Android
+`xcode-27` (Xcode 27.1) and, on `main`, uploads `ios.zip` onto the existing Android
 template release. It does not run on pull requests, and it does not replace
 an `ios.zip` once `ios.sha256` is set. Pin the upload with
 `python3 tools/godot_template.py lock --release` (it checks the iOS

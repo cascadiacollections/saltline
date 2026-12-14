@@ -62,7 +62,9 @@ jobs:
     name: build ios
     needs: plan
     if: needs.plan.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.pinned != 'true')
-    runs-on: macos-latest
+    # Same image as the TestFlight archive. The next ios.zip is built
+    # with Xcode 27. This job stays skipped while ios.sha256 is pinned.
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,8 +77,18 @@ jobs:
       - name: Xcode
         run: |
           set -eu
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcode=$(xcodebuild -version)
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf '%s\niphoneos SDK %s\n' "$xcode" "$sdk"
+          case "$(printf '%s\n' "$xcode" | head -1)" in
+            "Xcode 27."*) ;;
+            *) echo "::error::expected Xcode 27, got $(printf '%s\n' "$xcode" | head -1)"; exit 1 ;;
+          esac
+          case "$sdk" in
+            27.*) ;;
+            *) echo "::error::iphoneos SDK $sdk is not 27.x"; exit 1 ;;
+          esac
       - name: build the stripped ios.zip
         run: python3 tools/godot_template.py build-ios
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
