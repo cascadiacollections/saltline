@@ -734,6 +734,8 @@ pub struct FrameState {
     ),
     /// The VIBRATION setting.
     haptics: Option<bool>,
+    /// The SHAKE setting. On means the landing shake is skipped.
+    motion: Option<bool>,
     /// The attract demo running, and the IDLE DEMO setting.
     demo: (bool, Option<bool>),
     /// A watch (paused, speed, ended, entry), the REPLAYS list's chosen
@@ -2147,15 +2149,22 @@ impl Game {
     /// The camera for this frame: `cam_x` less the landing shake, and the
     /// buffer's size. Whole pixels throughout (DESIGN §5.1).
     pub(crate) fn view(&self) -> View {
-        let shake = self
-            .play
-            .anim
-            .as_ref()
-            .filter(|a| a.done())
-            .map(|a| {
-                presentation::shake_offset(a.settled, if a.collapsed.is_empty() { 1 } else { 2 }).0
-            })
-            .unwrap_or(0);
+        let shake = if self.reduced_motion_on() {
+            0
+        } else {
+            self.play
+                .anim
+                .as_ref()
+                .filter(|a| a.done())
+                .map(|a| {
+                    presentation::shake_offset(
+                        a.settled,
+                        if a.collapsed.is_empty() { 1 } else { 2 },
+                    )
+                    .0
+                })
+                .unwrap_or(0)
+        };
         View {
             cam_x: self.play.cam_x - shake,
             w: self.display.buffer_w,
@@ -2205,6 +2214,7 @@ impl Game {
                 self.save.learned,
             ),
             haptics: self.save.haptics,
+            motion: self.save.reduced_motion,
             demo: (self.demo.is_some(), self.save.idle_demo),
             watch: (
                 self.watch_fingerprint(),

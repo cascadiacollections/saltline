@@ -428,12 +428,15 @@ impl Painter<'_> {
         let screen = vs.shown_screen();
         let duel = &vs.duel;
         let side = vs.side();
-        let shake = vs
-            .anim
-            .as_ref()
-            .filter(|a| a.done() && vs.hit.is_some())
-            .map(|a| presentation::shake_offset(a.settled, 2).0)
-            .unwrap_or(0);
+        let shake = if g.reduced_motion_on() {
+            0
+        } else {
+            vs.anim
+                .as_ref()
+                .filter(|a| a.done() && vs.hit.is_some())
+                .map(|a| presentation::shake_offset(a.settled, 2).0)
+                .unwrap_or(0)
+        };
         let view = View {
             cam_x: -shake,
             w: g.display.buffer_w,

@@ -56,8 +56,8 @@ Done items stay in the list so the order is still readable.
 | 2 | **Close-call marker** (round 2) | S | After a miss, one word: SHORT, LONG, or CLOSE. The hole is already the exact mark. The word is the correction, coarser than Chalk Marks and wider than Salvage. |
 | 3 | **One-band cup** (round 3) | M | Four screens, then a grade and a rematch on the same seed or the next. Endless runs are the long game. A cup is a complete session a kid can finish and immediately replay. Same sim, a shorter wrapper. |
 | 4 | **Cup best and the endless hook** (round 4) | S | Remember the best cup on this seed, and offer CUP on the out-of-shells screen. Dying in an endless run is the moment a four-screen rematch is obvious. |
-| 5 | **Endless result line** (this round) | S | On OUT OF SHELLS, the best screen count already stored for this seed, and the best one-shot streak on this device. One line. A number to beat before CUP or SAME SEED. |
-| 6 | **Reduced motion** | S | A Controls toggle that skips screen shake. Haptics already have a switch. The bitmap font and the sixteen-color roles stay; they are the readability, not a setting. |
+| 5 | **Endless result line** (round 5) | S | On OUT OF SHELLS, the best screen count already stored for this seed, and the best one-shot streak on this device. One line. A number to beat before CUP or SAME SEED. |
+| 6 | **Reduced motion** (this round) | S | SHAKE off skips the landing shake. It takes the slot beside vibration. Idle demo moves up beside the last arc. No new row. |
 | 7 | **Daily twist** | M | One seeded modifier or wind rule everyone shares that day, on top of the daily seed. Replayability without accounts. Must not change old replays: it is a new run rule, versioned, or it is presentation only. |
 | 8 | **Supply-screen cheer** | S | A Scavenger Rites supply screen grants shells with no plate. Same idea as the clear plate, for the screen that is a gift. |
 | 9 | **Drone Trial as a real mode** | L | The prototype is aimed, timed, and scored, and it is the most immediately readable "shoot the things" mode for a kid. It is not release-ready: reachability is uncertified, scores are not on the board, and the plan in `design/DRONE_TRIAL_PLAN.md` still wants playtesting before more art. Do this after the artillery loop cheers its own shots. |
@@ -69,16 +69,13 @@ the table before changing it.
 
 ## This round
 
-**Endless result line.** OUT OF SHELLS already says how many screens
-this run cleared. Under the seed it now says the best still on the
-board for that seed (`BEST HERE 12`), or `NEW BEST HERE` when this run
-cleared more. Beside that, the longest one-shot streak kept on this
-device (`STREAK 4`), or `NEW STREAK` when this run set it. The streak
-is read from the shot log with the same rule the clear pays by (0 or 1
-shot, supply screens included). It is one `streak` line in the save,
-not a sim change. `SIM_EPOCH` stays 6. No frame path changed.
-
-Reduced motion stays off. The settings screen has no free row.
+**Reduced motion.** SHAKE in Controls turns the landing shake off. The
+camera stays put for the third of a second it used to jump. The phone
+row that held idle demo and vibration now holds shake and vibration.
+Idle demo moves up beside the last arc, so the screen gains no row.
+The keyboard line that named the demo names both. The setting is a
+`motion` line, absent until chosen, and it reads as shake on. It is
+not a sim input. `SIM_EPOCH` stays 6.
 
 ## Production checklist
 
@@ -101,8 +98,8 @@ Still open for a store build:
       everything on device and phones home to nothing; the store listing
       still has to say so
 - [ ] Age rating questionnaire (youth, no unrestricted web, no commerce)
-- [ ] Reduced-motion toggle (backlog 5). Haptics and mute already cover the
-      other two sensory switches
+- [x] Reduced-motion toggle. SHAKE off skips the landing shake. Haptics
+      and mute cover the other sensory switches
 - [ ] A playtest pass on an iPhone: the cup (four screens, the grade,
       same seed, next cup), the clear plate, the miss word, and haptics.
       The logical buffer is what the tests draw
@@ -113,10 +110,10 @@ Still open for a store build:
 
 ## Next rounds
 
-1. **Reduced motion.** Skip the landing shake from Controls. The row has
-   to replace a pair, not add one: the phone settings screen is full.
-2. **Supply-screen cheer.** A Scavenger Rites supply screen grants shells
+1. **Supply-screen cheer.** A Scavenger Rites supply screen grants shells
    with no plate. Same idea as the clear plate, for the screen that is a
    gift.
-3. **Daily twist.** One seeded modifier or wind rule for the day, on top
+2. **Daily twist.** One seeded modifier or wind rule for the day, on top
    of the daily seed. A new run rule, versioned, so old replays stay.
+3. **Drone Trial.** Finish it to the plan's gates, or leave it out of a
+   build that is called finished. Not more art until it is playable.

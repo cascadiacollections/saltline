@@ -784,19 +784,27 @@ impl Painter<'_> {
                 } else {
                     "LAST ARC: OFF"
                 };
-                y = self.menu_row(y, Action::LastArc, "", last, fg);
                 let demo = if self.g.idle_demo_on() {
-                    "IDLE DEMO: ON"
+                    "DEMO: ON"
                 } else {
-                    "IDLE DEMO: OFF"
+                    "DEMO: OFF"
+                };
+                // Two to a row: the screen has no room for another. SHAKE
+                // takes the slot beside vibration; the demo moves up beside
+                // the last arc.
+                self.menu_row_at(y, Action::LastArc, last, fg, -w / 4);
+                y = self.menu_row_at(y, Action::Demo, demo, fg, w / 4);
+                let shake = if self.g.reduced_motion_on() {
+                    "SHAKE: OFF"
+                } else {
+                    "SHAKE: ON"
                 };
                 let buzz = if self.g.haptics_on() {
                     "VIBRATION: ON"
                 } else {
                     "VIBRATION: OFF"
                 };
-                // Two to a row: the screen has no room for another.
-                self.menu_row_at(y, Action::Demo, demo, fg, -w / 4);
+                self.menu_row_at(y, Action::Motion, shake, fg, -w / 4);
                 y = self.menu_row_at(y, Action::Haptics, buzz, fg, w / 4);
                 let aim = match self.g.touch_aim() {
                     TouchAim::Buttons => "AIM: BUTTONS",
@@ -862,7 +870,16 @@ impl Painter<'_> {
                 self.centred(y, &toggle, fg);
                 y += 7;
                 let on = if self.g.idle_demo_on() { "ON" } else { "OFF" };
-                let toggle = format!("{}  IDLE DEMO: {on}", self.g.input_label(Action::Demo));
+                let shake = if self.g.reduced_motion_on() {
+                    "OFF"
+                } else {
+                    "ON"
+                };
+                let toggle = format!(
+                    "{}  IDLE DEMO: {on}    {}  SHAKE: {shake}",
+                    self.g.input_label(Action::Demo),
+                    self.g.input_label(Action::Motion),
+                );
                 self.centred(y, &toggle, fg);
                 y += 7;
                 let season = format!(

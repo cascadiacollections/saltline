@@ -2132,6 +2132,30 @@ fn the_vibration_toggle_is_saved_and_gives_a_sample_when_turned_on() {
 }
 
 #[test]
+fn shake_off_holds_the_camera_and_is_saved() {
+    let mut g = playing(1);
+    let before = g.play.run.as_ref().unwrap().screen.clone();
+    g.play.cam_x = 10;
+    g.play.anim = Some(Anim {
+        traces: vec![],
+        before,
+        t: 1.0,
+        longest: 0.0,
+        collapsed: vec![],
+        settled: 0.01,
+        impact_played: true,
+        collapse_played: true,
+    });
+    assert_ne!(g.view().cam_x, 10, "the landing still shakes by default");
+    g.mode = Mode::Controls;
+    tick(&mut g, keys(&[Key::O]));
+    assert_eq!(g.save.reduced_motion, Some(true));
+    assert_eq!(g.view().cam_x, 10);
+    assert!(g.save.serialize().contains("motion 1\n"));
+    assert!(!Save::default().serialize().contains("motion"));
+}
+
+#[test]
 fn touch_settings_cycle_and_are_written_on_leaving() {
     let mut g = game();
     g.mode = Mode::Controls;

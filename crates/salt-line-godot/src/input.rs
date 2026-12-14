@@ -297,6 +297,8 @@ pub enum Action {
     ArcHint,
     /// Controls, touch: VIBRATION on or off.
     Haptics,
+    /// Controls: landing shake on or off. Off is reduced motion.
+    Motion,
     /// A seed keypad key: types its character.
     Type(char),
     /// The seed keypad's DEL.
@@ -395,7 +397,7 @@ pub enum Ed {
 impl Action {
     /// Every action a `bind` line can name, in the order the save file and
     /// the Controls screen know them.
-    pub const BINDABLE: [Action; 26] = [
+    pub const BINDABLE: [Action; 27] = [
         Self::Left,
         Self::Right,
         Self::Up,
@@ -420,6 +422,7 @@ impl Action {
         Self::NewRun,
         Self::Versus,
         Self::Demo,
+        Self::Motion,
         Self::Watch,
         Self::Star,
     ];
@@ -452,6 +455,7 @@ impl Action {
             Self::NewRun => "new_run",
             Self::Versus => "versus",
             Self::Demo => "demo",
+            Self::Motion => "motion",
             Self::Watch => "watch",
             Self::Star => "star",
             Self::TitleMusic
@@ -521,6 +525,9 @@ pub fn default_binding(action: Action) -> (&'static str, &'static str) {
         // D for demo. D-pad down is read by neither the title nor Controls,
         // the two screens that ask for this.
         Action::Demo => ("D", "DPAD_DOWN"),
+        // O for motion. Free on Controls, the only screen that asks for it.
+        // LB is the title's versus button, and Controls does not ask for that.
+        Action::Motion => ("O", "LB"),
         // D-pad up is WATCH on the title; left is read by nothing there.
         Action::Challenges => ("H", "DPAD_LEFT"),
         Action::DroneTrial => ("T", "DPAD_RIGHT"),
@@ -866,6 +873,7 @@ mod tests {
                 "new_run",
                 "versus",
                 "demo",
+                "motion",
                 "watch",
                 "star",
             ]

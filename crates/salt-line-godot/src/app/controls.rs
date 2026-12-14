@@ -330,6 +330,11 @@ impl Game {
                     self.settings.touch();
                     self.play(Sound::Ui);
                 }
+                if self.input.touch.pressed(Action::Motion) || self.action_pressed(Action::Motion) {
+                    self.save.reduced_motion = Some(!self.reduced_motion_on());
+                    self.settings.touch();
+                    self.play(Sound::Ui);
+                }
                 if self.input.touch.pressed(Action::Haptics) {
                     let on = !self.haptics_on();
                     self.save.haptics = Some(on);
