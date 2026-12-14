@@ -14,6 +14,7 @@
 //! challenge <index> <shells_left>
 //! custom_challenge <layout_digest> <shells_left>
 //! cup <seed> <aces> <screens> <shells>
+//! streak <best>
 //! seasonal <token>
 //! haptics 1
 //! bind fire SPACE A
@@ -232,6 +233,9 @@ pub struct Save {
     pub custom_challenges: Vec<(u64, u8)>,
     /// Cup results, one per seed, in seed order, at most [`CUP_KEEP`].
     pub cups: Vec<CupMark>,
+    /// Longest one-shot streak kept on this device. Zero until one is set.
+    /// Not per seed: the number on the out-of-shells line.
+    pub streak_best: u32,
     /// Cosmetic target skins. Missing or malformed settings use Auto.
     pub seasonal: Option<crate::seasonal::Seasonal>,
     /// The game is felt through the phone (`haptics.rs`). `None` until the
@@ -359,6 +363,7 @@ impl Default for Save {
             challenges: Vec::new(),
             custom_challenges: Vec::new(),
             cups: Vec::new(),
+            streak_best: 0,
             seasonal: None,
             haptics: None,
             from_the_future: false,
@@ -427,6 +432,11 @@ impl Save {
                     let left = it.next().and_then(|s| s.parse::<u8>().ok());
                     if let (Some(digest), Some(left)) = (digest, left) {
                         save.record_custom_challenge(digest, left);
+                    }
+                }
+                Some("streak") => {
+                    if let Some(n) = it.next().and_then(|s| s.parse::<u32>().ok()) {
+                        save.streak_best = save.streak_best.max(n);
                     }
                 }
                 Some("cup") => {
@@ -546,6 +556,9 @@ impl Save {
         }
         for (digest, left) in &self.custom_challenges {
             out.push_str(&format!("custom_challenge {digest} {left}\n"));
+        }
+        if self.streak_best > 0 {
+            out.push_str(&format!("streak {}\n", self.streak_best));
         }
         for cup in &self.cups {
             out.push_str(&format!(
@@ -1110,6 +1123,11 @@ mod tests {
         assert!(full.record_cup(1000, 4, 4, 11));
         assert_eq!(full.cups.len(), CUP_KEEP);
         assert_eq!(full.cup_best(1000).unwrap().shells, 11);
+        save.streak_best = 6;
+        let back = Save::parse(&save.serialize());
+        assert_eq!(back.streak_best, 6);
+        assert_eq!(Save::parse("streak 3\nstreak 8\n").streak_best, 8);
+        assert!(!Save::default().serialize().contains("streak"));
     }
 
     /// The on-disk format, pinned. Players edit this file by hand, so a change

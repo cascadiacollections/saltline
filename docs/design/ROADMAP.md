@@ -55,11 +55,12 @@ Done items stay in the list so the order is still readable.
 | 1 | **Clear plate** (round 1) | S | Name the refund tier and the shells it paid, with a fanfare on a one-shot. The player feels the economy on the first screen. |
 | 2 | **Close-call marker** (round 2) | S | After a miss, one word: SHORT, LONG, or CLOSE. The hole is already the exact mark. The word is the correction, coarser than Chalk Marks and wider than Salvage. |
 | 3 | **One-band cup** (round 3) | M | Four screens, then a grade and a rematch on the same seed or the next. Endless runs are the long game. A cup is a complete session a kid can finish and immediately replay. Same sim, a shorter wrapper. |
-| 4 | **Cup best and the endless hook** (this round) | S | Remember the best cup on this seed, and offer CUP on the out-of-shells screen. Dying in an endless run is the moment a four-screen rematch is obvious. |
-| 5 | **Reduced motion** | S | A Controls toggle that skips screen shake. Haptics already have a switch. The bitmap font and the sixteen-color roles stay; they are the readability, not a setting. |
-| 6 | **Daily twist** | M | One seeded modifier or wind rule everyone shares that day, on top of the daily seed. Replayability without accounts. Must not change old replays: it is a new run rule, versioned, or it is presentation only. |
-| 7 | **Supply-screen cheer** | S | A Scavenger Rites supply screen grants shells with no plate. Same idea as the clear plate, for the screen that is a gift. |
-| 8 | **Drone Trial as a real mode** | L | The prototype is aimed, timed, and scored, and it is the most immediately readable "shoot the things" mode for a kid. It is not release-ready: reachability is uncertified, scores are not on the board, and the plan in `design/DRONE_TRIAL_PLAN.md` still wants playtesting before more art. Do this after the artillery loop cheers its own shots. |
+| 4 | **Cup best and the endless hook** (round 4) | S | Remember the best cup on this seed, and offer CUP on the out-of-shells screen. Dying in an endless run is the moment a four-screen rematch is obvious. |
+| 5 | **Endless result line** (this round) | S | On OUT OF SHELLS, the best screen count already stored for this seed, and the best one-shot streak on this device. One line. A number to beat before CUP or SAME SEED. |
+| 6 | **Reduced motion** | S | A Controls toggle that skips screen shake. Haptics already have a switch. The bitmap font and the sixteen-color roles stay; they are the readability, not a setting. |
+| 7 | **Daily twist** | M | One seeded modifier or wind rule everyone shares that day, on top of the daily seed. Replayability without accounts. Must not change old replays: it is a new run rule, versioned, or it is presentation only. |
+| 8 | **Supply-screen cheer** | S | A Scavenger Rites supply screen grants shells with no plate. Same idea as the clear plate, for the screen that is a gift. |
+| 9 | **Drone Trial as a real mode** | L | The prototype is aimed, timed, and scored, and it is the most immediately readable "shoot the things" mode for a kid. It is not release-ready: reachability is uncertified, scores are not on the board, and the plan in `design/DRONE_TRIAL_PLAN.md` still wants playtesting before more art. Do this after the artillery loop cheers its own shots. |
 
 Not in this list on purpose: ads, purchases, accounts, live ops, gore, and
 a second currency. Also not here: retuning the refund table. The batch
@@ -68,18 +69,16 @@ the table before changing it.
 
 ## This round
 
-**Cup best, and CUP on the out-of-shells screen.** An endless run that
-ends offers CUP of that seed: four screens, the same ground, a grade.
-The cup result remembers the best mark for the seed on this device
-(more screens, then more aces, then more shells left) and says NEW BEST
-when this one beat it. SAME SEED is then a number to beat. The mark is
-a `cup` line in the save, not an endless-board entry, and it does not
-replace the run kept for CONTINUE.
+**Endless result line.** OUT OF SHELLS already says how many screens
+this run cleared. Under the seed it now says the best still on the
+board for that seed (`BEST HERE 12`), or `NEW BEST HERE` when this run
+cleared more. Beside that, the longest one-shot streak kept on this
+device (`STREAK 4`), or `NEW STREAK` when this run set it. The streak
+is read from the shot log with the same rule the clear pays by (0 or 1
+shot, supply screens included). It is one `streak` line in the save,
+not a sim change. `SIM_EPOCH` stays 6. No frame path changed.
 
-Nothing in the sim changes. `SIM_EPOCH` stays 6. No frame path changed,
-so there is no new frame-time number. Reduced motion stays off this
-round: the settings screen has no free row, and a toggle is not what
-this session feels.
+Reduced motion stays off. The settings screen has no free row.
 
 ## Production checklist
 
@@ -114,11 +113,10 @@ Still open for a store build:
 
 ## Next rounds
 
-1. **Endless result line.** Best-on-this-seed is already on the board.
-   Show the screen count on OUT OF SHELLS, next to the CUP row, and a
-   local best one-shot streak beside it. One line, not a new mode.
-2. **Reduced motion.** Skip the landing shake from Controls. The row has
+1. **Reduced motion.** Skip the landing shake from Controls. The row has
    to replace a pair, not add one: the phone settings screen is full.
-3. **Supply-screen cheer.** A Scavenger Rites supply screen grants shells
+2. **Supply-screen cheer.** A Scavenger Rites supply screen grants shells
    with no plate. Same idea as the clear plate, for the screen that is a
    gift.
+3. **Daily twist.** One seeded modifier or wind rule for the day, on top
+   of the daily seed. A new run rule, versioned, so old replays stay.

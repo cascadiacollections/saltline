@@ -1021,7 +1021,25 @@ impl Painter<'_> {
                     self.centred(y, &format!("{shots} SHOTS   {shells} SHELLS LEFT"), dim);
                     y += 8;
                     self.centred(y, &format!("SEED {}", format_seed(seed)), dim);
-                    y += 14;
+                    y += 8;
+                    if let Some(mark) = self.g.play.endless_result {
+                        if let Some(line) = crate::presentation::endless_result_line(
+                            screens,
+                            mark.prior_screens,
+                            mark.streak,
+                            mark.streak_best,
+                            mark.streak_new,
+                        ) {
+                            let c = if mark.new_best || mark.streak_new {
+                                alert
+                            } else {
+                                dim
+                            };
+                            self.centred(y, &line, c);
+                            y += 8;
+                        }
+                    }
+                    y += 6;
                 }
                 // WATCH only for a run kept to watch (not a `--salt-screen`
                 // jump, whose log cannot rebuild it).

@@ -1070,6 +1070,49 @@ fn a_worse_cup_is_not_a_new_best_and_an_endless_loss_starts_one() {
 }
 
 #[test]
+fn an_endless_loss_shows_the_best_on_this_seed_and_keeps_a_better_streak() {
+    let mut g = playing(7);
+    g.save.place(crate::save_format::Entry {
+        seed: 7,
+        screens: 12,
+        shells: 1,
+        shots: 20,
+        daily: false,
+    });
+    g.save.streak_best = 4;
+    g.finish_run();
+    let mark = g.play.endless_result.unwrap();
+    assert_eq!(mark.prior_screens, Some(12));
+    assert!(!mark.new_best);
+    assert_eq!(mark.streak_best, 4);
+    assert!(!mark.streak_new);
+    assert_eq!(
+        crate::presentation::endless_result_line(
+            0,
+            mark.prior_screens,
+            mark.streak,
+            mark.streak_best,
+            mark.streak_new,
+        )
+        .as_deref(),
+        Some("BEST HERE 12   STREAK 4")
+    );
+
+    let mut g = playing(9);
+    // A solved first screen is a one-shot, which sets the streak.
+    fire_solver(&mut g);
+    run_until(&mut g, 4000, |g| g.play.clear_hold > 0.0);
+    run_until(&mut g, 4000, |g| {
+        g.play.anim.is_none() && g.play.clear_hold <= 0.0
+    });
+    g.finish_run();
+    let mark = g.play.endless_result.unwrap();
+    assert!(mark.new_best);
+    assert!(mark.streak_new);
+    assert!(g.save.streak_best >= 1);
+}
+
+#[test]
 fn a_clear_does_not_keep_a_miss_read() {
     let mut g = playing(0xC0FFEE);
     fire_solver(&mut g);
