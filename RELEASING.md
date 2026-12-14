@@ -599,7 +599,7 @@ signing off.
 
 The five secrets are organization secrets of `cascadiacollections`, the same names ShoutKit and Racer use (`gh secret set NAME --org cascadiacollections`). Until they are set, a push exits successfully and names the ones that are missing. A manual run with `upload` on fails if any are missing. The upload exports an IPA and sends it with `xcrun altool`, because `xcodebuild -exportArchive` with `destination=upload` ignores the API key on a CI runner. How to create the certificate and the API key, and what each workflow input does, is [docs/testflight.md](docs/testflight.md).
 
-The API key role is App Manager or Admin. The notary key's Developer role cannot manage provisioning profiles. The certificate is Apple Distribution, exported with its private key. It is a different certificate from `APPLE_DEVELOPER_ID_P12`. `APP_STORE_CONNECT_API_KEY_P8` is the AuthKey `.p8` as PEM text or base64 of that file.
+The API key role is App Manager or Admin. The notary key's Developer role cannot manage provisioning profiles. The certificate is Apple Distribution, exported with its private key. It is a different certificate from `APPLE_DEVELOPER_ID_P12`. `APP_STORE_CONNECT_API_KEY_P8` is the AuthKey `.p8` as PEM text or base64 of that file. The CI archive is manual: Xcode 26 rejects automatic signing paired with that distribution identity. The script installs an App Store profile that contains the imported certificate. A Mac that does not set the API key still archives as Apple Development.
 
 | Secret | Value |
 |---|---|

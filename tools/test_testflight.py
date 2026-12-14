@@ -240,15 +240,34 @@ class SigningCommandTests(unittest.TestCase):
             archive = Path("/tmp/SaltLine.xcarchive")
             args = [str(part) for part in testflight.archive_command(
                 project, archive, _TEAM, testflight.code_sign_identity(env), auth,
+                profile_name="Salt Line App Store",
             )]
-            allow = args.index("-allowProvisioningUpdates")
-            self.assertEqual(args[allow + 1:allow + 1 + len(auth)], auth)
+            self.assertNotIn("-allowProvisioningUpdates", args)
+            self.assertNotIn("-authenticationKeyPath", args)
+            self.assertIn("CODE_SIGN_STYLE=Manual", args)
             self.assertIn("CODE_SIGN_IDENTITY=Apple Distribution", args)
             self.assertNotIn("CODE_SIGN_IDENTITY=Apple Development", args)
+            self.assertIn("PROVISIONING_PROFILE_SPECIFIER=Salt Line App Store", args)
+            with self.assertRaises(ValueError):
+                testflight.archive_command(
+                    project, archive, _TEAM, "Apple Distribution", auth,
+                )
             exported = [str(part) for part in testflight.export_command(
                 archive, Path("/tmp/ExportOptions.plist"), Path("/tmp/upload"), auth,
+                allow_provisioning_updates=False,
             )]
+            self.assertNotIn("-allowProvisioningUpdates", exported)
             self.assertEqual(exported[-len(auth):], auth)
+            options = testflight.export_options(
+                _TEAM, external=False, destination="export",
+                profile_name="Salt Line App Store",
+            )
+            self.assertEqual(options["signingStyle"], "manual")
+            self.assertEqual(options["signingCertificate"], "Apple Distribution")
+            self.assertEqual(
+                options["provisioningProfiles"],
+                {"com.cascadiacollections.saltline": "Salt Line App Store"},
+            )
 
     def test_unset_signing_env_stays_on_the_mac_defaults(self):
         self.assertEqual(testflight.asc_auth_args({}), [])
@@ -614,6 +633,147 @@ class ActionsWorkflowTests(unittest.TestCase):
             self.assertTrue(_path_ignored(patterns, path), path)
         for path in ships:
             self.assertFalse(_path_ignored(patterns, path), path)
+
+
+class DistributionProfileTests(unittest.TestCase):
+    def test_der_signature_becomes_raw_rs(self):
+        # SEQUENCE { INTEGER 1, INTEGER 2 }
+        der = bytes.fromhex("3006020101020102")
+        raw = testflight.der_ecdsa_to_raw(der)
+        self.assertEqual(len(raw), 64)
+        self.assertEqual(raw[:32], b"\x00" * 31 + b"\x01")
+        self.assertEqual(raw[32:], b"\x00" * 31 + b"\x02")
+        # Leading 0x00 is stripped when the high bit would make the integer negative.
+        padded = bytes.fromhex("30080202000102020002")
+        self.assertEqual(testflight.der_ecdsa_to_raw(padded), raw)
+
+    def test_serials_match_without_leading_zeros(self):
+        self.assertEqual(testflight.normalize_serial("serial=00AB"), "ab")
+        self.assertEqual(testflight.normalize_serial("00:AB"), "ab")
+        certs = [{
+            "id": "CERT1",
+            "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "00AB"},
+        }]
+        self.assertEqual(testflight.match_certificate(certs, "serial=ab")["id"], "CERT1")
+        self.assertIsNone(testflight.match_certificate(certs, "ff"))
+
+    def test_an_active_matching_profile_is_chosen_over_an_older_one(self):
+        older = {
+            "id": "OLD",
+            "attributes": {
+                "profileType": "IOS_APP_STORE",
+                "profileState": "ACTIVE",
+                "expirationDate": "2026-01-01T00:00:00Z",
+            },
+            "relationships": {
+                "bundleId": {"data": {"id": "BID"}},
+                "certificates": {"data": [{"id": "CERT1"}]},
+            },
+        }
+        newer = {
+            "id": "NEW",
+            "attributes": {
+                "profileType": "IOS_APP_STORE",
+                "profileState": "ACTIVE",
+                "expirationDate": "2027-01-01T00:00:00Z",
+            },
+            "relationships": {
+                "bundleId": {"data": {"id": "BID"}},
+                "certificates": {"data": [{"id": "CERT1"}]},
+            },
+        }
+        expired = dict(newer)
+        expired["id"] = "GONE"
+        expired["attributes"] = dict(newer["attributes"], profileState="INVALID")
+        self.assertEqual(
+            testflight.choose_profile([older, expired, newer], "BID", "CERT1")["id"],
+            "NEW",
+        )
+        self.assertIsNone(testflight.choose_profile([older], "OTHER", "CERT1"))
+
+    def test_a_matching_profile_is_installed_and_a_missing_one_is_created(self):
+        plist = plistlib.dumps({
+            "Name": "com.cascadiacollections.saltline App Store",
+            "UUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        })
+        content = base64.b64encode(b"profile-bytes").decode()
+        posts = []
+
+        def get(path, token):
+            self.assertEqual(token.count("."), 2)
+            self.assertNotIn("BEGIN", token)
+            if path.startswith("/v1/certificates"):
+                return {"data": [{
+                    "id": "CERT1",
+                    "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
+                }]}
+            if path.startswith("/v1/bundleIds"):
+                return {"data": [{
+                    "id": "BID",
+                    "attributes": {"identifier": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/profiles?"):
+                return {"data": []}
+            if path == "/v1/profiles/PROF1":
+                return {"data": {"id": "PROF1", "attributes": {"profileContent": content}}}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            posts.append(body)
+            self.assertEqual(path, "/v1/profiles")
+            self.assertNotIn("BEGIN", token)
+            self.assertEqual(body["data"]["attributes"]["profileType"], "IOS_APP_STORE")
+            self.assertEqual(
+                body["data"]["relationships"]["certificates"]["data"][0]["id"],
+                "CERT1",
+            )
+            return {"data": {"id": "PROF1"}}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            name = testflight.prepare_distribution_profile(
+                {
+                    "ASC_API_KEY_ID": _KEY_ID,
+                    "ASC_API_KEY_ISSUER_ID": _ISSUER,
+                },
+                "com.cascadiacollections.saltline",
+                Path(tmp),
+                1_700_000_000,
+                get,
+                post,
+                "serial=AB",
+                lambda _raw: plist,
+                sign=lambda _data: b"\x22" * 64,
+            )
+            self.assertEqual(name, "com.cascadiacollections.saltline App Store")
+            self.assertEqual(len(posts), 1)
+            installed = Path(tmp) / "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.mobileprovision"
+            self.assertEqual(installed.read_bytes(), b"profile-bytes")
+            self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o600)
+
+    def test_godot_automatic_style_is_rewritten_for_distribution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            pbx = project / "SaltLine.xcodeproj"
+            pbx.mkdir()
+            target = pbx / "project.pbxproj"
+            target.write_text(
+                "ProvisioningStyle = Automatic;\nCODE_SIGN_STYLE = Automatic;\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(testflight.force_manual_signing(project))
+            text = target.read_text(encoding="utf-8")
+            self.assertIn("ProvisioningStyle = Manual;", text)
+            self.assertNotIn("ProvisioningStyle = Automatic;", text)
+            # Build settings stay. xcodebuild's command-line setting overrides them.
+            self.assertIn("CODE_SIGN_STYLE = Automatic;", text)
+
+    def test_a_next_link_off_the_api_host_is_refused(self):
+        def get(path):
+            return {"data": [{"id": "1"}], "links": {"next": "https://evil.example/v1/certificates"}}
+        with self.assertRaises(RuntimeError) as raised:
+            testflight.asc_collect("/v1/certificates", get)
+        self.assertIn("unexpected next link", str(raised.exception))
+        self.assertNotIn("evil", str(raised.exception))
 
 
 if __name__ == "__main__":

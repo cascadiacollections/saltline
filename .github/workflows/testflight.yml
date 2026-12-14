@@ -248,6 +248,10 @@ jobs:
           ASC_API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
           ASC_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_API_KEY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          # Distribution identity. tools/testflight.py does not pair this
+          # with automatic signing: Xcode 26 rejects that combination.
+          # It installs an App Store profile for the bundle id and archives
+          # with CODE_SIGN_STYLE=Manual.
           IOS_CODE_SIGN_IDENTITY: Apple Distribution
           EVENT_NAME: ${{ github.event_name }}
           UPLOAD: ${{ inputs.upload }}
