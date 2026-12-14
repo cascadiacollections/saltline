@@ -994,6 +994,54 @@ fn a_miss_is_named_on_the_frame_the_crater_appears_and_clears_when_the_next_shel
 }
 
 #[test]
+fn a_cup_ends_after_four_screens_and_leaves_the_board_and_the_saved_run() {
+    let mut g = game();
+    g.run_file.resumable = Some(crate::resume::Saved::of(
+        &salt_line_sim::run::RunState::new(7, 320),
+        false,
+    ));
+    g.start_cup(0xC0FFEE);
+    assert!(g.play.cup);
+    assert!(g.run_file.resumable.is_some(), "CONTINUE stays");
+    assert!(!g.run_file.run_persist);
+    for _ in 0..12 {
+        if g.mode == Mode::GameOver {
+            break;
+        }
+        fire_solver(&mut g);
+        run_until(&mut g, 8000, |g| {
+            g.mode == Mode::GameOver || (g.play.anim.is_none() && g.play.clear_hold <= 0.0)
+        });
+    }
+    assert_eq!(g.mode, Mode::GameOver);
+    let result = g.cup_result();
+    assert_eq!(result.screens, 4);
+    assert_eq!(result.word, "ACE", "band 0 solves in one shot");
+    assert!(g.save.scores.is_empty());
+    assert!(g.run_file.resumable.is_some());
+    let seed = g.play.last_seed;
+    tick(&mut g, keys(&[Key::R]));
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(g.play.cup);
+    assert_eq!(g.play.last_seed, seed);
+}
+
+#[test]
+fn a_cup_that_runs_out_of_shells_is_not_an_ace() {
+    let mut g = game();
+    g.start_cup(0xC0FFEE);
+    g.play.run.as_mut().unwrap().shells = 1;
+    g.play.angle_ticks = 20;
+    g.play.power_ticks = 40;
+    tick(&mut g, keys(&[Key::Space]));
+    run_until(&mut g, 8000, |g| g.mode == Mode::GameOver);
+    let result = g.cup_result();
+    assert!(result.screens < 4);
+    assert_eq!(result.word, "CLEAR");
+    assert!(g.save.scores.is_empty());
+}
+
+#[test]
 fn a_clear_does_not_keep_a_miss_read() {
     let mut g = playing(0xC0FFEE);
     fire_solver(&mut g);

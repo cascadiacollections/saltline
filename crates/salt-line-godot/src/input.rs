@@ -285,6 +285,8 @@ pub enum Action {
     Challenges,
     /// The Drone Trial prototype.
     DroneTrial,
+    /// Four screens, then a grade. Not an endless run.
+    Cup,
     /// WATCH on a run's result and a won match's plate, and the title's
     /// REPLAYS list (DESIGN §9.4).
     Watch,
@@ -455,6 +457,7 @@ impl Action {
             Self::TitleMusic
             | Self::Challenges
             | Self::DroneTrial
+            | Self::Cup
             | Self::AimMode
             | Self::ArcHint
             | Self::Haptics
@@ -521,6 +524,9 @@ pub fn default_binding(action: Action) -> (&'static str, &'static str) {
         // D-pad up is WATCH on the title; left is read by nothing there.
         Action::Challenges => ("H", "DPAD_LEFT"),
         Action::DroneTrial => ("T", "DPAD_RIGHT"),
+        // K is KEEP on a pasted replay, and free on the title. No pad
+        // button: the title's d-pad is already the other modes.
+        Action::Cup => ("K", ""),
         // W for watch. D-pad up is read by none of the screens that ask for
         // this: the title, a run's result and a won match's plate.
         Action::Watch => ("W", "DPAD_UP"),

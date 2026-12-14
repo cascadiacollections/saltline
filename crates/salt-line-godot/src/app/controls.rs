@@ -249,6 +249,10 @@ impl Game {
                     if self.confirm_discard("seed") {
                         self.open_seed_entry();
                     }
+                } else if self.action_pressed(Action::Cup) {
+                    // A cup does not replace the run kept for CONTINUE.
+                    self.play(Sound::Ui);
+                    self.start_cup(daily_seed(self.today));
                 } else if self.action_pressed(Action::Versus) {
                     // A match never touches the run kept for CONTINUE, so
                     // there is nothing to confirm. Over a suspended match
@@ -406,6 +410,11 @@ impl Game {
                 } else if self.action_pressed(Action::Confirm) || self.action_pressed(Action::Back)
                 {
                     self.mode = Mode::Title;
+                } else if self.play.cup && self.action_pressed(Action::NewRun) {
+                    let seed = salt_line_sim::rng::mix64(self.play.last_seed);
+                    self.start_cup(seed);
+                } else if self.play.cup && self.action_pressed(Action::Replay) {
+                    self.start_cup(self.play.last_seed);
                 } else if challenge && self.action_pressed(Action::Replay) {
                     // A failed course tries the same one again; a finished
                     // one starts over.

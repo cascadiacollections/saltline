@@ -921,6 +921,9 @@ pub(crate) struct Play {
     /// The coarse read of the last miss, from the frame the crater appears
     /// until the next shot. Not saved and not part of the sim.
     pub(crate) miss: Option<crate::presentation::MissRead>,
+    /// This run ends after one band (four screens) instead of when the
+    /// shells do. Not saved. A continued run is never a cup.
+    pub(crate) cup: bool,
 }
 
 impl Default for Play {
@@ -944,6 +947,7 @@ impl Default for Play {
             custom_challenge: None,
             hint_arc: Vec::new(),
             miss: None,
+            cup: false,
         }
     }
 }
