@@ -57,6 +57,10 @@ pub struct Replay {
     pub width: usize,
     /// Every shot and draft pick, in order.
     pub log: Vec<LoggedShot>,
+    /// Whole units of wind added on top of generation. Zero for every log
+    /// that does not name one: reconstruction then matches a run built
+    /// with [`RunState::new`].
+    pub wind_bias: i8,
 }
 
 impl Replay {
@@ -69,6 +73,7 @@ impl Replay {
             run_seed: state.run_seed,
             width: state.width,
             log: state.log.clone(),
+            wind_bias: state.wind_bias,
         }
     }
 
@@ -90,7 +95,7 @@ impl Replay {
     /// A [`ReplayError`] naming the index of the first entry that cannot be
     /// applied. The run up to that entry is discarded.
     pub fn reconstruct(&self) -> Result<RunState, ReplayError> {
-        let mut state = RunState::new(self.run_seed, self.width);
+        let mut state = RunState::with_wind_bias(self.run_seed, self.width, self.wind_bias);
         for (i, entry) in self.log.iter().enumerate() {
             if entry.angle_ticks == DRAFT_MARK {
                 if entry.fuse_tenths != 0 || entry.emplacement_offset != 0 {
@@ -178,6 +183,30 @@ pub enum ReplayError {
 }
 
 // ------------------------------------------------------------- text form
+
+/// Pull a `wN` wind bias off the front of a log's text. `N` is `-2`, `-1`,
+/// `1`, or `2`. Text that does not start with `w` is bias 0 and is returned
+/// whole, which is every log written before the daily gust.
+pub fn split_wind_bias(text: &str) -> Option<(i8, &str)> {
+    let Some(rest) = text.strip_prefix('w') else {
+        return Some((0, text));
+    };
+    let (tok, log) = rest.split_once(' ')?;
+    let n: i8 = tok.parse().ok()?;
+    if tok != n.to_string() || !matches!(n, -2 | -1 | 1 | 2) || !log.starts_with("v2") {
+        return None;
+    }
+    Some((n, log))
+}
+
+/// The log text, with `wN ` in front when `bias` is not zero.
+pub fn join_wind_bias(bias: i8, log: &str) -> String {
+    if bias == 0 {
+        log.to_string()
+    } else {
+        format!("w{bias} {log}")
+    }
+}
 
 /// Version of the text form. `encode_log` writes it as a leading `v2` token
 /// and `decode_log` accepts no other: a log from before the fuse and offset

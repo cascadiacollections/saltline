@@ -1361,6 +1361,10 @@ pub struct RunState {
     pub last_apex: Option<Vec2>,
     /// Wind stays hidden until the first shot lands, under Dead Reckoning.
     pub wind_revealed: bool,
+    /// Whole units added to every screen's wind. Zero on a typed seed, a
+    /// cup, a challenge, and every log recorded before the daily gust.
+    /// Not hashed on its own: the wind it leaves on the screen is.
+    pub wind_bias: i8,
 }
 
 impl RunState {
@@ -1368,6 +1372,17 @@ impl RunState {
     /// log, in `Phase::Firing`. `width` is used as given; the game clamps it
     /// with [`buffer_width`] first.
     pub fn new(run_seed: u64, width: usize) -> Self {
+        Self::with_wind_bias(run_seed, width, 0)
+    }
+
+    /// [`new`](Self::new), then `wind_bias` whole units on every screen's
+    /// wind, including the late sample Storm Front draws. `0` is [`new`].
+    ///
+    /// The bias is applied after generation, so [`generate_screen`] itself
+    /// is unchanged and an old log, which carries no bias, replays as it
+    /// did. A non-zero bias is a different run: the caller has to keep the
+    /// number with the log or a replay of it diverges.
+    pub fn with_wind_bias(run_seed: u64, width: usize, wind_bias: i8) -> Self {
         let loadout = Loadout::new();
         let screen = generate_screen(run_seed, 0, width, &loadout);
         let mut s = Self {
@@ -1389,9 +1404,24 @@ impl RunState {
             chalk: Vec::new(),
             last_apex: None,
             wind_revealed: false,
+            wind_bias,
         };
         s.on_screen_entered();
+        s.apply_wind_bias();
         s
+    }
+
+    /// Add [`RunState::wind_bias`] to the wind already generated for this
+    /// screen. Once per screen: a second call adds it again.
+    pub fn apply_wind_bias(&mut self) {
+        if self.wind_bias == 0 {
+            return;
+        }
+        let bias = f64::from(self.wind_bias);
+        self.screen.wind += bias;
+        if let Some(late) = self.screen.wind_late {
+            self.screen.wind_late = Some(late + bias);
+        }
     }
 
     /// A bounded one-gun challenge built from a checked layout.
@@ -1420,6 +1450,7 @@ impl RunState {
             chalk: Vec::new(),
             last_apex: None,
             wind_revealed: true,
+            wind_bias: 0,
         }
     }
 
@@ -1681,6 +1712,7 @@ impl RunState {
     fn advance(&mut self) {
         self.screen_index += 1;
         self.screen = generate_screen(self.run_seed, self.screen_index, self.width, &self.loadout);
+        self.apply_wind_bias();
         self.on_screen_entered();
         self.phase = if self.shells <= 0 {
             Phase::Over(RunOver::OutOfShells)
@@ -1707,6 +1739,17 @@ impl RunState {
 /// the date. The constant is the ASCII bytes of "SALTLINE".
 pub fn daily_seed(days_since_epoch: u64) -> u64 {
     crate::rng::mix64(0x5341_4C54_4C49_4E45 ^ days_since_epoch)
+}
+
+/// Whole units of wind added to every screen of the daily run for `day`.
+///
+/// One of `-2, -1, +1, +2`, never zero: the first band's own wind is calm
+/// (`wind_magnitude` is `band * 0.35`), so the number is the whole of the
+/// wind a player feels on the opening screens. The same day is the same
+/// gust for everyone. A typed seed does not use it.
+pub fn daily_wind_bias(day: u64) -> i8 {
+    const BIAS: [i8; 4] = [-2, -1, 1, 2];
+    BIAS[(crate::rng::mix64(day) % 4) as usize]
 }
 
 /// Parse a shared seed. Accepts decimal, `0x` hex, or any other text, which is
@@ -2821,6 +2864,67 @@ mod tests {
         // The daily seed depends only on the day number, never on the clock.
         assert_eq!(daily_seed(20_000), daily_seed(20_000));
         assert_ne!(daily_seed(20_000), daily_seed(20_001));
+    }
+
+    #[test]
+    fn a_daily_gust_is_the_whole_wind_on_the_first_screen_and_it_can_be_shot() {
+        for day in [0u64, 1, 20_000, 20_001, 20_734] {
+            let bias = daily_wind_bias(day);
+            assert!(matches!(bias, -2 | -1 | 1 | 2), "{day} -> {bias}");
+            let plain = RunState::new(daily_seed(day), 320);
+            let gust = RunState::with_wind_bias(daily_seed(day), 320, bias);
+            // Band 0 draws no wind of its own.
+            assert_eq!(plain.screen.wind, 0.0);
+            assert_eq!(gust.screen.wind, f64::from(bias));
+            assert_eq!(
+                gust.screen.wind_late.unwrap() - plain.screen.wind_late.unwrap(),
+                f64::from(bias)
+            );
+            assert!(
+                crate::solver::first_solution(&gust.screen, &gust.loadout, 0).is_some(),
+                "day {day} bias {bias} has no shot"
+            );
+        }
+        // A typed seed is the plain run.
+        let typed = RunState::new(daily_seed(20_000), 320);
+        assert_eq!(typed.wind_bias, 0);
+        assert_eq!(typed.screen.wind, 0.0);
+    }
+
+    #[test]
+    fn a_daily_gust_stays_solvable_through_two_bands() {
+        let day = 20_000u64;
+        for bias in [-2, -1, 1, 2] {
+            let mut run = RunState::with_wind_bias(daily_seed(day), 320, bias);
+            play_two_bands(&mut run);
+        }
+    }
+
+    fn play_two_bands(run: &mut RunState) {
+        let bias = run.wind_bias;
+        for _ in 0..8 {
+            if run.phase == Phase::Drafting {
+                assert!(run.take_offer(0).is_some());
+            }
+            assert_eq!(
+                run.phase,
+                Phase::Firing,
+                "bias {bias} screen {}",
+                run.screen_index
+            );
+            let shot =
+                crate::solver::first_solution(&run.screen, &run.loadout, 0).unwrap_or_else(|| {
+                    panic!(
+                        "bias {bias} no shot on screen {} at wind {}",
+                        run.screen_index, run.screen.wind
+                    )
+                });
+            assert!(run.fire(shot.shot, true).is_some());
+            if run.phase == Phase::Cleared {
+                assert!(run.resolve_clear());
+            }
+        }
+        assert!(run.screens_cleared >= 8);
     }
 
     #[test]

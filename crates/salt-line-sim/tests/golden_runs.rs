@@ -85,6 +85,7 @@ fn parse_line(l: &str) -> Result<(u32, Replay, u64), String> {
             run_seed,
             width,
             log,
+            wind_bias: 0,
         },
         hash,
     ))

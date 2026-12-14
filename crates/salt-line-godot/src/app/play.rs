@@ -36,7 +36,12 @@ impl Game {
         self.set_run_width(None);
         // The world is as wide as the buffer, so the run is generated for it.
         let width = self.display.buffer_w as usize;
-        let state = RunState::new(seed, width);
+        let bias = if daily {
+            salt_line_sim::run::daily_wind_bias(self.today)
+        } else {
+            0
+        };
+        let state = RunState::with_wind_bias(seed, width, bias);
         self.play.angle_ticks = 900;
         self.play.power_ticks = 600;
         self.play.anim = None;
@@ -62,7 +67,16 @@ impl Game {
         self.mode = Mode::Playing;
         self.apply_buffer_size();
         self.begin_persisting();
-        self.note(format!("SEED {}", format_seed(seed)));
+        if bias != 0 {
+            let sign = if bias > 0 {
+                format!("+{bias}")
+            } else {
+                bias.to_string()
+            };
+            self.note(format!("WIND {sign}   SEED {}", format_seed(seed)));
+        } else {
+            self.note(format!("SEED {}", format_seed(seed)));
+        }
     }
 
     /// Four screens of `seed`, then a grade. The run kept for CONTINUE is
@@ -161,6 +175,22 @@ impl Game {
         self.note(format!("CUSTOM  {} SHOTS", challenge.shots));
     }
 
+    /// The title row for today's run. The gust is the wind a daily adds,
+    /// so the button names it before the first shot.
+    pub(crate) fn daily_menu_label(&self, new_run: bool) -> String {
+        let bias = salt_line_sim::run::daily_wind_bias(self.today);
+        let wind = if bias > 0 {
+            format!("+{bias}")
+        } else {
+            bias.to_string()
+        };
+        if new_run {
+            format!("NEW DAILY {wind}")
+        } else {
+            format!("DAILY {wind}")
+        }
+    }
+
     /// Level inspector: drop straight onto a screen index without playing the
     /// ones before it. DESIGN §2.2 is what makes this possible — each screen
     /// generates from its own seed, so screen 400 costs the same as screen 1.
@@ -172,6 +202,7 @@ impl Game {
         // The log cannot rebuild a jump, so the run is not kept for resume.
         self.run_file.run_persist = false;
         run.screen = run::generate_screen(run.run_seed, index, run.width, &run.loadout);
+        run.apply_wind_bias();
         self.new_preview();
         self.note(format!("SCREEN {}", index + 1));
     }

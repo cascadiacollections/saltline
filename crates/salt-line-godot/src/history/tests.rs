@@ -162,6 +162,7 @@ fn old_run(seed: u64, log_len: usize) -> Record {
             seed,
             width: 320,
             daily: false,
+            wind_bias: 0,
             score: (1, 0, 40),
             log: format!("v9{}", " 900:600".repeat(log_len)),
         }),
@@ -330,7 +331,7 @@ fn a_large_file_or_one_without_a_header_keeps_its_good_lines() {
 fn a_newer_builds_file_is_read_but_never_written() {
     let text = format!(
         "{HEADER} {}\n{}future 9 something new\nbanana\n",
-        FORMAT + 1,
+        FORMAT_WIND + 1,
         run_record(7).to_line()
     );
     let mut h = History::parse(&text);
@@ -346,6 +347,30 @@ fn a_newer_builds_file_is_read_but_never_written() {
     let mut h = History { damaged: 3, ..h };
     assert_eq!(h.push(run_record(9)), None);
     assert_eq!(h.damaged, 3);
+}
+
+#[test]
+fn a_daily_gust_is_in_the_file_and_the_share_code() {
+    let day = 20_000;
+    let bias = salt_line_sim::run::daily_wind_bias(day);
+    let run = salt_line_sim::run::RunState::with_wind_bias(
+        salt_line_sim::run::daily_seed(day),
+        320,
+        bias,
+    );
+    let record = Record::run(day, &run, true);
+    let line = record.to_line();
+    assert!(line.contains(&format!(" w{bias} v2")));
+    assert_eq!(Record::parse(&line).unwrap(), record);
+    let mut h = History::default();
+    h.push(record.clone());
+    let text = h.serialize();
+    assert!(text.starts_with("history 3\n"), "{text}");
+    let back = History::parse(&text);
+    assert!(!back.from_the_future);
+    assert_eq!(back.records, vec![record.clone()]);
+    let code = record.to_code().unwrap();
+    assert_eq!(Record::from_code(&code).unwrap(), record);
 }
 
 #[test]
@@ -500,7 +525,7 @@ proptest! {
         } else {
             "v7 anything goes here".to_string()
         };
-        let r = Record::new(day, Kind::Run(RunRecord { epoch, seed, width, daily, score, log }));
+        let r = Record::new(day, Kind::Run(RunRecord { epoch, seed, width, daily, wind_bias: 0, score, log }));
         prop_assert_eq!(Record::parse(&r.to_line()), Ok(r));
     }
 
@@ -801,7 +826,7 @@ fn an_older_build_reads_a_starred_file_but_never_writes_it() {
         assert!(Record::parse(line).is_ok(), "{line}");
     }
     // And this build reads a newer build's starred file the same way.
-    let newer = text.replacen("history 2", "history 3", 1);
+    let newer = text.replacen("history 2", "history 4", 1);
     let mut read = History::parse(&newer);
     assert!(read.from_the_future);
     assert_eq!(read.records.len(), 2);

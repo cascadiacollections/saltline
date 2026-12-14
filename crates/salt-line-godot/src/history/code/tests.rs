@@ -408,7 +408,7 @@ fn framed(format: u8, body: Vec<u8>) -> String {
 #[test]
 fn a_newer_format_says_so() {
     assert_eq!(
-        Record::from_code(&framed(CODE_FORMAT + 1, vec![0; 8])),
+        Record::from_code(&framed(CODE_FORMAT_WIND + 1, vec![0; 8])),
         Err(ReadError::Newer)
     );
     assert_eq!(
@@ -587,6 +587,7 @@ fn too_long_to_share_says_so() {
             seed: 1,
             width: 320,
             daily: false,
+            wind_bias: 0,
             score: (0, 0, 3000),
             log: log.join(" "),
         }),
@@ -600,6 +601,7 @@ fn too_long_to_share_says_so() {
             seed: 1,
             width: 320,
             daily: false,
+            wind_bias: 0,
             score: (0, 0, 1),
             log: "v2 @0 F0 5000:10".into(),
         }),
@@ -725,7 +727,7 @@ proptest! {
         log in any_log(),
     ) {
         let r = Record::new(day, Kind::Run(RunRecord {
-            epoch: SIM_EPOCH, seed, width, daily, score, log: encode_log(&log),
+            epoch: SIM_EPOCH, seed, width, daily, wind_bias: 0, score, log: encode_log(&log),
         }));
         let code = r.to_code().unwrap();
         prop_assert_eq!(Record::from_code(&code), Ok(r.clone()));

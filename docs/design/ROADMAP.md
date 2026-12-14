@@ -58,8 +58,8 @@ Done items stay in the list so the order is still readable.
 | 4 | **Cup best and the endless hook** (round 4) | S | Remember the best cup on this seed, and offer CUP on the out-of-shells screen. Dying in an endless run is the moment a four-screen rematch is obvious. |
 | 5 | **Endless result line** (round 5) | S | On OUT OF SHELLS, the best screen count already stored for this seed, and the best one-shot streak on this device. One line. A number to beat before CUP or SAME SEED. |
 | 6 | **Reduced motion** (round 6) | S | SHAKE off skips the landing shake. It takes the slot beside vibration. Idle demo moves up beside the last arc. No new row. |
-| 7 | **Daily twist** | M | One seeded modifier or wind rule everyone shares that day, on top of the daily seed. Replayability without accounts. Must not change old replays: it is a new run rule, versioned, or it is presentation only. |
-| 8 | **Supply-screen cheer** (this round) | S | A Scavenger Rites supply screen grants shells with no plate. Same idea as the clear plate, for the screen that is a gift. |
+| 7 | **Daily wind** (this round) | S | The daily run adds a gust of one or two units, the same for everyone that day. The first band is otherwise calm, so the number is the wind on the opening shots. A typed seed is unchanged. Old logs carry no gust. |
+| 8 | **Supply-screen cheer** (round 7) | S | A Scavenger Rites supply screen grants shells with no plate. Same idea as the clear plate, for the screen that is a gift. |
 | 9 | **Drone Trial as a real mode** | L | The prototype is aimed, timed, and scored, and it is the most immediately readable "shoot the things" mode for a kid. It is not release-ready: reachability is uncertified, scores are not on the board, and the plan in `design/DRONE_TRIAL_PLAN.md` still wants playtesting before more art. Do this after the artillery loop cheers its own shots. |
 
 Not in this list on purpose: ads, purchases, accounts, live ops, gore, and
@@ -69,12 +69,13 @@ the table before changing it.
 
 ## This round
 
-**Supply-screen cheer.** Scavenger Rites still walks a gift screen
-inside the sim: no targets, +6 shells, and the run is already on the
-next screen. The plate names what the reserve actually took
-(`SUPPLY  +6 SHELLS`, or `SUPPLY  FULL` when the cap ate it) and plays
-the two-shot ding when any shells landed. Aiming is not held. The sim
-is unchanged. `SIM_EPOCH` stays 6.
+**Daily wind.** Today's run, the one the title calls DAILY, adds a
+gust of −2, −1, +1, or +2 to every screen. The first four screens
+would otherwise be calm, so the number on the sock is the day's rule.
+The title names it before the first shot. A typed seed, a cup, and a
+challenge are unchanged. An old log has no gust token, so it replays
+as it did. A file that holds a gust says `history 3`, which an older
+build leaves unwritten. `SIM_EPOCH` stays 6.
 
 ## Production checklist
 
@@ -101,7 +102,8 @@ Still open for a store build:
       and mute cover the other sensory switches
 - [ ] A playtest pass on an iPhone: the cup (four screens, the grade,
       same seed, next cup), the clear plate, the miss word, the supply
-      plate, and haptics. The logical buffer is what the tests draw
+      plate, the daily gust, and haptics. The logical buffer is what
+      the tests draw
 - [ ] Drone Trial either finished to the plan's gates or left out of the
       build that is called finished
 - [ ] TestFlight is wired to `main`. A merge deploys. This checklist is not
@@ -109,10 +111,11 @@ Still open for a store build:
 
 ## Next rounds
 
-1. **Daily twist.** One seeded modifier or wind rule for the day, on top
-   of the daily seed. A new run rule, versioned, so old replays stay.
-2. **Drone Trial.** Finish it to the plan's gates, or leave it out of a
+1. **Drone Trial.** Finish it to the plan's gates, or leave it out of a
    build that is called finished. Not more art until it is playable.
-3. **Device pass on the plates.** Clear, miss, and supply, plus the cup,
-   on an iPhone. The logical buffer is what the tests draw. Cut anything
-   that does not read in a hand.
+2. **Device pass.** The plates (clear, miss, supply), the cup, and the
+   daily gust, on an iPhone. Cut anything that does not read in a hand.
+3. **Gust before the gate.** The bias is added after a screen is
+   accepted as solvable in the unbiased wind. If a later band is unfair
+   under the gust, fold the bias into generation so the gate sees it.
+   Not until a played screen actually fails.

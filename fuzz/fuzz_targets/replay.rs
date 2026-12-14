@@ -32,6 +32,7 @@ fuzz_target!(|input: Input| {
     let replay = Replay {
         run_seed: input.seed,
         width: buffer_width(input.width as usize),
+        wind_bias: 0,
         log: input
             .log
             .iter()

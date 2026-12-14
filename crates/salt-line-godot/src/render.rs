@@ -587,18 +587,20 @@ impl Painter<'_> {
                         alert,
                     );
                     let key = self.g.input_label(Action::NewRun);
+                    let fresh = self.g.daily_menu_label(true);
                     let text = if self.g.run_file.discard_armed == Some("daily") {
                         again
                     } else {
-                        "NEW DAILY RUN"
+                        fresh.as_str()
                     };
                     y = self.menu_row(y, Action::NewRun, &format!("{key}      {text}"), text, fg);
                 } else {
+                    let daily = self.g.daily_menu_label(false);
                     y = self.menu_row(
                         y,
                         Action::Confirm,
-                        &format!("{confirm}  DAILY RUN"),
-                        "DAILY RUN",
+                        &format!("{confirm}  {daily}"),
+                        &daily,
                         fg,
                     );
                 }
