@@ -2892,6 +2892,61 @@ mod tests {
     }
 
     #[test]
+    fn every_band_stays_solvable_under_every_daily_gust() {
+        // Wind magnitude is `band * 0.35`, capped at 7, so band 20 is the
+        // last step of the curve and band 21 is the plateau. The gust is
+        // added after the gate, the way a daily run plays it. The empty
+        // loadout is how a daily starts. The three wind cards are how a
+        // later band is actually played.
+        use crate::modifiers::Modifier;
+        let seeds = [1u64, 42, daily_seed(20_000), daily_seed(20_001)];
+        let biases = [-2i8, -1, 1, 2];
+        let mut ballast = Loadout::new();
+        let mut feather = Loadout::new();
+        let mut storm = Loadout::new();
+        ballast.take(Modifier::Ballast);
+        feather.take(Modifier::Featherweight);
+        storm.take(Modifier::StormFront);
+        let loadouts = [
+            ("start", Loadout::new()),
+            ("ballast", ballast),
+            ("featherweight", feather),
+            ("storm front", storm),
+        ];
+        for (name, lo) in &loadouts {
+            for band in 0..=21 {
+                for slot in 0..BAND_LEN {
+                    let index = band * BAND_LEN + slot;
+                    for &seed in &seeds {
+                        let screen = generate_screen(seed, index, 320, lo);
+                        for bias in biases {
+                            let mut gusted = screen.clone();
+                            // Same add as `RunState::apply_wind_bias`. The gust
+                            // is not part of the gate.
+                            let add = f64::from(bias);
+                            gusted.wind += add;
+                            if let Some(late) = gusted.wind_late {
+                                gusted.wind_late = Some(late + add);
+                            }
+                            for target in 0..gusted.structures.len() {
+                                if gusted.structures[target].is_down() {
+                                    continue;
+                                }
+                                assert!(
+                                    crate::solver::first_solution(&gusted, lo, target).is_some(),
+                                    "{name} band {band} screen {index} seed {seed:#x} bias {bias} \
+                                     target {target} wind {}",
+                                    gusted.wind
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_daily_gust_stays_solvable_through_two_bands() {
         let day = 20_000u64;
         for bias in [-2, -1, 1, 2] {
