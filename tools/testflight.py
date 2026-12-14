@@ -797,33 +797,64 @@ def list_app_store_profiles(bundle_resource_id, get):
         get,
     )
 
-def fetch_profile_parts(profile_id, get, decoder):
-    """Profile bytes and the embedded plist. get(path) returns decoded JSON."""
-    require_resource_id(profile_id, "profile id")
-    detail = get(f"/v1/profiles/{profile_id}")
-    content = ((detail.get("data") or {}).get("attributes") or {}).get("profileContent")
-    if not content:
-        raise RuntimeError("App Store Connect did not return the provisioning profile.")
+def decode_profile_content(content):
+    """Base64 profile bytes, or None when the attribute is absent."""
+    if not isinstance(content, str) or content == "":
+        return None
     try:
         raw = base64.b64decode(content, validate=True)
     except binascii.Error as exc:
         raise RuntimeError("App Store Connect profile content is not base64.") from exc
+    if not raw:
+        return None
+    return raw
+
+def fetch_profile_parts(profile_id, get, decoder):
+    """Profile bytes and the embedded plist. get(path) returns decoded JSON."""
+    require_resource_id(profile_id, "profile id")
+    detail = get(f"/v1/profiles/{profile_id}")
+    raw = decode_profile_content(
+        ((detail.get("data") or {}).get("attributes") or {}).get("profileContent")
+    )
+    if raw is None:
+        raise RuntimeError("App Store Connect did not return the provisioning profile.")
     return raw, decode_cms_profile(raw, decoder)
+
+def listed_profile_parts(profile, get, decoder):
+    """Bytes from the list, or from GET /v1/profiles/{id}.
+
+    Xcode's App Store profile is returned by the bundle-id list with
+    profileContent already set. GET /v1/profiles/{id} answers 404 for that
+    id, so the list content is the file. A 404 with no list content skips
+    the profile. Any other GET error still fails.
+    """
+    raw = decode_profile_content((profile.get("attributes") or {}).get("profileContent"))
+    if raw is not None:
+        return raw, decode_cms_profile(raw, decoder)
+    profile_id = profile.get("id")
+    if not isinstance(profile_id, str) or _ASC_RESOURCE_ID.fullmatch(profile_id) is None:
+        return None
+    try:
+        return fetch_profile_parts(profile_id, get, decoder)
+    except RuntimeError as exc:
+        if " (404)" in str(exc):
+            return None
+        raise
 
 def matching_profile_contents(
     profiles, bundle_resource_id, bundle_id, serial, get, decoder, read_serial,
 ):
-    """Download candidates choose_profile did not select.
+    """Read candidates choose_profile did not select.
 
     A list can omit the certificate link, and that link's id can disagree
     with the certificate resource id. The embedded serial is the check
     Xcode uses. Returns (raw, plist) or None.
     """
     for profile in profiles_for_bundle(profiles, bundle_resource_id):
-        profile_id = profile.get("id")
-        if not isinstance(profile_id, str) or _ASC_RESOURCE_ID.fullmatch(profile_id) is None:
+        parts = listed_profile_parts(profile, get, decoder)
+        if parts is None:
             continue
-        raw, plist_bytes = fetch_profile_parts(profile_id, get, decoder)
+        raw, plist_bytes = parts
         if profile_covers(plist_bytes, bundle_id, serial, read_serial):
             return raw, plist_bytes
     return None
@@ -904,25 +935,23 @@ def prepare_distribution_profile(
     )
     candidates = profiles_for_bundle(profiles, bundle_resource_id)
     print(f"App Store profiles for this bundle: {len(candidates)}", flush=True)
+    def read(path):
+        return get(path, token)
+
     chosen = choose_profile(profiles, bundle_resource_id, certificate_id)
-    if chosen is not None:
-        raw, plist_bytes = fetch_profile_parts(
-            chosen["id"], lambda path: get(path, token), decoder,
-        )
-    else:
+    matched = listed_profile_parts(chosen, read, decoder) if chosen is not None else None
+    if matched is None:
         matched = matching_profile_contents(
             profiles, bundle_resource_id, bundle_id, serial,
-            lambda path: get(path, token), decoder, read_serial,
+            read, decoder, read_serial,
         )
-        if matched is None:
-            profile_id = create_distribution_profile(
-                post, token, bundle_id, bundle_resource_id, certificate_id,
-            )
-            raw, plist_bytes = fetch_profile_parts(
-                profile_id, lambda path: get(path, token), decoder,
-            )
-        else:
-            raw, plist_bytes = matched
+    if matched is None:
+        profile_id = create_distribution_profile(
+            post, token, bundle_id, bundle_resource_id, certificate_id,
+        )
+        raw, plist_bytes = fetch_profile_parts(profile_id, read, decoder)
+    else:
+        raw, plist_bytes = matched
     return install_provisioning_profile(raw, plist_bytes, profiles_dir)
 
 def upload_destination(has_api_key):
