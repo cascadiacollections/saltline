@@ -62,7 +62,8 @@ Done items stay in the list so the order is still readable.
 | 8 | **Supply-screen cheer** (round 7) | S | A Scavenger Rites supply screen grants shells with no plate. Same idea as the clear plate, for the screen that is a gift. |
 | 9 | **Drone Trial as a real mode** | L | Aimed, timed, and scored. Reachability of the spawn box is certified (round 10). Still not release-ready: no playtest on a phone, and no more art until that pass. |
 | 10 | **Trial hit and best** (round 9) | S | A hit says HIT +25. The result names NEW BEST or BEST n, kept on this device, off the artillery board. A reason to play the round again. |
-| 11 | **Trial reachability** (this round) | S | Every height, speed, and wind the spawner can draw has a dialable shot that hits. A miss says SHORT, LONG, HIGH, or LOW. |
+| 11 | **Trial reachability** (round 10) | S | Every height, speed, and wind the spawner can draw has a dialable shot that hits. A miss says SHORT, LONG, HIGH, or LOW. |
+| 12 | **Gust certificate** (this round) | S | Every band through the wind cap, under each daily gust, still has a shot. The gust stays applied after the gate. Nothing was unfair, so generation did not change. |
 
 Not in this list on purpose: ads, purchases, accounts, live ops, gore, and
 a second currency. Also not here: retuning the refund table. The batch
@@ -71,12 +72,17 @@ the table before changing it.
 
 ## This round
 
-**Trial reachability.** Every drone the spawner can draw — height 55
-to 150, speed 25 to 45, wind in `[-3, 3)` — has a shot on the 10-tick
-aim grid that hits it. The search uses the same integrator as the
-round. A shell that leaves the arena says SHORT, LONG, HIGH, or LOW,
-so a miss is a correction and a hit stays `HIT +25`. Spawn numbers
-did not change, so old trial replays still play. `SIM_EPOCH` stays 6.
+**Gust certificate.** The daily gust is still added after a screen is
+accepted. Bands 0 through 21 (the wind curve, then the cap at 7) stay
+solvable under gusts −2, −1, +1, and +2, for the starting loadout and
+for one stack of Ballast, Featherweight, or Storm Front. Each standing
+target has a shot the solver's integrator actually lands. Generation
+is unchanged, so daily seeds, old logs, and share codes replay as they
+do today. `SIM_EPOCH` stays 6.
+
+The roadmap had no other small fun item this round could ship. The
+device pass is a phone playtest, and pulling the trial out of a
+finished build waits on that pass.
 
 ## Production checklist
 
@@ -105,6 +111,9 @@ Still open for a store build:
       same seed, next cup), the clear plate, the miss word, the supply
       plate, the daily gust, and haptics. The logical buffer is what
       the tests draw
+- [x] Daily gust stays solvable through the wind cap (band 21), under
+      each of −2, −1, +1, +2, including one stack of Ballast,
+      Featherweight, or Storm Front. The bias stays outside generation
 - [ ] Drone Trial either finished to the plan's gates or left out of the
       build that is called finished. Reachability of the spawn box is
       certified. A phone playtest is the gate still open
@@ -116,9 +125,10 @@ Still open for a store build:
 1. **Device pass.** The plates, the cup, the daily gust, and a trial
    hit and miss, on an iPhone. That pass is what is left before the
    trial can be called finished. Not more art until then.
-2. **Gust before the gate.** The daily bias is added after a screen is
-   accepted as solvable. Two bands stayed solvable under all four
-   gusts. Fold the bias into generation if a later band is unfair.
-3. **Leave the trial out** of a build that is called finished, if the
-   device pass says the drones are not readable. The spawn box is
-   certified; the phone is not.
+2. **Finish the trial, or leave it out** of a build that is called
+   finished, from what that pass says about whether the drones are
+   readable. The spawn box is certified; the phone is not.
+3. **A felt hole the phone pass names.** Do not fold the gust into
+   generation. The certificate says the post-gate add stays fair
+   through the wind cap, and folding it would change dailies that
+   already shipped.
