@@ -18,7 +18,8 @@
 //! ```text
 //!  fire ─► anim.t runs to `longest` ─► shells down: impact and collapse sounds
 //!        ─► `settled` passes TOPPLE_TIME + 0.12 s ─► anim ends
-//!        ─► cleared?  clear_hold = CLEAR_HOLD, camera pans, then next screen
+//!        ─► cleared?  clear_hold = CLEAR_HOLD, the grade and its shells are
+//!                     said, the camera pans, then next screen
 //!           over?     finish_run: run file discarded, score stored, GameOver
 //! ```
 
@@ -277,7 +278,7 @@ impl Game {
                 self.play.anim = None;
                 let cleared = self.play.run.as_ref().map(|r| r.phase) == Some(Phase::Cleared);
                 if cleared {
-                    self.play.clear_hold = CLEAR_HOLD;
+                    self.begin_clear_hold();
                     self.record_challenge_clear();
                 } else if self.play.run.as_ref().map(|r| r.is_over()) == Some(true) {
                     self.finish_run();
@@ -565,6 +566,49 @@ impl Game {
         self.note_not_saved("SCORE NOT SAVED");
     }
 
+    /// What the clear plate says for the run on screen.
+    ///
+    /// Reads the unpaid clear: shots on this screen, the streak a one-shot
+    /// would leave, and how many shells the reserve can still take. A
+    /// challenge pays none of them.
+    pub(crate) fn clear_callout(&self) -> Option<crate::presentation::ClearCallout> {
+        let run = self.play.run.as_ref()?;
+        let pays = self.play.challenge.is_none() && self.play.custom_challenge.is_none();
+        let (gain, streak) =
+            salt_line_sim::run::clear_gain(run.shots_on_screen, run.one_shot_streak, &run.loadout);
+        let banked = salt_line_sim::run::shells_banked(run.shells, gain, run.loadout.cap());
+        Some(crate::presentation::clear_callout(
+            run.shots_on_screen,
+            streak,
+            banked,
+            pays,
+        ))
+    }
+
+    /// Hold a cleared screen, and the first time, mark the clear.
+    ///
+    /// A second call while the hold is already running does nothing, so the
+    /// driver and the shot replay can both ask and the fanfare plays once.
+    /// The demo is silent and a replay is not felt; both still go through
+    /// [`Game::play`](crate::app::Game::play), which already handles that.
+    pub(super) fn begin_clear_hold(&mut self) {
+        if self.play.clear_hold > 0.0 {
+            return;
+        }
+        self.play.clear_hold = CLEAR_HOLD;
+        let Some(call) = self.clear_callout() else {
+            return;
+        };
+        let sound = match call.sting() {
+            Some(crate::presentation::ClearSting::Fanfare) => Some(Sound::Win),
+            Some(crate::presentation::ClearSting::Ding) => Some(Sound::Hit),
+            None => None,
+        };
+        if let Some(sound) = sound {
+            self.play(sound);
+        }
+    }
+
     /// A shot the solver says brings down the first standing target, and
     /// that target's index: the autopilot's aim, and the demo's.
     pub(super) fn solver_shot(&self) -> Option<(Shot, usize)> {
@@ -599,9 +643,7 @@ impl Game {
                 self.apply_buffer_size();
                 self.dev.auto_cooldown = 0.4;
             }
-            Some(Phase::Cleared) => {
-                self.play.clear_hold = CLEAR_HOLD;
-            }
+            Some(Phase::Cleared) => self.begin_clear_hold(),
             Some(Phase::Firing) => {
                 let first = self.play.run.as_ref().map(|r| r.shots_on_screen) == Some(0);
                 if self.dev.auto_miss && first {

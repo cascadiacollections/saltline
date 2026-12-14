@@ -249,7 +249,9 @@ use crate::touch::{Button, TouchPad};
 pub const LONG_LENS_H: i32 = 216;
 
 /// How long a cleared screen is held before the run moves on, in seconds.
-/// The camera pans across the world during it.
+/// The camera pans across the world during it, and the clear plate (the
+/// grade and the shells it paid) is up for the same time. Long enough to
+/// read two short lines while the collapse is still the thing on screen.
 pub const CLEAR_HOLD: f64 = 0.55;
 /// Topple time before the rubble sprite replaces the standing one, in
 /// seconds after the last shell lands.

@@ -890,6 +890,99 @@ fn firing_replays_the_shot_then_lands_it() {
 }
 
 #[test]
+fn a_one_shot_clear_is_an_ace_and_pays_three_shells() {
+    let mut g = playing(0xC0FFEE);
+    let before = g.play.run.as_ref().unwrap().shells;
+    fire_solver(&mut g);
+    let fx = run_until(&mut g, 4000, |g| g.play.clear_hold > 0.0);
+    assert!(fx.contains(&Effect::Play(Sound::Win)), "a one-shot fans");
+    assert!(fx.contains(&Effect::Pulse(crate::haptics::Haptic::Win)));
+    let call = g.clear_callout().unwrap();
+    assert_eq!(call.headline(), "ACE");
+    assert_eq!(call.detail().as_deref(), Some("+3 SHELLS"));
+    assert_eq!(g.play.run.as_ref().unwrap().phase, Phase::Cleared);
+    assert_eq!(g.play.run.as_ref().unwrap().shells, before - 1);
+    run_until(&mut g, 4000, |g| {
+        g.play.run.as_ref().map(|r| r.phase) != Some(Phase::Cleared)
+    });
+    assert_eq!(g.play.run.as_ref().unwrap().shells, before - 1 + 3);
+    assert_eq!(g.play.clear_hold, 0.0);
+}
+
+#[test]
+fn a_two_shot_clear_dings_and_pays_two() {
+    let mut g = playing(0xC0FFEE);
+    let before = g.play.run.as_ref().unwrap().shells;
+    g.play.angle_ticks = 20;
+    g.play.power_ticks = 40;
+    tick(&mut g, keys(&[Key::Space]));
+    run_until(&mut g, 4000, |g| g.play.anim.is_none());
+    assert_eq!(g.play.run.as_ref().unwrap().phase, Phase::Firing);
+    fire_solver(&mut g);
+    let fx = run_until(&mut g, 4000, |g| g.play.clear_hold > 0.0);
+    assert!(fx.contains(&Effect::Play(Sound::Hit)));
+    assert!(!fx.contains(&Effect::Play(Sound::Win)));
+    let call = g.clear_callout().unwrap();
+    assert_eq!(call.headline(), "NICE");
+    assert_eq!(call.detail().as_deref(), Some("+2 SHELLS"));
+    run_until(&mut g, 4000, |g| {
+        g.play.run.as_ref().map(|r| r.phase) != Some(Phase::Cleared)
+    });
+    // Two shells spent, two paid back.
+    assert_eq!(g.play.run.as_ref().unwrap().shells, before);
+}
+
+#[test]
+fn a_scrape_says_clear_and_pays_nothing() {
+    let mut g = playing(0xC0FFEE);
+    let before = g.play.run.as_ref().unwrap().shells;
+    for _ in 0..3 {
+        g.play.angle_ticks = 20;
+        g.play.power_ticks = 40;
+        tick(&mut g, keys(&[Key::Space]));
+        run_until(&mut g, 4000, |g| g.play.anim.is_none());
+        assert_eq!(g.play.run.as_ref().unwrap().phase, Phase::Firing);
+    }
+    fire_solver(&mut g);
+    let fx = run_until(&mut g, 4000, |g| g.play.clear_hold > 0.0);
+    assert!(!fx.contains(&Effect::Play(Sound::Win)));
+    assert!(!fx.contains(&Effect::Play(Sound::Hit)));
+    let call = g.clear_callout().unwrap();
+    assert_eq!(call.headline(), "CLEAR");
+    assert_eq!(call.detail(), None);
+    run_until(&mut g, 4000, |g| {
+        g.play.run.as_ref().map(|r| r.phase) != Some(Phase::Cleared)
+    });
+    assert_eq!(g.play.run.as_ref().unwrap().shells, before - 4);
+}
+
+fn fire_solver(g: &mut Game) {
+    let (angle, power, fuse) = {
+        let run = g.play.run.as_ref().unwrap();
+        let target = run
+            .screen
+            .structures
+            .iter()
+            .position(|s| !s.is_down())
+            .unwrap();
+        let shot = salt_line_sim::solver::first_solution(&run.screen, &run.loadout, target)
+            .unwrap()
+            .shot;
+        (
+            shot.angle_ticks,
+            shot.power_ticks,
+            run.screen.default_fuse(target),
+        )
+    };
+    if let Some(fuse) = fuse {
+        g.play.run.as_mut().unwrap().set_fuse(fuse);
+    }
+    g.play.angle_ticks = angle;
+    g.play.power_ticks = power;
+    tick(g, keys(&[Key::Space]));
+}
+
+#[test]
 fn shell_run_clock_lesson_waits_until_the_reserve_falls_below_starting_value() {
     let mut g = playing(1);
     g.save.learned |= LEARN_WIND;

@@ -1188,6 +1188,50 @@ pub fn refund(shots: u32, lo: &Loadout) -> i32 {
     (base as f64 * lo.refund_mult) as i32
 }
 
+/// Shells a clear pays, and the one-shot streak it leaves.
+///
+/// `streak` is the streak coming into the clear. A one-shot (`shots` of 0
+/// or 1, the same band as [`base_refund`]) advances it; any other count
+/// resets it. Standing Orders adds that new length on top of [`refund`] and
+/// the loadout's per-clear shells. The reserve cap is not applied here;
+/// [`reserve_after`] is what the reserve actually becomes.
+///
+/// This is the arithmetic a clear pays with, exposed so a caller can
+/// preview it while the run is still sitting on `Phase::Cleared` and has
+/// not paid yet. It is not a second copy of the formula.
+pub fn clear_gain(shots: u32, streak: u32, lo: &Loadout) -> (i32, u32) {
+    let mut gain = refund(shots, lo) + lo.shells_per_clear;
+    let streak = if shots <= 1 {
+        let streak = streak.saturating_add(1);
+        if lo.standing_orders() {
+            let bonus = i32::try_from(streak).unwrap_or(i32::MAX);
+            gain = gain.saturating_add(bonus);
+        }
+        streak
+    } else {
+        0
+    };
+    (gain, streak)
+}
+
+/// The reserve after granting `gain`, then applying `cap`.
+///
+/// The same two steps as a clear's grant: saturating add, then the cap.
+/// `gain` is what [`clear_gain`] returns; `cap` is [`Loadout::cap`].
+pub fn reserve_after(shells: i32, gain: i32, cap: i32) -> i32 {
+    shells.saturating_add(gain).min(cap)
+}
+
+/// How many shells of `gain` the reserve can still take.
+///
+/// Never negative. A cap already below `shells` reads as no further gain;
+/// drafting Forced March clamps the reserve when the card is taken, so a
+/// clear does not meet that case. The number is what a clear plate can
+/// honestly say was earned.
+pub fn shells_banked(shells: i32, gain: i32, cap: i32) -> i32 {
+    reserve_after(shells, gain, cap).saturating_sub(shells)
+}
+
 /// Why a run ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RunOver {
@@ -1559,20 +1603,12 @@ impl RunState {
     fn clear_screen(&mut self) {
         let shots = self.shots_on_screen;
         self.screens_cleared += 1;
-
-        let mut gain = refund(shots, &self.loadout) + self.loadout.shells_per_clear;
-        if shots <= 1 {
-            // Saturating: a streak that has already reached `u32::MAX` must
-            // not wrap, and the bonus paid below must not wrap to a negative
-            // shell count.
-            self.one_shot_streak = self.one_shot_streak.saturating_add(1);
-            if self.loadout.standing_orders() {
-                let bonus = i32::try_from(self.one_shot_streak).unwrap_or(i32::MAX);
-                gain = gain.saturating_add(bonus);
-            }
-        } else {
-            self.one_shot_streak = 0;
-        }
+        // `clear_gain` is this arithmetic, so a preview cannot drift from
+        // what the clear pays. The streak saturates rather than wrapping,
+        // and the Standing Orders bonus saturates rather than turning a
+        // huge reserve negative.
+        let (gain, streak) = clear_gain(shots, self.one_shot_streak, &self.loadout);
+        self.one_shot_streak = streak;
         self.grant(gain);
         self.leave_screen();
     }
@@ -2439,6 +2475,109 @@ mod tests {
         // -1 for the shell fired, +3 for the one-shot clear.
         assert_eq!(state.shells, before - 1 + 3);
         assert_eq!(state.one_shot_streak, 1);
+    }
+
+    #[test]
+    fn clear_gain_is_the_refund_table_and_the_streak() {
+        let lo = Loadout::new();
+        assert_eq!(clear_gain(1, 0, &lo), (3, 1));
+        assert_eq!(clear_gain(2, 4, &lo), (2, 0));
+        assert_eq!(clear_gain(3, 0, &lo), (1, 0));
+        assert_eq!(clear_gain(4, 2, &lo), (0, 0));
+        assert_eq!(clear_gain(9, 2, &lo), (0, 0));
+
+        let mut orders = Loadout::new();
+        orders.take(Modifier::StandingOrders);
+        // +3 refund, plus the new streak length.
+        assert_eq!(clear_gain(1, 0, &orders), (4, 1));
+        assert_eq!(clear_gain(1, 1, &orders), (5, 2));
+        assert_eq!(clear_gain(2, 3, &orders), (2, 0));
+
+        let mut march = Loadout::new();
+        march.take(Modifier::ForcedMarch);
+        assert_eq!(clear_gain(1, 0, &march), (6, 1));
+        assert_eq!(clear_gain(4, 0, &march), (0, 0));
+
+        let mut both = Loadout::new();
+        both.take(Modifier::Quartermaster);
+        both.take(Modifier::ForcedMarch);
+        // (3 + 1) * 2 for a one-shot, (0 + 1) * 2 for a scrape.
+        assert_eq!(clear_gain(1, 0, &both), (8, 1));
+        assert_eq!(clear_gain(4, 0, &both), (2, 0));
+
+        let mut reckon = Loadout::new();
+        reckon.take(Modifier::DeadReckoning);
+        // +3 refund and +2 per clear.
+        assert_eq!(clear_gain(1, 0, &reckon), (5, 1));
+        assert_eq!(clear_gain(4, 0, &reckon), (2, 0));
+
+        // Near the Forced March cap, only the room left is banked.
+        assert_eq!(reserve_after(14, 6, 15), 15);
+        assert_eq!(shells_banked(14, 6, 15), 1);
+        assert_eq!(shells_banked(15, 6, 15), 0);
+    }
+
+    #[test]
+    fn a_clear_pays_exactly_what_the_preview_said() {
+        let setups: &[fn(&mut Loadout)] = &[
+            |_| {},
+            |lo| {
+                lo.take(Modifier::Quartermaster);
+            },
+            |lo| {
+                lo.take(Modifier::ForcedMarch);
+            },
+            |lo| {
+                lo.take(Modifier::StandingOrders);
+            },
+            |lo| {
+                lo.take(Modifier::DeadReckoning);
+            },
+            |lo| {
+                lo.take(Modifier::Quartermaster);
+                lo.take(Modifier::ForcedMarch);
+                lo.take(Modifier::StandingOrders);
+            },
+        ];
+        for setup in setups {
+            for misses in 0..5 {
+                let mut state = RunState::new(0xC0FFEE, 320);
+                setup(&mut state.loadout);
+                // A draft clamps to the new cap when the card is taken.
+                state.shells = state.shells.min(state.loadout.cap());
+                for _ in 0..misses {
+                    if state.phase != Phase::Firing || state.shells <= 1 {
+                        break;
+                    }
+                    state.fire(shot(20, 40), false);
+                }
+                if state.phase != Phase::Firing {
+                    continue;
+                }
+                let lo = state.loadout.clone();
+                let Some(target) = state.screen.structures.iter().position(|s| !s.is_down()) else {
+                    continue;
+                };
+                let cands = solver::solve_target(&state.screen, &lo, target);
+                if cands.is_empty() {
+                    continue;
+                }
+                state.fuse = state.screen.default_fuse(target).unwrap_or(0.0);
+                let streak = state.one_shot_streak;
+                state.fire(cands[0].shot, false);
+                if state.phase != Phase::Cleared {
+                    continue;
+                }
+                let (gain, streak_after) =
+                    clear_gain(state.shots_on_screen, streak, &state.loadout);
+                let shells = state.shells;
+                let cap = state.loadout.cap();
+                state.resolve_clear();
+                assert_eq!(state.shells, reserve_after(shells, gain, cap));
+                assert_eq!(state.one_shot_streak, streak_after);
+                assert_eq!(shells_banked(shells, gain, cap), state.shells - shells);
+            }
+        }
     }
 
     #[test]

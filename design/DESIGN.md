@@ -57,8 +57,19 @@ configurations inside a band (the "shell economy stays in its band" step).
   `batch.rs`.
 
 **Score:** screens cleared. Tiebreak on shells remaining, then total shots.
-Never show a score during the run. Show only the shell count and the screen
-index, in the corner, small.
+Never show that score during the run. The corner shows the shell count and
+the screen index, small.
+
+**Clear plate.** When a screen clears, hold it and show one line naming the
+refund tier and the shells that tier pays, then move on. The words are ACE
+(1 shot), NICE (2), OK (3) and CLEAR (4+), then the shells when any are
+paid: `ACE  +3 SHELLS`. A one-shot streak of two or more puts the count on
+the tier: `ACE 2  +5 SHELLS`. Standing Orders is already inside that shell
+number. The plate is the refund table at the moment it pays. It is not a
+score. A challenge shows the tier only: it keeps its own shell budget and
+does not pay a run's refund. A one-shot plays a short fanfare; two shots, a
+ding. The plate uses the existing clear hold, and the pan still happens
+during it.
 
 ---
 
