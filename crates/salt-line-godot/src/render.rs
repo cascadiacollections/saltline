@@ -314,6 +314,10 @@ impl Painter<'_> {
             self.canvas.rect(x, y, 2, 2, fg);
         }
 
+        if trial_state.hit_left > 0.0 && !simulation.finished() {
+            self.draw_line_plate(&format!("HIT +{}", trial_state.hit_points), true);
+        }
+
         let seconds = (salt_line_sim::trial::ROUND_TICKS - simulation.tick()).div_ceil(120);
         self.canvas.text_small(
             6,
@@ -341,12 +345,20 @@ impl Painter<'_> {
         let (ex, ey) = self.g.display.corner_pad;
         if simulation.finished() {
             self.centred(65, "TRIAL COMPLETE", alert);
+            if !trial_state.result_line.is_empty() {
+                self.centred(77, &trial_state.result_line, fg);
+            }
             if self.g.input.touch_active {
                 let y = height - 22 - ey;
                 self.draw_touch_button(width / 2 - 64, y, 60, 16, "REPLAY", Action::Confirm);
                 self.draw_touch_button(width / 2 + 4, y, 60, 16, "TITLE", Action::Back);
             } else {
-                self.centred(77, "ENTER / A REPLAY   ESC / B TITLE", fg);
+                let prompt_y = if trial_state.result_line.is_empty() {
+                    77
+                } else {
+                    89
+                };
+                self.centred(prompt_y, "ENTER / A REPLAY   ESC / B TITLE", fg);
             }
         } else if trial_state.paused {
             self.centred(65, "PAUSED", alert);
@@ -2279,6 +2291,20 @@ mod tests {
         let mut g = Game::new(false, Save::default());
         g.fit_display(WINDOW, (0, 0));
         g
+    }
+
+    #[test]
+    fn a_trial_hit_plate_is_drawn_until_the_round_ends() {
+        let mut g = game();
+        g.start_trial(1);
+        let (plain, _) = draw(&g);
+        g.trial.as_mut().unwrap().hit_left = 0.4;
+        g.trial.as_mut().unwrap().hit_points = 25;
+        let (hit, _) = draw(&g);
+        assert_ne!(plain.bytes(), hit.bytes());
+        g.trial.as_mut().unwrap().hit_left = 0.0;
+        let (gone, _) = draw(&g);
+        assert_eq!(plain.bytes(), gone.bytes());
     }
 
     /// Draw `g` as the node would, into a canvas the size the core asked for.

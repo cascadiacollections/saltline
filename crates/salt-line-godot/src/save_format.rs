@@ -15,6 +15,7 @@
 //! custom_challenge <layout_digest> <shells_left>
 //! cup <seed> <aces> <screens> <shells>
 //! streak <best>
+//! trial <best>
 //! seasonal <token>
 //! haptics 1
 //! motion 1
@@ -237,6 +238,9 @@ pub struct Save {
     /// Longest one-shot streak kept on this device. Zero until one is set.
     /// Not per seed: the number on the out-of-shells line.
     pub streak_best: u32,
+    /// Best Drone Trial score on this device. Zero until a round scores.
+    /// Not on the artillery board.
+    pub trial_best: u32,
     /// Cosmetic target skins. Missing or malformed settings use Auto.
     pub seasonal: Option<crate::seasonal::Seasonal>,
     /// The game is felt through the phone (`haptics.rs`). `None` until the
@@ -368,6 +372,7 @@ impl Default for Save {
             custom_challenges: Vec::new(),
             cups: Vec::new(),
             streak_best: 0,
+            trial_best: 0,
             seasonal: None,
             haptics: None,
             reduced_motion: None,
@@ -442,6 +447,11 @@ impl Save {
                 Some("streak") => {
                     if let Some(n) = it.next().and_then(|s| s.parse::<u32>().ok()) {
                         save.streak_best = save.streak_best.max(n);
+                    }
+                }
+                Some("trial") => {
+                    if let Some(n) = it.next().and_then(|s| s.parse::<u32>().ok()) {
+                        save.trial_best = save.trial_best.max(n);
                     }
                 }
                 Some("cup") => {
@@ -571,6 +581,9 @@ impl Save {
         }
         if self.streak_best > 0 {
             out.push_str(&format!("streak {}\n", self.streak_best));
+        }
+        if self.trial_best > 0 {
+            out.push_str(&format!("trial {}\n", self.trial_best));
         }
         for cup in &self.cups {
             out.push_str(&format!(
@@ -1139,10 +1152,15 @@ mod tests {
         assert_eq!(full.cups.len(), CUP_KEEP);
         assert_eq!(full.cup_best(1000).unwrap().shells, 11);
         save.streak_best = 6;
+        save.trial_best = 40;
         let back = Save::parse(&save.serialize());
         assert_eq!(back.streak_best, 6);
+        assert_eq!(back.trial_best, 40);
+        assert!(back.serialize().contains("trial 40\n"));
         assert_eq!(Save::parse("streak 3\nstreak 8\n").streak_best, 8);
+        assert_eq!(Save::parse("trial 10\ntrial 25\n").trial_best, 25);
         assert!(!Save::default().serialize().contains("streak"));
+        assert!(!Save::default().serialize().contains("trial"));
     }
 
     /// The on-disk format, pinned. Players edit this file by hand, so a change

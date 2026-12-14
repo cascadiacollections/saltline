@@ -34,6 +34,47 @@ fn a_running_trial_uses_the_gameplay_frame_rate_and_a_paused_trial_idles() {
 }
 
 #[test]
+fn a_scoreless_trial_does_not_invent_a_best() {
+    let mut g = game();
+    g.start_trial(1);
+    for _ in 0..20 {
+        g.step_trial(2.0);
+        if g.trial.as_ref().unwrap().simulation.finished() {
+            break;
+        }
+    }
+    let trial = g.trial.as_ref().unwrap();
+    assert!(trial.simulation.finished());
+    assert_eq!(trial.simulation.score(), 0);
+    assert!(trial.result_line.is_empty());
+    assert_eq!(g.save.trial_best, 0);
+    assert!(!g.take_effects().iter().any(is_settings));
+}
+
+#[test]
+fn a_trial_names_the_best_it_already_has_and_a_better_score_replaces_it() {
+    let mut g = game();
+    g.save.trial_best = 75;
+    g.start_trial(1);
+    for _ in 0..20 {
+        g.step_trial(2.0);
+        if g.trial.as_ref().unwrap().simulation.finished() {
+            break;
+        }
+    }
+    assert_eq!(g.trial.as_ref().unwrap().result_line, "BEST 75");
+    assert_eq!(g.save.trial_best, 75);
+
+    assert_eq!(g.trial_result_line(50), "BEST 75");
+    let fx = g.take_effects();
+    assert!(!fx.iter().any(is_settings));
+    assert_eq!(g.trial_result_line(100), "NEW BEST");
+    assert_eq!(g.save.trial_best, 100);
+    assert!(g.take_effects().iter().any(is_settings));
+    assert_eq!(g.trial_result_line(0), "BEST 100");
+}
+
+#[test]
 fn a_controller_fires_a_live_trial_and_a_resumes_it_from_pause() {
     let mut g = game();
     g.start_trial(1);
