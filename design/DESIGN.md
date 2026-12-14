@@ -71,6 +71,15 @@ does not pay a run's refund. A one-shot plays a short fanfare; two shots, a
 ding. The plate uses the existing clear hold, and the pan still happens
 during it.
 
+**Miss read.** A shot that does not clear the screen, does not strike a
+structure, and brings nothing down gets one word when the crater appears:
+SHORT, LONG, or CLOSE. CLOSE is within 40 units of the nearest standing
+target, the minimum gap between targets, and it does not say which side.
+Outside that, SHORT landed left of the target and LONG landed right.
+Salvage still refunds inside 30, and Chalk Marks still paints the exact
+landing. The word stays until the next shell leaves. It is not logged and
+it does not change a replay's outcome.
+
 ---
 
 ## 2. Terrain generator

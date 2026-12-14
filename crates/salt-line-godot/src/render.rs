@@ -1714,6 +1714,11 @@ impl Painter<'_> {
         // is still visibly in the air gives the result away.
         if self.g.play.clear_hold > 0.0 {
             self.draw_clear_callout();
+        } else if let Some(read) = self.g.play.miss {
+            // The crater is already on screen. The word is the correction,
+            // in the same place as the clear plate, and it stays until the
+            // next shot.
+            self.draw_line_plate(read.word(), false);
         }
 
         if self.g.debug {
@@ -1755,21 +1760,31 @@ impl Painter<'_> {
             Some(line) => format!("{head}  {line}"),
             None => head,
         };
-        let tw = crate::font::small_width(&text) as i32;
+        let warm = matches!(
+            call.grade,
+            presentation::ClearGrade::Ace | presentation::ClearGrade::Nice
+        );
+        self.draw_line_plate(&text, warm);
+    }
+
+    /// One centred line on a plate, in the sky under the corner readouts.
+    ///
+    /// `warm` is the structure highlight on the border, for a one-shot or a
+    /// two-shot. A miss stays on the plain border. The words are UI text.
+    /// The alert accent is not used (DESIGN §5.2).
+    fn draw_line_plate(&mut self, text: &str, warm: bool) {
+        let tw = crate::font::small_width(text) as i32;
         let (pw, ph) = (tw + 10, 13);
         let w = self.canvas.w;
         let x = ((w - pw) / 2).clamp(1, (w - pw - 1).max(1));
         let y = (40 + self.g.display.corner_pad.1).min((self.canvas.h - ph - 2).max(0));
         let pal = self.pal;
         self.canvas.plate(x, y, pw, ph, pal);
-        if matches!(
-            call.grade,
-            presentation::ClearGrade::Ace | presentation::ClearGrade::Nice
-        ) {
+        if warm {
             self.canvas.rect_outline(x, y, pw, ph, pal.get(slot::ST_HI));
         }
         self.canvas
-            .text_small(x + (pw - tw) / 2, y + 4, &text, pal.get(slot::UI_FG));
+            .text_small(x + (pw - tw) / 2, y + 4, text, pal.get(slot::UI_FG));
     }
 
     /// The windsock plate, top left: a sock flying the way the wind blows
@@ -2424,6 +2439,30 @@ mod tests {
         assert_eq!(challenge.headline(), "ACE");
         assert_eq!(challenge.detail(), None);
         assert_eq!(challenge.sting(), Some(presentation::ClearSting::Fanfare));
+    }
+
+    /// A miss uses the same plate as a clear and does not take the warm
+    /// border or the alert accent. It is absent once the read is cleared.
+    #[test]
+    fn a_miss_plate_is_plain_text_in_the_clear_plates_place() {
+        let mut g = game();
+        g.start_run(1, false);
+        let (plain, _) = draw(&g);
+        g.play.miss = Some(presentation::MissRead::Short);
+        let (miss, _) = draw(&g);
+        assert_ne!(plain.bytes(), miss.bytes());
+        assert!(count_slot(&miss, slot::UI_BG) > count_slot(&plain, slot::UI_BG));
+        assert_eq!(
+            count_slot(&miss, slot::ST_HI),
+            count_slot(&plain, slot::ST_HI)
+        );
+        assert_eq!(
+            count_slot(&miss, slot::ALERT),
+            count_slot(&plain, slot::ALERT)
+        );
+        g.play.miss = None;
+        let (gone, _) = draw(&g);
+        assert_eq!(gone.bytes(), plain.bytes());
     }
 
     fn count_slot(canvas: &Canvas, index: usize) -> usize {

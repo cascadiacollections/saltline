@@ -228,6 +228,54 @@ impl ClearCallout {
     }
 }
 
+/// How far a miss landed from the nearest standing target, horizontally.
+///
+/// Coarse on purpose. Salvage refunds a miss inside 30 units, and Chalk
+/// Marks paints the exact landing. This read is wider than that refund and
+/// has no distance on it, so neither pick is spent by showing it to everyone.
+/// [`MISS_CLOSE`] is the minimum gap between targets: inside it the hole is
+/// already next to the structure, and the word is CLOSE. Outside it the word
+/// is the correction, SHORT or LONG.
+pub const MISS_CLOSE: f64 = 40.0;
+
+/// The coarse read of one miss. Presentation only: it is not simulated,
+/// logged, or hashed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MissRead {
+    /// Landed short of the target.
+    Short,
+    /// Landed past the target.
+    Long,
+    /// Inside [`MISS_CLOSE`] of the target, either side.
+    Close,
+}
+
+impl MissRead {
+    /// The word on the plate. Capitals, one line, the 3×5 face.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Short => "SHORT",
+            Self::Long => "LONG",
+            Self::Close => "CLOSE",
+        }
+    }
+}
+
+/// Classify a miss by where it detonated.
+///
+/// `landing_x` and `target_x` are world units, positive to the right. A
+/// landing left of the target is short. The close band is inclusive.
+pub fn miss_read(landing_x: f64, target_x: f64) -> MissRead {
+    let dx = landing_x - target_x;
+    if dx.abs() <= MISS_CLOSE {
+        MissRead::Close
+    } else if dx < 0.0 {
+        MissRead::Short
+    } else {
+        MissRead::Long
+    }
+}
+
 /// The plate for a screen cleared in `shots`, leaving `streak_after` as the
 /// one-shot streak, banking `banked` shells.
 ///
@@ -357,6 +405,21 @@ mod tests {
         assert_eq!(scrape.headline(), "CLEAR");
         assert_eq!(scrape.detail(), None);
         assert_eq!(scrape.sting(), None);
+    }
+
+    #[test]
+    fn a_miss_read_is_coarse_and_names_the_side_only_when_it_is_not_close() {
+        assert_eq!(miss_read(100.0, 200.0), MissRead::Short);
+        assert_eq!(miss_read(300.0, 200.0), MissRead::Long);
+        assert_eq!(miss_read(200.0, 200.0), MissRead::Close);
+        assert_eq!(miss_read(160.0, 200.0), MissRead::Close);
+        assert_eq!(miss_read(240.0, 200.0), MissRead::Close);
+        // One unit past the band is a direction, not a cheer.
+        assert_eq!(miss_read(159.0, 200.0), MissRead::Short);
+        assert_eq!(miss_read(241.0, 200.0), MissRead::Long);
+        assert_eq!(MissRead::Short.word(), "SHORT");
+        assert_eq!(MissRead::Long.word(), "LONG");
+        assert_eq!(MissRead::Close.word(), "CLOSE");
     }
 
     #[test]

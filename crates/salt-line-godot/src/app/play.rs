@@ -41,6 +41,7 @@ impl Game {
         self.play.last_arc.clear();
         self.new_preview();
         self.play.clear_hold = 0.0;
+        self.play.miss = None;
         self.play.sky_time = 0.0;
         self.play.cam_x = 0;
         self.play.cam_target = 0.0;
@@ -79,6 +80,7 @@ impl Game {
         self.play.anim = None;
         self.play.last_arc.clear();
         self.play.clear_hold = 0.0;
+        self.play.miss = None;
         self.play.sky_time = 0.0;
         self.play.cam_x = 0;
         self.play.cam_target = 0.0;
@@ -119,6 +121,7 @@ impl Game {
         self.play.anim = None;
         self.play.last_arc.clear();
         self.play.clear_hold = 0.0;
+        self.play.miss = None;
         self.play.sky_time = 0.0;
         self.play.cam_x = 0;
         self.play.cam_target = 0.0;
@@ -176,6 +179,9 @@ impl Game {
         {
             self.learn(LEARN_WIND);
         }
+        // The previous miss is about the previous hole. It is gone the frame
+        // the next shell leaves, not after the next one lands.
+        self.play.miss = None;
         let shot = Shot::new(self.play.angle_ticks, self.play.power_ticks);
         let Some(run) = self.play.run.as_mut() else {
             return;
@@ -345,6 +351,10 @@ impl Game {
         }
         if learned_impact {
             self.learn(LEARN_CRATER);
+            // Same frame the crater is shown and the impact is heard. Waiting
+            // out the settle (a third of a second) would put the correction
+            // on screen after the player has already started judging the hole.
+            self.note_miss();
         }
         for sound in sounds {
             self.play(sound);
@@ -564,6 +574,46 @@ impl Game {
                 .push(Effect::RunFile(RunFile::Write(self.run_file_text())));
         }
         self.note_not_saved("SCORE NOT SAVED");
+    }
+
+    /// The coarse read of the shot that just landed, if it was a miss.
+    ///
+    /// A clear, a shell that struck a structure, and a shot that brought
+    /// something down already have their own feedback. Anything else gets
+    /// SHORT, LONG, or CLOSE against the nearest standing target. The read
+    /// is dropped when it does not apply, so a clear does not keep the
+    /// previous miss on screen.
+    fn note_miss(&mut self) {
+        self.play.miss = self.miss_read_now();
+    }
+
+    fn miss_read_now(&self) -> Option<crate::presentation::MissRead> {
+        if self.play.run.as_ref().map(|r| r.phase) != Some(Phase::Firing) {
+            return None;
+        }
+        let trace = self.play.anim.as_ref()?.traces.first()?;
+        if trace.struck().is_some()
+            || self
+                .play
+                .anim
+                .as_ref()
+                .is_some_and(|a| !a.collapsed.is_empty())
+        {
+            return None;
+        }
+        let x = trace.end.pos().x;
+        let run = self.play.run.as_ref()?;
+        let target = run
+            .screen
+            .structures
+            .iter()
+            .filter(|s| !s.is_down())
+            .min_by(|a, b| {
+                (a.centre_x() - x)
+                    .abs()
+                    .total_cmp(&(b.centre_x() - x).abs())
+            })?;
+        Some(crate::presentation::miss_read(x, target.centre_x()))
     }
 
     /// What the clear plate says for the run on screen.

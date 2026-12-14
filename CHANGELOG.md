@@ -12,6 +12,13 @@ second. See RELEASING.md for the release steps.
 
 ### Added
 
+- A miss names itself when the crater appears: SHORT, LONG, or CLOSE.
+  CLOSE is a wide band around the target and does not say which side.
+  The word stays until the next shell leaves. A shot that hits a
+  structure or brings one down does not get a word. The exact landing
+  is still Chalk Marks, and a close miss still only refunds a shell
+  with Salvage.
+
 - Clearing a screen names how it went and the shells it earned. One shot
   is ACE, two is NICE, three is OK, and four or more is CLEAR. When the
   clear pays shells, the plate says how many. A one-shot plays a short
