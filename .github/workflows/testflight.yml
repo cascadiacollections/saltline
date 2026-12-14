@@ -251,7 +251,9 @@ jobs:
           # Distribution identity. tools/testflight.py does not pair this
           # with automatic signing: Xcode 26 rejects that combination.
           # It installs an App Store profile for the bundle id and archives
-          # with CODE_SIGN_STYLE=Manual.
+          # with CODE_SIGN_STYLE=Manual. Creating that profile needs an
+          # Admin team key. A 403 means the key could read profiles and
+          # could not create one.
           IOS_CODE_SIGN_IDENTITY: Apple Distribution
           EVENT_NAME: ${{ github.event_name }}
           UPLOAD: ${{ inputs.upload }}

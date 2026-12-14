@@ -16,9 +16,11 @@ then sends the archive with xcodebuild destination=upload.
 GitHub Actions sets all three (docs/testflight.md). Xcode 26 rejects
 CODE_SIGN_STYLE=Automatic together with CODE_SIGN_IDENTITY=Apple
 Distribution: automatic signing is development-only. The CI archive is
-therefore manual. The script downloads or creates an App Store profile
-for the bundle id that contains the Apple Distribution certificate
-already in the keychain, then archives and exports with that profile.
+therefore manual. The script downloads an App Store profile for the
+bundle id that contains the Apple Distribution certificate already in
+the keychain, creating one only when none is active. Creating that
+profile needs an Admin team key. It then archives and exports with that
+profile.
 An upload exports an IPA (destination=export) and sends it with xcrun
 altool. destination=upload ignores -authenticationKeyPath on a CI runner
 and asks for a signed-in Apple ID, which the runner does not have.
@@ -304,7 +306,10 @@ def code_sign_identity(env):
 
 # Profile names go on the xcodebuild command line as one argument. Spaces
 # are fine. Quotes, newlines, and equals signs are not.
-_PROFILE_NAME = re.compile(r"[A-Za-z0-9 ._()+\-]{1,100}\Z")
+# Xcode's own App Store profile is named
+# "iOS Team Store Provisioning Profile: <bundle id>", so the colon stays.
+_PROFILE_NAME = re.compile(r"[A-Za-z0-9 ._()+:\-]{1,100}\Z")
+_ASC_RESOURCE_ID = re.compile(r"[A-Za-z0-9-]{1,64}\Z")
 _PROFILE_UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
 _ASC_API = "https://api.appstoreconnect.apple.com"
 
@@ -471,12 +476,9 @@ def asc_json(method, path, token, payload=None, urlopen=None):
         detail = ""
         try:
             parsed = json.loads(exc.read().decode("utf-8", "replace"))
-            errors = parsed.get("errors") or []
-            if errors:
-                detail = str(errors[0].get("title") or errors[0].get("detail") or "")
+            detail = asc_error_text(parsed)
         except (json.JSONDecodeError, AttributeError, UnicodeError):
             detail = ""
-        detail = detail.replace("\n", " ")[:180]
         raise RuntimeError(
             f"App Store Connect {method} failed ({exc.code})"
             + (f": {detail}" if detail else "")
@@ -504,6 +506,24 @@ def asc_collect(path, get):
             raise RuntimeError("App Store Connect returned an unexpected next link.")
     return items
 
+def asc_error_text(payload):
+    """Apple's title and detail, with the detail kept when it says more.
+
+    The title is often only "This request is forbidden for security reasons".
+    The detail is the part that names the role or the agreement.
+    """
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if not errors or not isinstance(errors[0], dict):
+        return ""
+    first = errors[0]
+    title = str(first.get("title") or "").replace("\n", " ").strip()
+    detail = str(first.get("detail") or "").replace("\n", " ").strip()
+    if title and detail and detail not in title:
+        text = f"{title}: {detail}"
+    else:
+        text = title or detail
+    return text[:240]
+
 def match_certificate(certificates, serial):
     """The one DISTRIBUTION certificate whose serial matches the keychain."""
     want = normalize_serial(serial)
@@ -527,6 +547,34 @@ def match_bundle_id(bundle_ids, identifier):
         return None
     return found[0]
 
+def profile_bundle_resource(profile):
+    """Bundle id resource linked from a profile, or None when the link is absent."""
+    data = ((profile.get("relationships") or {}).get("bundleId") or {}).get("data")
+    if isinstance(data, dict):
+        ident = data.get("id")
+        return ident if isinstance(ident, str) else None
+    return None
+
+def profile_certificate_ids(profile):
+    """Certificate resource ids linked from a profile.
+
+    None means the payload had no certificates link. An empty list means
+    the profile named no certificates.
+    """
+    rel = (profile.get("relationships") or {}).get("certificates")
+    if not isinstance(rel, dict) or "data" not in rel:
+        return None
+    data = rel.get("data") or []
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        return None
+    found = []
+    for item in data:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            found.append(item["id"])
+    return found
+
 def choose_profile(profiles, bundle_resource_id, certificate_id):
     """Newest ACTIVE App Store profile for this bundle id and certificate."""
     matches = []
@@ -536,12 +584,10 @@ def choose_profile(profiles, bundle_resource_id, certificate_id):
             continue
         if attrs.get("profileState") not in (None, "ACTIVE"):
             continue
-        rel = profile.get("relationships") or {}
-        bundle = ((rel.get("bundleId") or {}).get("data") or {}).get("id")
-        if bundle != bundle_resource_id:
+        if profile_bundle_resource(profile) != bundle_resource_id:
             continue
-        certs = ((rel.get("certificates") or {}).get("data") or [])
-        if not any(item.get("id") == certificate_id for item in certs):
+        certs = profile_certificate_ids(profile) or []
+        if certificate_id not in certs:
             continue
         matches.append(profile)
     if not matches:
@@ -565,6 +611,75 @@ def profile_create_body(name, bundle_resource_id, certificate_id):
             },
         }
     }
+
+def require_resource_id(value, label):
+    if not isinstance(value, str) or _ASC_RESOURCE_ID.fullmatch(value) is None:
+        raise RuntimeError(f"App Store Connect {label} is not usable.")
+    return value
+
+def der_certificate_serial(der, read_serial=None):
+    """Serial of one DER certificate. Empty when it cannot be read.
+
+    read_serial replaces openssl in tests. The certificate is not printed.
+    """
+    if read_serial is not None:
+        return normalize_serial(read_serial(der))
+    proc = subprocess.run(
+        ["openssl", "x509", "-inform", "DER", "-noout", "-serial"],
+        input=der,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return ""
+    return normalize_serial(proc.stdout.decode("utf-8", "replace"))
+
+def profile_covers(plist_bytes, bundle_id, serial, read_serial=None):
+    """True when the profile's embedded cert and app id match this archive.
+
+    application-identifier is TEAMID.bundle. The team id is ten letters or
+    digits, so a longer bundle id cannot pass by being a suffix.
+    """
+    data = plistlib.loads(plist_bytes)
+    app_id = (data.get("Entitlements") or {}).get("application-identifier")
+    suffix = "." + bundle_id
+    if not isinstance(app_id, str) or not app_id.endswith(suffix):
+        return False
+    team = app_id[:-len(suffix)]
+    if re.fullmatch(r"[A-Z0-9]{10}", team) is None:
+        return False
+    want = normalize_serial(serial)
+    certs = data.get("DeveloperCertificates") or []
+    if not isinstance(certs, list):
+        return False
+    for der in certs:
+        if isinstance(der, bytes) and der_certificate_serial(der, read_serial) == want:
+            return True
+    return False
+
+def profiles_for_bundle(profiles, bundle_resource_id):
+    """ACTIVE App Store profiles that may belong to this bundle id.
+
+    A missing bundle link stays: the collection include can drop it, and
+    the profile bytes still name the app. A link to a different bundle goes.
+    At most fifteen, newest expiration first.
+    """
+    found = []
+    for profile in profiles:
+        attrs = profile.get("attributes") or {}
+        if attrs.get("profileType") != "IOS_APP_STORE":
+            continue
+        if attrs.get("profileState") not in (None, "ACTIVE"):
+            continue
+        linked = profile_bundle_resource(profile)
+        if linked not in (None, bundle_resource_id):
+            continue
+        found.append(profile)
+    found.sort(
+        key=lambda profile: (profile.get("attributes") or {}).get("expirationDate") or "",
+        reverse=True,
+    )
+    return found[:15]
 
 def read_profile_metadata(plist_bytes):
     data = plistlib.loads(plist_bytes)
@@ -654,14 +769,100 @@ def force_manual_signing(project_dir):
         pbx.write_text(updated, encoding="utf-8")
     return updated != text
 
+def list_app_store_profiles(bundle_resource_id, get):
+    """Profiles for this bundle id. get(path) returns one decoded page.
+
+    The bundle route cannot mix in another app. A 400, 403, or 404 falls
+    back to the team list, which is what a key that can read profiles
+    already answered. include= stays off the collection: Apple drops the
+    certificate link when the included resources are truncated, and a
+    real profile then looks unmatched.
+    """
+    direct = f"/v1/bundleIds/{bundle_resource_id}/profiles?limit=200"
+    try:
+        return asc_collect(direct, get)
+    except RuntimeError as exc:
+        text = str(exc)
+        if not any(code in text for code in (" (400)", " (403)", " (404)")):
+            raise
+    return asc_collect(
+        "/v1/profiles?filter[profileType]=IOS_APP_STORE&limit=200",
+        get,
+    )
+
+def fetch_profile_parts(profile_id, get, decoder):
+    """Profile bytes and the embedded plist. get(path) returns decoded JSON."""
+    require_resource_id(profile_id, "profile id")
+    detail = get(f"/v1/profiles/{profile_id}")
+    content = ((detail.get("data") or {}).get("attributes") or {}).get("profileContent")
+    if not content:
+        raise RuntimeError("App Store Connect did not return the provisioning profile.")
+    try:
+        raw = base64.b64decode(content, validate=True)
+    except binascii.Error as exc:
+        raise RuntimeError("App Store Connect profile content is not base64.") from exc
+    return raw, decode_cms_profile(raw, decoder)
+
+def matching_profile_contents(
+    profiles, bundle_resource_id, bundle_id, serial, get, decoder, read_serial,
+):
+    """Download candidates choose_profile did not select.
+
+    A list can omit the certificate link, and that link's id can disagree
+    with the certificate resource id. The embedded serial is the check
+    Xcode uses. Returns (raw, plist) or None.
+    """
+    for profile in profiles_for_bundle(profiles, bundle_resource_id):
+        profile_id = profile.get("id")
+        if not isinstance(profile_id, str) or _ASC_RESOURCE_ID.fullmatch(profile_id) is None:
+            continue
+        raw, plist_bytes = fetch_profile_parts(profile_id, get, decoder)
+        if profile_covers(plist_bytes, bundle_id, serial, read_serial):
+            return raw, plist_bytes
+    return None
+
+_PROFILE_CREATE_FORBIDDEN = (
+    "App Store Connect refused to create a distribution provisioning profile. "
+    "Reading profiles succeeded. Creating an App Store profile needs an Admin "
+    "team key. Create the profile once in Certificates, Identifiers & Profiles "
+    "for this bundle id and the Apple Distribution certificate, or replace the "
+    "key with an Admin team key."
+)
+
+def create_distribution_profile(post, token, bundle_id, bundle_resource_id, certificate_id):
+    """POST the App Store profile. post(path, token, body) returns decoded JSON.
+
+    A 403 stays a failure. The message names the Admin key. The token is
+    not included.
+    """
+    try:
+        created = post(
+            "/v1/profiles",
+            token,
+            profile_create_body(
+                f"{bundle_id} App Store", bundle_resource_id, certificate_id,
+            ),
+        )
+    except RuntimeError as exc:
+        text = str(exc)
+        if " (403)" in text:
+            raise RuntimeError(f"{_PROFILE_CREATE_FORBIDDEN} {text}") from exc
+        raise
+    chosen = created.get("data") or {}
+    if not isinstance(chosen, dict) or not chosen.get("id"):
+        raise RuntimeError("App Store Connect did not return the new provisioning profile.")
+    return chosen["id"]
+
 def prepare_distribution_profile(
     env, bundle_id, profiles_dir, now, get, post, serial, decoder, sign=None,
+    read_serial=None,
 ):
     """Download or create the App Store profile and install it.
 
     Returns the profile Name for PROVISIONING_PROFILE_SPECIFIER.
     get(path, token) and post(path, token, body) return decoded JSON.
     sign(data) returns a raw 64-byte ES256 signature. Production uses openssl.
+    read_serial replaces openssl when a profile's certificate link is missing.
     The token and the profile bytes are not printed.
     """
     key_id = env.get("ASC_API_KEY_ID", "")
@@ -689,32 +890,32 @@ def prepare_distribution_profile(
     bundle = match_bundle_id(bundles, bundle_id)
     if bundle is None:
         raise RuntimeError(f"App Store Connect has no bundle id {bundle_id}.")
-    profiles = asc_collect(
-        "/v1/profiles?filter[profileType]=IOS_APP_STORE&include=bundleId,certificates&limit=200",
-        lambda path: get(path, token),
+    bundle_resource_id = require_resource_id(bundle["id"], "bundle id")
+    certificate_id = require_resource_id(cert["id"], "certificate id")
+    profiles = list_app_store_profiles(
+        bundle_resource_id, lambda path: get(path, token),
     )
-    chosen = choose_profile(profiles, bundle["id"], cert["id"])
-    if chosen is None:
-        created = post(
-            "/v1/profiles",
-            token,
-            profile_create_body(f"{bundle_id} App Store", bundle["id"], cert["id"]),
+    candidates = profiles_for_bundle(profiles, bundle_resource_id)
+    print(f"App Store profiles for this bundle: {len(candidates)}", flush=True)
+    chosen = choose_profile(profiles, bundle_resource_id, certificate_id)
+    if chosen is not None:
+        raw, plist_bytes = fetch_profile_parts(
+            chosen["id"], lambda path: get(path, token), decoder,
         )
-        chosen = (created.get("data") or {})
-        if not chosen.get("id"):
-            raise RuntimeError("App Store Connect did not return the new provisioning profile.")
-    profile_id = chosen["id"]
-    if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", profile_id):
-        raise RuntimeError("App Store Connect profile id is not usable.")
-    detail = get(f"/v1/profiles/{profile_id}", token)
-    content = ((detail.get("data") or {}).get("attributes") or {}).get("profileContent")
-    if not content:
-        raise RuntimeError("App Store Connect did not return the provisioning profile.")
-    try:
-        raw = base64.b64decode(content, validate=True)
-    except binascii.Error as exc:
-        raise RuntimeError("App Store Connect profile content is not base64.") from exc
-    plist_bytes = decode_cms_profile(raw, decoder)
+    else:
+        matched = matching_profile_contents(
+            profiles, bundle_resource_id, bundle_id, serial,
+            lambda path: get(path, token), decoder, read_serial,
+        )
+        if matched is None:
+            profile_id = create_distribution_profile(
+                post, token, bundle_id, bundle_resource_id, certificate_id,
+            )
+            raw, plist_bytes = fetch_profile_parts(
+                profile_id, lambda path: get(path, token), decoder,
+            )
+        else:
+            raw, plist_bytes = matched
     return install_provisioning_profile(raw, plist_bytes, profiles_dir)
 
 def upload_destination(has_api_key):

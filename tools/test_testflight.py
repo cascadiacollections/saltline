@@ -2,6 +2,7 @@
 import base64
 import contextlib
 import io
+import json
 import plistlib
 import re
 import stat
@@ -9,6 +10,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 import testflight
@@ -707,12 +709,12 @@ class DistributionProfileTests(unittest.TestCase):
                     "id": "CERT1",
                     "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
                 }]}
-            if path.startswith("/v1/bundleIds"):
+            if path.startswith("/v1/bundleIds?"):
                 return {"data": [{
                     "id": "BID",
                     "attributes": {"identifier": "com.cascadiacollections.saltline"},
                 }]}
-            if path.startswith("/v1/profiles?"):
+            if path.startswith("/v1/bundleIds/BID/profiles"):
                 return {"data": []}
             if path == "/v1/profiles/PROF1":
                 return {"data": {"id": "PROF1", "attributes": {"profileContent": content}}}
@@ -749,6 +751,213 @@ class DistributionProfileTests(unittest.TestCase):
             installed = Path(tmp) / "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.mobileprovision"
             self.assertEqual(installed.read_bytes(), b"profile-bytes")
             self.assertEqual(stat.S_IMODE(installed.stat().st_mode), 0o600)
+
+    def test_a_profile_without_a_certificate_link_is_installed_from_its_bytes(self):
+        plist = plistlib.dumps({
+            "Name": "iOS Team Store Provisioning Profile: com.cascadiacollections.saltline",
+            "UUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+            "Entitlements": {
+                "application-identifier": "9L45FNA7XM.com.cascadiacollections.saltline",
+            },
+            "DeveloperCertificates": [b"der-cert"],
+        })
+        content = base64.b64encode(b"profile-bytes").decode()
+
+        def get(path, token):
+            self.assertNotIn("BEGIN", token)
+            if path.startswith("/v1/certificates"):
+                return {"data": [{
+                    "id": "CERT1",
+                    "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
+                }]}
+            if path.startswith("/v1/bundleIds?"):
+                return {"data": [{
+                    "id": "BID",
+                    "attributes": {"identifier": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/bundleIds/BID/profiles"):
+                return {"data": [{
+                    "id": "PROF1",
+                    "attributes": {
+                        "profileType": "IOS_APP_STORE",
+                        "profileState": "ACTIVE",
+                        "expirationDate": "2027-01-01T00:00:00Z",
+                    },
+                    "relationships": {"bundleId": {"data": {"id": "BID"}}},
+                }]}
+            if path == "/v1/profiles/PROF1":
+                return {"data": {"id": "PROF1", "attributes": {"profileContent": content}}}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            raise AssertionError(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            name = testflight.prepare_distribution_profile(
+                {
+                    "ASC_API_KEY_ID": _KEY_ID,
+                    "ASC_API_KEY_ISSUER_ID": _ISSUER,
+                },
+                "com.cascadiacollections.saltline",
+                Path(tmp),
+                1_700_000_000,
+                get,
+                post,
+                "serial=AB",
+                lambda _raw: plist,
+                sign=lambda _data: b"\x22" * 64,
+                read_serial=lambda der: "serial=AB" if der == b"der-cert" else "ff",
+            )
+            self.assertIn(":", name)
+            installed = Path(tmp) / "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE.mobileprovision"
+            self.assertEqual(installed.read_bytes(), b"profile-bytes")
+
+    def test_a_forbidden_profile_create_names_the_admin_key(self):
+        seen = {}
+
+        def get(path, token):
+            if path.startswith("/v1/certificates"):
+                return {"data": [{
+                    "id": "CERT1",
+                    "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
+                }]}
+            if path.startswith("/v1/bundleIds?"):
+                return {"data": [{
+                    "id": "BID",
+                    "attributes": {"identifier": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/bundleIds/BID/profiles"):
+                return {"data": []}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            seen["token"] = token
+            raise RuntimeError(
+                "App Store Connect POST failed (403): "
+                "This request is forbidden for security reasons: "
+                "This operation can only be performed by the Account Holder."
+            )
+
+        with self.assertRaises(RuntimeError) as raised:
+            testflight.prepare_distribution_profile(
+                {
+                    "ASC_API_KEY_ID": _KEY_ID,
+                    "ASC_API_KEY_ISSUER_ID": _ISSUER,
+                },
+                "com.cascadiacollections.saltline",
+                Path("unused"),
+                1_700_000_000,
+                get,
+                post,
+                "serial=AB",
+                lambda _raw: b"",
+                sign=lambda _data: b"\x22" * 64,
+            )
+        message = str(raised.exception)
+        self.assertIn("Admin", message)
+        self.assertIn("Account Holder", message)
+        self.assertNotIn(seen["token"], message)
+        self.assertNotIn("BEGIN", message)
+
+    def test_a_bundle_route_403_uses_the_team_profile_list(self):
+        plist = plistlib.dumps({
+            "Name": "com.cascadiacollections.saltline App Store",
+            "UUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        })
+        content = base64.b64encode(b"profile-bytes").decode()
+
+        def get(path, token):
+            if path.startswith("/v1/certificates"):
+                return {"data": [{
+                    "id": "CERT1",
+                    "attributes": {"certificateType": "DISTRIBUTION", "serialNumber": "AB"},
+                }]}
+            if path.startswith("/v1/bundleIds?"):
+                return {"data": [{
+                    "id": "BID",
+                    "attributes": {"identifier": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/bundleIds/BID/profiles"):
+                raise RuntimeError("App Store Connect GET failed (403): no")
+            if path.startswith("/v1/profiles?"):
+                return {"data": [{
+                    "id": "PROF1",
+                    "attributes": {
+                        "profileType": "IOS_APP_STORE",
+                        "profileState": "ACTIVE",
+                        "expirationDate": "2027-06-01T00:00:00Z",
+                    },
+                    "relationships": {
+                        "bundleId": {"data": {"id": "BID"}},
+                        "certificates": {"data": [{"id": "CERT1"}]},
+                    },
+                }]}
+            if path == "/v1/profiles/PROF1":
+                return {"data": {"id": "PROF1", "attributes": {"profileContent": content}}}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            raise AssertionError(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            name = testflight.prepare_distribution_profile(
+                {
+                    "ASC_API_KEY_ID": _KEY_ID,
+                    "ASC_API_KEY_ISSUER_ID": _ISSUER,
+                },
+                "com.cascadiacollections.saltline",
+                Path(tmp),
+                1_700_000_000,
+                get,
+                post,
+                "serial=AB",
+                lambda _raw: plist,
+                sign=lambda _data: b"\x22" * 64,
+            )
+            self.assertEqual(name, "com.cascadiacollections.saltline App Store")
+
+    def test_profile_bytes_must_name_this_bundle_and_certificate(self):
+        def covers(app_id):
+            return testflight.profile_covers(
+                plistlib.dumps({
+                    "Entitlements": {"application-identifier": app_id},
+                    "DeveloperCertificates": [b"der"],
+                }),
+                "com.cascadiacollections.saltline",
+                "serial=AB",
+                lambda _der: "AB",
+            )
+
+        self.assertTrue(covers("9L45FNA7XM.com.cascadiacollections.saltline"))
+        self.assertFalse(covers("9L45FNA7XM.com.cascadiacollections.saltline.extra"))
+        self.assertFalse(covers("TEAM.com.cascadiacollections.saltline"))
+
+    def test_an_xcode_profile_name_is_usable(self):
+        name, _uuid = testflight.read_profile_metadata(plistlib.dumps({
+            "Name": "iOS Team Store Provisioning Profile: com.cascadiacollections.saltline",
+            "UUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        }))
+        self.assertIn(":", name)
+
+    def test_api_error_keeps_apple_detail(self):
+        body = json.dumps({"errors": [{
+            "title": "This request is forbidden for security reasons",
+            "detail": "This operation can only be performed by the Account Holder.",
+        }]}).encode()
+
+        def opener(request, timeout):
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden", {}, io.BytesIO(body),
+            )
+
+        with self.assertRaises(RuntimeError) as raised:
+            testflight.asc_json(
+                "POST", "/v1/profiles", "header.payload.sig", {"data": {}}, urlopen=opener,
+            )
+        message = str(raised.exception)
+        self.assertIn("403", message)
+        self.assertIn("Account Holder", message)
+        self.assertNotIn("header.payload.sig", message)
 
     def test_godot_automatic_style_is_rewritten_for_distribution(self):
         with tempfile.TemporaryDirectory() as tmp:
