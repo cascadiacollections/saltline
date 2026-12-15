@@ -74,3 +74,17 @@ path = "fuzz_targets/replay_code.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "trial_replay"
+path = "fuzz_targets/trial_replay.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "saved_run"
+path = "fuzz_targets/saved_run.rs"
+test = false
+doc = false
+bench = false

@@ -348,6 +348,35 @@ fn damage_is_caught_and_said() {
     );
 }
 
+/// The slips of copying a code by hand past a single typo: a dropped
+/// character, a doubled one, two neighbours swapped. Each is refused (or,
+/// for a swap of two alike characters, is the same game), never another
+/// game.
+#[test]
+fn a_dropped_doubled_or_swapped_character_is_never_another_game() {
+    for r in [overtime_on_map(None), overtime_on_map(Some(Level::Hard))] {
+        let code = r.to_code().unwrap();
+        let (prefix, body) = code.split_at(CODE_PREFIX.len());
+        let body = body.as_bytes();
+        for i in 0..body.len() {
+            let mut dropped = body.to_vec();
+            dropped.remove(i);
+            let mut doubled = body.to_vec();
+            doubled.insert(i, body[i]);
+            let mut swapped = body.to_vec();
+            if i + 1 < body.len() {
+                swapped.swap(i, i + 1);
+            }
+            for edit in [dropped, doubled, swapped] {
+                let text = format!("{prefix}{}", String::from_utf8(edit).unwrap());
+                if let Ok(got) = Record::from_code(&text) {
+                    assert_eq!(got, r, "{text}");
+                }
+            }
+        }
+    }
+}
+
 /// Numbers no honest code holds are damage, never a panic: an offset moved
 /// past `i64`, a day past `MAX_DAY` (which the list's date would overflow
 /// on).
