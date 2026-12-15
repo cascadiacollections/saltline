@@ -1476,3 +1476,31 @@ warning, menus and music have none.
   the amplitude asked for, shot after shot. How it feels in the hand has not
   been judged, the Controls button has not been seen on a device, and iOS
   has not been run. The numbers are first guesses.
+
+## Decoder fuzz round (December 2026)
+
+A round on what a player pastes or a launch reads: share codes, replay
+codes, the run, match, history and layout files, the save. Every
+`fuzz/` target ran five minutes on top of the local corpus; nothing was
+found. Two readers had no target, and now do:
+
+- **`trial_replay`**: `user://drone_trial.replay` (only written today, but
+  a reader that meets a torn or hand-edited file). What decodes writes
+  back as itself and plays the same way twice.
+- **`saved_run`**: `user://run.txt` from its text, the way a launch meets
+  it (`replay` builds logs from structured input). A line that parses
+  writes back as itself and is this build's epoch; another epoch's line is
+  whole but refused; `judge` and `sound` never panic, and `judge` offers
+  only a line that parses.
+
+The paste searches were timed on pathological text (pages of `SL SL …`,
+`SR SR …` and one character per line, up to 512 KB): 40 to 60 ms in a
+debug build, because `codec::candidates` already caps its starts and
+trailing words. New tests: no dropped, doubled or swapped character of a
+map code or a replay code reads as another map or another game. The sim is
+untouched: the digests stay `0x1b3cfe1e37a5c99b` and `0xff8e006571cf0da1`.
+
+Left for the owner: a run file from a newer build (a downgrade) is
+discarded with SAVED RUN FROM A NEWER VERSION (`resume::judge`), so
+going back up loses that run. Keeping it aside like the save's
+`from_the_future` would change the run files' crash rules.

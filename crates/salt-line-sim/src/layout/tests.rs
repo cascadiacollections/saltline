@@ -571,6 +571,42 @@ fn any_one_mistyped_character_is_caught() {
     assert_eq!(Layout::from_code(&relaxed), Layout::from_code(&code));
 }
 
+/// Past one-character typos, the slips of copying a code by hand: a
+/// dropped character, a doubled one, two neighbours swapped. A swap is a
+/// burst of at most ten bits, which CRC-16 always catches; a dropped or
+/// doubled character shifts every bit after it, which the padding rule and
+/// the checksum catch. Each edit is refused, or (a swap of two alike
+/// characters) is the same layout, never another one.
+#[test]
+#[cfg_attr(miri, ignore = "thousands of decodes")]
+fn a_dropped_doubled_or_swapped_character_is_never_another_layout() {
+    for layout in [simple(), duel(), Layout::from_run_screen(5, 3)] {
+        let code = layout.to_code().unwrap();
+        let (prefix, body) = code.split_at(CODE_PREFIX.len());
+        let body = body.as_bytes();
+        let mut edits = Vec::new();
+        for i in 0..body.len() {
+            let mut dropped = body.to_vec();
+            dropped.remove(i);
+            let mut doubled = body.to_vec();
+            doubled.insert(i, body[i]);
+            edits.extend([dropped, doubled]);
+            if i + 1 < body.len() && body[i] != body[i + 1] {
+                let mut swapped = body.to_vec();
+                swapped.swap(i, i + 1);
+                edits.push(swapped);
+            }
+        }
+        let want = Layout::from_code(&code);
+        for edit in edits {
+            let text = format!("{prefix}{}", String::from_utf8(edit).unwrap());
+            if let Ok(l) = Layout::from_code(&text) {
+                assert_eq!(Ok(l), want, "{text}");
+            }
+        }
+    }
+}
+
 #[test]
 fn decoding_refuses_rather_than_guesses() {
     let code = simple().to_code().unwrap();
