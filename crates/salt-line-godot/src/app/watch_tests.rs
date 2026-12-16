@@ -363,6 +363,45 @@ fn seconds_to_end(speed: usize) -> f64 {
     frames as f64 * FRAME
 }
 
+/// A replay pasted into the shareware edition may be a full game's run
+/// past the shareware cap. Watching it plays every screen as the full game
+/// does: the cap ends a run being played, not one being watched. It used
+/// to treat each clear past the cap as the run's end, which a watch
+/// ignores, and so skipped the next screen's buffer fit and draft sound.
+#[test]
+fn shareware_watches_a_full_games_run_past_the_cap_as_the_full_game_does() {
+    let watch = |tier: crate::tier::Tier| {
+        let mut g = game();
+        g.start_run(4, false);
+        g.tick(FRAME, &idle());
+        g.take_effects();
+        let run = finished_run(4, g.display.buffer_w as usize, 60);
+        assert!(run.screens_cleared > crate::tier::SHAREWARE_SCREENS + 1);
+        g.play.run = Some(run.clone());
+        g.finish_run();
+        g.take_effects();
+        g.tier = tier;
+        let mut fx = press(&mut g, Key::W);
+        assert!(g.watching());
+        // At 4x.
+        press(&mut g, Key::Up);
+        press(&mut g, Key::Up);
+        let mut frames = 0;
+        while !ended(&g) {
+            fx.extend(g.tick(FRAME, &idle()));
+            frames += 1;
+            assert!(frames < 60 * 1800, "never ended");
+        }
+        assert_eq!(state_hash(g.play.run.as_ref().unwrap()), state_hash(&run));
+        fx.iter()
+            .filter(|e| **e == Effect::Play(Sound::Draft))
+            .count()
+    };
+    let full = watch(crate::tier::Tier::Full);
+    assert!(full > crate::tier::SHAREWARE_SCREENS as usize, "{full}");
+    assert_eq!(watch(crate::tier::Tier::Shareware), full);
+}
+
 #[test]
 fn the_speeds_play_it_two_and_four_times_as_fast() {
     let one = seconds_to_end(0);

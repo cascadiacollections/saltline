@@ -96,6 +96,50 @@ fn a_controller_fires_a_live_trial_and_a_resumes_it_from_pause() {
     assert_eq!(trial.simulation.ammo(), paused_ammo, "A resumes from pause");
 }
 
+/// The Drone Trial is the one real-time sim (an accumulator of frame time
+/// stepped at `DT`), so it is the one the frame rate could move. Two
+/// seconds at 30, 60, 90 and 120 Hz, with an aim tap at 0.5 s and shots at
+/// 1.0 and 1.5 s, reach the same tick with the same state and the same
+/// fire commands. Runs and matches resolve a whole shot when it is fired,
+/// so their frame rate only paces the animation.
+///
+/// The shots sit exactly on tick boundaries. At some rates (48 and 144 Hz,
+/// say) the summed frame times fall a hair short of one, so a shot is
+/// taken a tick earlier and the round ends a tick short. The trial still
+/// records the tick each shot was fired on, so its replay is exact; real
+/// frame times jitter by far more than that.
+#[test]
+fn the_trial_is_the_same_at_30_60_90_and_120_hz() {
+    let play = |hz: u32| {
+        let mut g = game();
+        g.start_trial(7);
+        let frame = 1.0 / f64::from(hz);
+        for i in 0..2 * hz {
+            let i = if i == hz / 2 {
+                keys(&[Key::Up])
+            } else if i == hz || i == 3 * hz / 2 {
+                keys(&[Key::Space])
+            } else {
+                idle()
+            };
+            g.tick(frame, &i);
+        }
+        let t = g.trial.as_ref().unwrap();
+        (
+            t.simulation.tick(),
+            t.simulation.state_hash(),
+            t.commands.clone(),
+            t.simulation.ammo(),
+        )
+    };
+    let at_60 = play(60);
+    assert_eq!(at_60.0, 240);
+    assert_eq!(at_60.2.len(), 2, "both shots fired");
+    for hz in [30, 90, 120] {
+        assert_eq!(play(hz), at_60, "{hz} Hz");
+    }
+}
+
 /// Keys that went down this frame and are still held.
 fn keys(keys: &[Key]) -> Intents {
     Intents {
@@ -852,6 +896,90 @@ fn a_held_key_repeats_after_the_delay() {
     tick(&mut g, idle());
     tick(&mut g, idle());
     assert_eq!(g.play.power_ticks, before);
+}
+
+/// A key, pad button or stick let go and pushed again on a screen that does
+/// not read it (the pause plate here; a shell in the air or a draft too) is
+/// a new press when play reads it again: one step, then the delay. It used
+/// to keep the old hold's repeat state and step at the full repeat rate at
+/// once. One held all the way through carries on repeating, as before.
+#[test]
+fn a_hold_let_go_and_pushed_again_while_paused_starts_over() {
+    let quantum = |g: &Game| {
+        g.play
+            .run
+            .as_ref()
+            .unwrap()
+            .loadout
+            .angle_quantum_ticks
+            .max(1)
+    };
+    // How each device goes down (a press where it has one) and is held.
+    type Press = fn() -> Intents;
+    type Hold = fn(&mut Intents);
+    let cases: [(&str, Press, Hold); 3] = [
+        (
+            "key",
+            || keys(&[Key::Right]),
+            |i| i.keys_held.push(Key::Right),
+        ),
+        (
+            "pad",
+            || pads(&[Pad::DpadRight]),
+            |i| i.pads_held.push(Pad::DpadRight),
+        ),
+        ("stick", idle, |i| i.stick[input::STICK_RIGHT] = true),
+    ];
+    let down = |press: Press, hold: Hold| {
+        let mut i = press();
+        hold(&mut i);
+        i
+    };
+    for (name, press, hold) in cases {
+        let mut g = playing(1);
+        let q = quantum(&g);
+        // Held well past the delay, so it is repeating.
+        tick(&mut g, down(press, hold));
+        for _ in 0..40 {
+            tick(&mut g, down(idle, hold));
+        }
+        // Pause, let go there, and push again: the plate reads none of it.
+        let mut i = keys(&[Key::Escape]);
+        hold(&mut i);
+        tick(&mut g, i);
+        assert_eq!(g.mode, Mode::Paused, "{name}");
+        tick(&mut g, idle());
+        tick(&mut g, idle());
+        tick(&mut g, down(press, hold));
+        let mut i = keys(&[Key::Enter]);
+        hold(&mut i);
+        tick(&mut g, i);
+        assert_eq!(g.mode, Mode::Playing, "{name}");
+        // Ten frames in play: under the delay, so a new press is one step.
+        let before = g.play.angle_ticks;
+        for _ in 0..10 {
+            tick(&mut g, down(idle, hold));
+        }
+        assert_eq!(g.play.angle_ticks, before + q, "{name}");
+
+        // Held on past the delay, then through a pause without a let-go:
+        // still repeating.
+        for _ in 0..30 {
+            tick(&mut g, down(idle, hold));
+        }
+        let mut i = keys(&[Key::Escape]);
+        hold(&mut i);
+        tick(&mut g, i);
+        let mut i = keys(&[Key::Enter]);
+        hold(&mut i);
+        tick(&mut g, i);
+        assert_eq!(g.mode, Mode::Playing, "{name}");
+        let before = g.play.angle_ticks;
+        for _ in 0..10 {
+            tick(&mut g, down(idle, hold));
+        }
+        assert!(g.play.angle_ticks >= before + 4 * q, "{name}");
+    }
 }
 
 #[test]
