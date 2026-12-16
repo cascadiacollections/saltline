@@ -938,9 +938,9 @@ impl Canvas {
         let pass = self.writing();
         if pass.folds() {
             let mut hit = 0u16;
-            for k in 0..BORDER as usize {
+            for (k, &inset) in self.insets.iter().enumerate() {
                 if which & (1u8 << (k as u32)) != 0 {
-                    hit |= self.insets[k];
+                    hit |= inset;
                 }
             }
             for i in 0..STRIPS {
@@ -1448,6 +1448,10 @@ impl Canvas {
     fn clip_rows(&self, mask: u16, py0: i32, py1: i32) -> ([(i32, i32); STRIPS], usize) {
         let mut spans = [(0, 0); STRIPS];
         let mut n = 0;
+        // needless_range_loop wants an iterator here, but the loop walks a
+        // sub-range of strips and uses `i` for the mask bit too, as
+        // `fold_rows` below does; the indexed form reads better.
+        #[allow(clippy::needless_range_loop)]
         for i in self.strip_of(py0)..=self.strip_of(py1 - 1) {
             if mask & (1 << i) != 0 {
                 let (y0, y1) = self.strip_rows[i];

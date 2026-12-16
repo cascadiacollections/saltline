@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/cascadiacollections/saltline/badge)](https://scorecard.dev/viewer/?uri=github.com/cascadiacollections/saltline)
 
-[![Rust 1.99.0](https://img.shields.io/badge/Rust-1.99.0-CE422B?logo=rust)](rust-toolchain.toml)
+[![Rust 1.100.1](https://img.shields.io/badge/Rust-1.100.1-CE422B?logo=rust)](rust-toolchain.toml)
 [![uv 0.13.13](https://img.shields.io/badge/uv-0.13.13-DE5FE9?logo=uv)](pyproject.toml)
 [![Python 3.15.0](https://img.shields.io/badge/Python-3.15.0-3776AB?logo=python&logoColor=white)](.python-version)
 [![Godot 4.8](https://img.shields.io/badge/Godot-4.8-478CBF?logo=godotengine&logoColor=white)](project.godot)
@@ -57,7 +57,7 @@ website.
 
 ## Build prerequisites
 
-Requires Rust `1.99.0` (pinned in `rust-toolchain.toml`), Godot `4.8`, and
+Requires Rust `1.100.1` (pinned in `rust-toolchain.toml`), Godot `4.8`, and
 `uv` 0.13.13 and Python 3.15.0 for the Python asset tools. `just` is optional
 but provides the documented shortcuts below.
 If you use mise, `mise install` reads the Rust version from the existing

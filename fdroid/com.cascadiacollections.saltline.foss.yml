@@ -5,7 +5,7 @@
 # request until those are confirmed. License below is the game code only.
 #
 # F-Droid signs the APK. There is no reproducible build and no developer
-# signature. The Rust pin matches rust-toolchain.toml (1.99.0).
+# signature. The Rust pin matches rust-toolchain.toml (1.100.1).
 
 Categories:
   - Shooter Game
@@ -46,8 +46,8 @@ Builds:
       - export ANDROID_SDK_ROOT=$$SDK$$
       - export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
       - export PATH="$HOME/.cargo/bin:$PATH"
-      - export RUSTUP_TOOLCHAIN=1.99.0
-      - rustup toolchain install 1.99.0 --profile minimal --target aarch64-linux-android
+      - export RUSTUP_TOOLCHAIN=1.100.1
+      - rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
       - cargo install cargo-ndk --version 4.1.2 --locked
       - cargo build -p salt-line-godot --locked
       - cargo ndk --platform 24 -t arm64-v8a build --release --locked -p salt-line-godot
@@ -107,7 +107,7 @@ MaintainerNotes: |-
   preset already has those values. Upstream versionCode for a vX.Y.Z tag is
   major*100000000 + minor*1000000 + patch*10000 + 9999 (RELEASING.md), so
   0.2.0 is 2009999. fdroid/version.txt and fastlane changelog 2009999.txt
-  match. Rust is 1.99.0, from rust-toolchain.toml.
+  match. Rust is 1.100.1, from rust-toolchain.toml.
 
   The editor needs the host-built GDExtension (cargo build -p
   salt-line-godot, debug) to import the project. The extension is listed in
