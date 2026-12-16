@@ -148,10 +148,10 @@ impl Game {
             _ => None,
         };
         let stick_down = dir.is_some_and(|d| self.input.controls.stick(d));
-        let stick =
-            self.input
-                .controls
-                .stick_repeated(slot, stick_down, delta, REPEAT_DELAY, REPEAT_RATE);
+        let stick = self
+            .input
+            .controls
+            .stick_repeated(slot, dir, delta, REPEAT_DELAY, REPEAT_RATE);
         if keyboard > 0 {
             self.input.controller_active = false;
             self.input.touch_active = false;

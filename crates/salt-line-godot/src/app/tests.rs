@@ -102,6 +102,12 @@ fn a_controller_fires_a_live_trial_and_a_resumes_it_from_pause() {
 /// 1.0 and 1.5 s, reach the same tick with the same state and the same
 /// fire commands. Runs and matches resolve a whole shot when it is fired,
 /// so their frame rate only paces the animation.
+///
+/// The shots sit exactly on tick boundaries. At some rates (48 and 144 Hz,
+/// say) the summed frame times fall a hair short of one, so a shot is
+/// taken a tick earlier and the round ends a tick short. The trial still
+/// records the tick each shot was fired on, so its replay is exact; real
+/// frame times jitter by far more than that.
 #[test]
 fn the_trial_is_the_same_at_30_60_90_and_120_hz() {
     let play = |hz: u32| {
@@ -896,7 +902,7 @@ fn a_held_key_repeats_after_the_delay() {
 /// not read it (the pause plate here; a shell in the air or a draft too) is
 /// a new press when play reads it again: one step, then the delay. It used
 /// to keep the old hold's repeat state and step at the full repeat rate at
-/// once.
+/// once. One held all the way through carries on repeating, as before.
 #[test]
 fn a_hold_let_go_and_pushed_again_while_paused_starts_over() {
     let quantum = |g: &Game| {
@@ -955,6 +961,24 @@ fn a_hold_let_go_and_pushed_again_while_paused_starts_over() {
             tick(&mut g, down(idle, hold));
         }
         assert_eq!(g.play.angle_ticks, before + q, "{name}");
+
+        // Held on past the delay, then through a pause without a let-go:
+        // still repeating.
+        for _ in 0..30 {
+            tick(&mut g, down(idle, hold));
+        }
+        let mut i = keys(&[Key::Escape]);
+        hold(&mut i);
+        tick(&mut g, i);
+        let mut i = keys(&[Key::Enter]);
+        hold(&mut i);
+        tick(&mut g, i);
+        assert_eq!(g.mode, Mode::Playing, "{name}");
+        let before = g.play.angle_ticks;
+        for _ in 0..10 {
+            tick(&mut g, down(idle, hold));
+        }
+        assert!(g.play.angle_ticks >= before + 4 * q, "{name}");
     }
 }
 

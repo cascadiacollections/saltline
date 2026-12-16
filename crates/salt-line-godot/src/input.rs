@@ -34,10 +34,10 @@
 //!   one per interval after a delay, from [`RepeatState`]. The state is kept
 //!   per key, so every action bound to a key shares its repeats; two actions
 //!   on one key that both call `repeated` in the same frame tick it twice.
-//!   A state no action asked for on the frame before starts over: a screen
-//!   that does not read a key (the pause plate, a shell in the air, a
-//!   draft) does not see it let go, so without this a key released and
-//!   pressed again there would carry on the old hold's repeats.
+//!   A release is seen on every frame, read or not: a screen that does not
+//!   ask for a key (the pause plate, a shell in the air, a draft) still
+//!   lets go of its repeat, so a key released and pressed again there is a
+//!   new press when it is read again, not the old hold carried on.
 
 use crate::presentation::RepeatState;
 
@@ -694,34 +694,13 @@ pub struct Controls {
     /// This frame's input. Pad presses are removed as actions take them.
     now: Intents,
     /// Hold-to-repeat per key, shared by every action bound to it.
-    keys: Vec<(Key, Kept)>,
+    keys: Vec<(Key, RepeatState)>,
     /// Hold-to-repeat per pad button, shared by every action bound to it.
-    pad_keys: Vec<(Pad, Kept)>,
-    /// Hold-to-repeat for the left stick, per action slot. Slots are
-    /// `0..8`; the core uses at most six at once.
-    pad_repeat: [Kept; 8],
-    /// Frames begun, counting this one: when each `Kept` was last asked.
-    frame: u64,
-}
-
-/// A hold-to-repeat state and the frame it was last ticked on.
-#[derive(Clone, Copy, Debug, Default)]
-struct Kept {
-    state: RepeatState,
-    asked: u64,
-}
-
-impl Kept {
-    /// The state to tick on `frame`: as it was if it was asked on this frame
-    /// or the one before, otherwise a fresh one. A gap means a screen did
-    /// not read the input, and a release there went unseen.
-    fn on(&mut self, frame: u64) -> &mut RepeatState {
-        if self.asked.saturating_add(1) < frame {
-            self.state = RepeatState::default();
-        }
-        self.asked = frame;
-        &mut self.state
-    }
+    pad_keys: Vec<(Pad, RepeatState)>,
+    /// Hold-to-repeat for the left stick, per action slot, and the stick
+    /// direction the slot last read. Slots are `0..8`; the core uses at most
+    /// six at once.
+    pad_repeat: [(RepeatState, Option<usize>); 8],
 }
 
 impl Controls {
@@ -741,7 +720,24 @@ impl Controls {
         std::mem::swap(&mut self.presses, &mut self.queued);
         self.queued.clear();
         self.now.clone_from(intents);
-        self.frame += 1;
+        // Let go of every repeat whose input is up now, whether or not this
+        // frame's screen asks for it.
+        let now = &self.now;
+        for (key, state) in &mut self.keys {
+            if !now.keys_held.contains(key) {
+                *state = RepeatState::default();
+            }
+        }
+        for (button, state) in &mut self.pad_keys {
+            if !now.pads_held.contains(button) {
+                *state = RepeatState::default();
+            }
+        }
+        for (state, dir) in &mut self.pad_repeat {
+            if !dir.is_some_and(|d| now.stick.get(d).copied().unwrap_or(false)) {
+                *state = RepeatState::default();
+            }
+        }
     }
 
     /// True on the frame a key goes down, even if it came up again before
@@ -768,13 +764,12 @@ impl Controls {
         let i = match self.keys.iter().position(|(k, _)| *k == key) {
             Some(i) => i,
             None => {
-                self.keys.push((key, Kept::default()));
+                self.keys.push((key, RepeatState::default()));
                 self.keys.len() - 1
             }
         };
         self.keys[i]
             .1
-            .on(self.frame)
             .tick_pressed(pressed, down, delta, delay, rate)
     }
 
@@ -796,13 +791,12 @@ impl Controls {
         let i = match self.pad_keys.iter().position(|(k, _)| *k == button) {
             Some(i) => i,
             None => {
-                self.pad_keys.push((button, Kept::default()));
+                self.pad_keys.push((button, RepeatState::default()));
                 self.pad_keys.len() - 1
             }
         };
         self.pad_keys[i]
             .1
-            .on(self.frame)
             .tick_pressed(press, down, delta, delay, rate)
     }
 
@@ -811,22 +805,23 @@ impl Controls {
         self.now.stick.get(dir).copied().unwrap_or(false)
     }
 
-    /// Hold-to-repeat for a stick direction, kept per action slot. Ticked
-    /// every time the slot is asked, pushed or not, so a release resets it;
-    /// a slot not asked on the frame before starts over, as keys do.
+    /// Hold-to-repeat for a stick direction (`STICK_LEFT` and the rest, or
+    /// `None` for an action no stick direction drives), kept per action
+    /// slot. Ticked every time the slot is asked, pushed or not, and let go
+    /// at `begin` on any frame the direction is not pushed, asked or not.
     /// `slot` must be below 8.
     pub fn stick_repeated(
         &mut self,
         slot: usize,
-        down: bool,
+        dir: Option<usize>,
         delta: f64,
         delay: f64,
         rate: f64,
     ) -> u32 {
-        let frame = self.frame;
-        self.pad_repeat[slot]
-            .on(frame)
-            .tick(down, delta, delay, rate)
+        let down = dir.is_some_and(|d| self.stick(d));
+        let (state, last) = &mut self.pad_repeat[slot];
+        *last = dir;
+        state.tick(down, delta, delay, rate)
     }
 }
 
