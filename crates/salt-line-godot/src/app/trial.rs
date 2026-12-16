@@ -6,7 +6,7 @@ pub(crate) struct TrialState {
     pub(crate) simulation: salt_line_sim::trial::Trial,
     pub(crate) paused: bool,
     accumulator: f64,
-    commands: Vec<salt_line_sim::trial::FireCommand>,
+    pub(crate) commands: Vec<salt_line_sim::trial::FireCommand>,
     pub(crate) angle_ticks: i32,
     pub(crate) power_ticks: i32,
     /// Seconds left on the hit plate. Zero hides it. It does not block fire.

@@ -96,6 +96,44 @@ fn a_controller_fires_a_live_trial_and_a_resumes_it_from_pause() {
     assert_eq!(trial.simulation.ammo(), paused_ammo, "A resumes from pause");
 }
 
+/// The Drone Trial is the one real-time sim (an accumulator of frame time
+/// stepped at `DT`), so it is the one the frame rate could move. Two
+/// seconds at 30, 60, 90 and 120 Hz, with an aim tap at 0.5 s and shots at
+/// 1.0 and 1.5 s, reach the same tick with the same state and the same
+/// fire commands. Runs and matches resolve a whole shot when it is fired,
+/// so their frame rate only paces the animation.
+#[test]
+fn the_trial_is_the_same_at_30_60_90_and_120_hz() {
+    let play = |hz: u32| {
+        let mut g = game();
+        g.start_trial(7);
+        let frame = 1.0 / f64::from(hz);
+        for i in 0..2 * hz {
+            let i = if i == hz / 2 {
+                keys(&[Key::Up])
+            } else if i == hz || i == 3 * hz / 2 {
+                keys(&[Key::Space])
+            } else {
+                idle()
+            };
+            g.tick(frame, &i);
+        }
+        let t = g.trial.as_ref().unwrap();
+        (
+            t.simulation.tick(),
+            t.simulation.state_hash(),
+            t.commands.clone(),
+            t.simulation.ammo(),
+        )
+    };
+    let at_60 = play(60);
+    assert_eq!(at_60.0, 240);
+    assert_eq!(at_60.2.len(), 2, "both shots fired");
+    for hz in [30, 90, 120] {
+        assert_eq!(play(hz), at_60, "{hz} Hz");
+    }
+}
+
 /// Keys that went down this frame and are still held.
 fn keys(keys: &[Key]) -> Intents {
     Intents {
