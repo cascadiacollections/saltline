@@ -824,7 +824,9 @@ impl Controls {
         rate: f64,
     ) -> u32 {
         let frame = self.frame;
-        self.pad_repeat[slot].on(frame).tick(down, delta, delay, rate)
+        self.pad_repeat[slot]
+            .on(frame)
+            .tick(down, delta, delay, rate)
     }
 }
 

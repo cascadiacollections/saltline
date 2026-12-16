@@ -912,10 +912,16 @@ fn a_hold_let_go_and_pushed_again_while_paused_starts_over() {
     type Press = fn() -> Intents;
     type Hold = fn(&mut Intents);
     let cases: [(&str, Press, Hold); 3] = [
-        ("key", || keys(&[Key::Right]), |i| i.keys_held.push(Key::Right)),
-        ("pad", || pads(&[Pad::DpadRight]), |i| {
-            i.pads_held.push(Pad::DpadRight)
-        }),
+        (
+            "key",
+            || keys(&[Key::Right]),
+            |i| i.keys_held.push(Key::Right),
+        ),
+        (
+            "pad",
+            || pads(&[Pad::DpadRight]),
+            |i| i.pads_held.push(Pad::DpadRight),
+        ),
         ("stick", idle, |i| i.stick[input::STICK_RIGHT] = true),
     ];
     let down = |press: Press, hold: Hold| {

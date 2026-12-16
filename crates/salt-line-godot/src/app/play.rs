@@ -408,11 +408,15 @@ impl Game {
                     // on top of this.
                     let banked = self.clear_callout().and_then(|c| c.shells).unwrap_or(0);
                     let advanced = self.play.run.as_mut().map(|r| r.resolve_clear()) == Some(true);
-                    let capped = self
-                        .play
-                        .run
-                        .as_ref()
-                        .is_some_and(|r| self.tier.run_capped(r.screens_cleared));
+                    // Not a run watched or the demo's: a full game's run
+                    // pasted into the shareware edition plays on past the
+                    // cap, and `finish_run` would not end it anyway.
+                    let capped = !self.spectating()
+                        && self
+                            .play
+                            .run
+                            .as_ref()
+                            .is_some_and(|r| self.tier.run_capped(r.screens_cleared));
                     if capped {
                         // The shareware edition ends here (`tier.rs`), scored
                         // like any other run.
