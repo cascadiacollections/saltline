@@ -855,9 +855,9 @@ fn a_quick_tap_after_paste_cannot_undo_it() {
 fn a_ground_neither_bundled_nor_saved_is_checked() {
     let (g, _) = setup(WINDOW);
     let mut pit = crate::custom::fork_duel(4, 0);
-    for c in 288 - 19..288 + 20 {
+    for (c, h) in (288 - 19..).zip(&mut pit.heights[288 - 19..288 + 20]) {
         let floor = (276..303).contains(&c);
-        pit.heights[c] = height_steps(if floor { 40.0 } else { 108.0 });
+        *h = height_steps(if floor { 40.0 } else { 108.0 });
     }
     let pick = g.ground_for(&pit);
     assert_eq!(pick.source, super::editor::GroundSource::Other);
@@ -972,9 +972,9 @@ fn a_pasted_invalid_code_loads_with_its_problems() {
     let (mut g, mut node) = blank();
     let made = layout(&g).clone();
     let mut pit = made.clone();
-    for c in 288 - 19..288 + 20 {
+    for (c, h) in (288 - 19..).zip(&mut pit.heights[288 - 19..288 + 20]) {
         let floor = (276..303).contains(&c);
-        pit.heights[c] = height_steps(if floor { 40.0 } else { 108.0 });
+        *h = height_steps(if floor { 40.0 } else { 108.0 });
     }
     node.clipboard = pit.to_code().unwrap();
     g.input.touch_active = false;
@@ -1120,9 +1120,9 @@ fn saved_maps_join_the_ground_row_and_a_failing_one_does_not_start() {
     let (mut g, mut node) = setup(WINDOW);
     let good = crate::custom::fork_duel(4, 0);
     let mut bad = good.clone();
-    for c in 288 - 19..288 + 20 {
+    for (c, h) in (288 - 19..).zip(&mut bad.heights[288 - 19..288 + 20]) {
         let floor = (276..303).contains(&c);
-        bad.heights[c] = height_steps(if floor { 40.0 } else { 108.0 });
+        *h = height_steps(if floor { 40.0 } else { 108.0 });
     }
     let text = format!(
         "layouts 1\nlayout 2 {}\nlayout 5 {}\n",

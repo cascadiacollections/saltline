@@ -220,9 +220,7 @@ fn guns_keep_their_gap_their_edge_and_their_seat() {
     assert!(e.verdict.playable(), "{:?}", e.verdict.problems);
     // A cliff it cannot sit on: the gun stops at the last spot it can.
     let mut e = blank();
-    for c in 60..LAYOUT_WIDTH - 60 {
-        e.draft.layout.heights[c] = height_steps(WORLD_FLOOR);
-    }
+    e.draft.layout.heights[60..LAYOUT_WIDTH - 60].fill(height_steps(WORLD_FLOOR));
     e.draft.layout.heights[..60].fill(height_steps(100.0));
     e.draft.layout.heights[LAYOUT_WIDTH - 60..].fill(height_steps(100.0));
     e.set_tool(Tool::Guns);
@@ -378,9 +376,7 @@ fn mirror_on_keeps_a_pulled_back_left_gun_on_the_ground() {
     e.toggle_mirror();
     e.move_gun(0, 150);
     assert_eq!(e.layout().guns[0], 150);
-    for c in 138..=181 {
-        e.draft.layout.heights[c] = height_steps(100.0);
-    }
+    e.draft.layout.heights[138..=181].fill(height_steps(100.0));
     e.changed();
     let unseated = |e: &Editor| {
         e.verdict
@@ -407,9 +403,9 @@ fn mirror_on_keeps_a_pulled_back_left_gun_on_the_ground() {
 fn pit() -> Editor {
     let mut e = blank();
     e.mirror = false;
-    for c in 288 - 19..288 + 20 {
+    for (c, h) in (288 - 19..).zip(&mut e.draft.layout.heights[288 - 19..288 + 20]) {
         let floor = (276..303).contains(&c);
-        e.draft.layout.heights[c] = height_steps(if floor { 40.0 } else { 108.0 });
+        *h = height_steps(if floor { 40.0 } else { 108.0 });
     }
     e.changed();
     e

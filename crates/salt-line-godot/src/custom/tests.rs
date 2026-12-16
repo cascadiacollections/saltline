@@ -27,9 +27,9 @@ fn level() -> Layout {
 /// nothing gets out, and nothing gets in.
 fn pit() -> Layout {
     let mut l = level();
-    for c in 288 - 19..288 + 20 {
+    for (c, h) in (288 - 19..).zip(&mut l.heights[288 - 19..288 + 20]) {
         let floor = (276..303).contains(&c);
-        l.heights[c] = height_steps(if floor { 40.0 } else { 108.0 });
+        *h = height_steps(if floor { 40.0 } else { 108.0 });
     }
     l
 }

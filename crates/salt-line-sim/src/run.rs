@@ -532,8 +532,8 @@ impl Screen {
 
         let before: Vec<StructState> = self.structures.iter().map(|s| s.state).collect();
 
-        for i in 0..report.traces.len() {
-            let (end, damage_scale) = (report.traces[i].end, report.traces[i].damage_scale);
+        for t in &report.traces {
+            let (end, damage_scale) = (t.end, t.damage_scale);
             if !end.detonates() {
                 continue;
             }
