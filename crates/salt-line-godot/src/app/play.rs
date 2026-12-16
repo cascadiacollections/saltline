@@ -32,15 +32,24 @@ impl Game {
     /// reset and the run file taken over (`begin_persisting`): the next
     /// frame writes it, replacing any saved run.
     pub(crate) fn start_run(&mut self, seed: u64, daily: bool) {
-        // A new run is generated for the device, whatever a resumed one used.
-        self.set_run_width(None);
-        // The world is as wide as the buffer, so the run is generated for it.
-        let width = self.display.buffer_w as usize;
         let bias = if daily {
             salt_line_sim::run::daily_wind_bias(self.today)
         } else {
             0
         };
+        // A new run is generated for the device, whatever a resumed one used.
+        self.start_world(seed, daily, None, bias);
+    }
+
+    /// [`start_run`](Self::start_run) for a world already played: `seed` at
+    /// `width` (the device's for `None`, letterboxed when it is another)
+    /// with a gust of `bias`, so the screens are the ones that run met
+    /// (DESIGN §9.2): a replay's PLAY THIS SEED, and SAME SEED AGAIN (its gust,
+    /// at the window's width).
+    pub(crate) fn start_world(&mut self, seed: u64, daily: bool, width: Option<usize>, bias: i8) {
+        self.set_run_width(width);
+        // The world is as wide as the buffer, so the run is generated for it.
+        let width = self.display.buffer_w as usize;
         let state = RunState::with_wind_bias(seed, width, bias);
         self.play.angle_ticks = 900;
         self.play.power_ticks = 600;

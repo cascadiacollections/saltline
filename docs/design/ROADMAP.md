@@ -63,7 +63,8 @@ Done items stay in the list so the order is still readable.
 | 9 | **Drone Trial as a real mode** | L | Aimed, timed, and scored. Reachability of the spawn box is certified (round 10). Still not release-ready: no playtest on a phone, and no more art until that pass. |
 | 10 | **Trial hit and best** (round 9) | S | A hit says HIT +25. The result names NEW BEST or BEST n, kept on this device, off the artillery board. A reason to play the round again. |
 | 11 | **Trial reachability** (round 10) | S | Every height, speed, and wind the spawner can draw has a dialable shot that hits. A miss says SHORT, LONG, HIGH, or LOW. |
-| 12 | **Gust certificate** (this round) | S | Every band through the wind cap, under each daily gust, still has a shot. The gust stays applied after the gate. Nothing was unfair, so generation did not change. |
+| 12 | **Gust certificate** (round 11) | S | Every band through the wind cap, under each daily gust, still has a shot. The gust stays applied after the gate. Nothing was unfair, so generation did not change. |
+| 13 | **Play a replay's seed** (this round) | S | A watched run, or a friend's code, ends on PLAY THIS SEED: the same world, now yours to try. Watching becomes "can I beat that?" DESIGN §9.4 had it queued as not built. |
 
 Not in this list on purpose: ads, purchases, accounts, live ops, gore, and
 a second currency. Also not here: retuning the refund table. The batch
@@ -72,17 +73,16 @@ the table before changing it.
 
 ## This round
 
-**Gust certificate.** The daily gust is still added after a screen is
-accepted. Bands 0 through 21 (the wind curve, then the cap at 7) stay
-solvable under gusts −2, −1, +1, and +2, for the starting loadout and
-for one stack of Ballast, Featherweight, or Storm Front. Each standing
-target has a shot the solver's integrator actually lands. Generation
-is unchanged, so daily seeds, old logs, and share codes replay as they
-do today. `SIM_EPOCH` stays 6.
+**Play a replay's seed.** The end of a watched run offers PLAY THIS
+SEED: a new run on that seed at the width it was played at and under its
+gust, so the screens are the ones just watched. A pasted code offers it
+too. On a phone it sits under the result, apart from the bar; with keys
+it is N (RB on a controller). Over a saved run you press it twice, as on
+the title. Presentation only: the sim, `SIM_EPOCH` (6) and the digests are unchanged.
 
-The roadmap had no other small fun item this round could ship. The
-device pass is a phone playtest, and pulling the trial out of a
-finished build waits on that pass.
+The roadmap had no other small item this round could ship without a
+phone. The device pass below is still the next big step; it needs a
+phone.
 
 ## Production checklist
 

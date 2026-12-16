@@ -10,7 +10,7 @@ use crate::app::versus::Stage;
 use crate::app::watch::{
     CODE_COPIED, KEPT, KEPT_FOR_NOW, LIST_FULL, STARRED_FOR_NOW, STAR_OFF_FOR_NOW,
 };
-use crate::history::tests::{finished_match, finished_run};
+use crate::history::tests::{finished_gusted_run, finished_match, finished_run};
 use crate::history::{Ground, Kind, Record};
 use crate::input::{Event, Intents, Key, Wb};
 use crate::match_log::SavedMatch;
@@ -1435,4 +1435,346 @@ fn a_paused_watch_with_a_shell_in_the_air_is_still() {
     assert_eq!(g.play.anim.as_ref().unwrap().t, t);
     assert_eq!(g.status_time, 0.0);
     assert!(!g.busy(), "a paused watch still draws every frame");
+}
+
+// ------------------------------------------------------- play this seed
+
+/// A game whose list holds `run` alone (finished on `day`, the daily or
+/// not), watched from the list to its end.
+fn watched_to_the_end(run: &RunState, day: u64, daily: bool) -> Game {
+    let mut g = game();
+    g.history.file.push(Record::run(day, run, daily));
+    press(&mut g, Key::W);
+    assert_eq!(g.mode, Mode::Replays);
+    press(&mut g, Key::Enter);
+    assert!(g.watching());
+    to_the_end(&mut g);
+    g
+}
+
+fn run_file_writes(fx: &[Effect]) -> usize {
+    fx.iter()
+        .filter(|e| matches!(e, Effect::RunFile(RunFile::Write(_))))
+        .count()
+}
+
+/// The fresh world PLAY THIS SEED should start: `seed` at `width` under
+/// `bias`, nothing fired.
+fn fresh(seed: u64, width: usize, bias: i8) -> u64 {
+    state_hash(&RunState::with_wind_bias(seed, width, bias))
+}
+
+/// PLAY THIS SEED (N, pad RB) at a run replay's end ends the watch and
+/// starts a new run on the world just watched: its seed at its own width,
+/// letterboxed on a narrower device, kept on disk for CONTINUE from the
+/// first frame. Not before the end.
+#[test]
+fn play_this_seed_starts_a_new_run_on_the_world_just_watched() {
+    let run = finished_run(9, 400, 5);
+    let mut g = game();
+    assert_eq!(g.display.buffer_w, 320, "a device narrower than the run");
+    g.history.file.push(Record::run(TODAY - 1, &run, false));
+    press(&mut g, Key::W);
+    press(&mut g, Key::Enter);
+    let fx = press(&mut g, Key::N);
+    assert!(g.watching(), "not before the end");
+    assert!(!fx.iter().any(Effect::touches_disk), "{fx:?}");
+    to_the_end(&mut g);
+
+    let fx = press(&mut g, Key::N);
+    assert!(!g.watching());
+    assert_eq!(g.mode, Mode::Playing);
+    let now = g.play.run.as_ref().unwrap();
+    assert_eq!((now.run_seed, now.width, now.log.len()), (9, 400, 0));
+    assert_eq!(state_hash(now), fresh(9, 400, 0));
+    assert!(!g.play.daily);
+    assert_eq!(g.display.buffer_w, 400, "the run's width");
+    assert!(g.display.kept_width, "letterboxed, as CONTINUE is");
+    assert_eq!(run_file_writes(&fx), 1, "kept for CONTINUE: {fx:?}");
+    assert!(g.run_file.run_persist);
+    // A shot later it is an ordinary run: quit to the title keeps it.
+    g.tick(FRAME, &idle());
+    press(&mut g, Key::Escape);
+    press(&mut g, Key::R);
+    assert_eq!(g.mode, Mode::Title);
+    let kept = g.run_file.resumable.as_ref().unwrap();
+    assert_eq!((kept.seed, kept.width), (9, 400));
+}
+
+/// Over a run kept for CONTINUE the first press only asks (in the title's
+/// words) and writes nothing; the second replaces the kept run. Asking is
+/// forgotten by AGAIN and by leaving the watch.
+#[test]
+fn play_this_seed_over_a_kept_run_asks_first() {
+    let (mut g, _, _) = finished(9);
+    press(&mut g, Key::Enter);
+    assert_eq!(g.mode, Mode::Title);
+    g.start_run(5, false);
+    g.tick(FRAME, &idle());
+    g.play.angle_ticks = 1400;
+    g.play.power_ticks = 0;
+    press(&mut g, Key::Space);
+    until(&mut g, 10.0, |g| g.play.anim.is_none());
+    press(&mut g, Key::Escape);
+    press(&mut g, Key::R);
+    assert_eq!(g.run_file.resumable.as_ref().map(|r| r.seed), Some(5));
+    g.take_effects();
+
+    let watch = |g: &mut Game| {
+        press(g, Key::W);
+        assert_eq!(g.mode, Mode::Replays);
+        press(g, Key::Enter);
+        assert!(g.watching());
+        to_the_end(g);
+    };
+    watch(&mut g);
+    let fx = press(&mut g, Key::N);
+    assert!(g.watching(), "asks first");
+    assert!(g.watch.as_ref().unwrap().play_armed);
+    assert!(!fx.iter().any(Effect::touches_disk), "{fx:?}");
+    assert_eq!(g.run_file.resumable.as_ref().map(|r| r.seed), Some(5));
+    // AGAIN forgets it, and so does leaving.
+    press(&mut g, Key::Enter);
+    assert!(!g.watch.as_ref().unwrap().play_armed);
+    to_the_end(&mut g);
+    press(&mut g, Key::N);
+    assert!(g.watch.as_ref().unwrap().play_armed);
+    press(&mut g, Key::Escape);
+    assert_eq!(g.mode, Mode::Replays);
+    press(&mut g, Key::Escape);
+    assert_eq!(g.mode, Mode::Title);
+    assert_eq!(g.run_file.resumable.as_ref().map(|r| r.seed), Some(5));
+    watch(&mut g);
+    press(&mut g, Key::N);
+    assert!(g.watching(), "asks again after leaving");
+
+    let fx = press(&mut g, Key::N);
+    assert!(!g.watching());
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(g.play.run.as_ref().unwrap().run_seed, 9);
+    assert!(g.run_file.resumable.is_none(), "the kept run is replaced");
+    assert_eq!(run_file_writes(&fx), 1, "{fx:?}");
+}
+
+/// Today's daily played again is the daily; an older day's is played as a
+/// seed with that day's gust kept, so its screens are the ones watched
+/// (today's gust would be another world).
+#[test]
+fn play_this_seed_keeps_the_gust_and_names_only_todays_daily() {
+    use salt_line_sim::run::{daily_seed, daily_wind_bias};
+    let (seed, bias) = (daily_seed(TODAY), daily_wind_bias(TODAY));
+    let run = finished_gusted_run(seed, 320, 5, bias);
+    let mut g = watched_to_the_end(&run, TODAY, true);
+    press(&mut g, Key::N);
+    let now = g.play.run.as_ref().unwrap();
+    assert_eq!((now.run_seed, now.wind_bias), (seed, bias));
+    assert!(g.play.daily, "today's daily");
+
+    let old = (TODAY - 3..TODAY)
+        .find(|&d| daily_wind_bias(d) != bias)
+        .unwrap();
+    let (seed, bias) = (daily_seed(old), daily_wind_bias(old));
+    let run = finished_gusted_run(seed, 320, 5, bias);
+    let mut g = watched_to_the_end(&run, old, true);
+    press(&mut g, Key::N);
+    let now = g.play.run.as_ref().unwrap();
+    assert_eq!(state_hash(now), fresh(seed, 320, bias), "that day's gust");
+    assert!(!g.play.daily, "another day's daily is a seed now");
+    assert!(!g.display.kept_width);
+    // Its own result's SAME SEED AGAIN is that world again, gust and all.
+    g.play.run = Some(finished_gusted_run(seed, 320, 5, bias));
+    g.finish_run();
+    assert_eq!(g.mode, Mode::GameOver);
+    press(&mut g, Key::R);
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(
+        state_hash(g.play.run.as_ref().unwrap()),
+        fresh(seed, 320, bias)
+    );
+    assert!(!g.play.daily);
+}
+
+/// SAME SEED AGAIN on a run's own result plays its gust. Today's daily is
+/// still the daily; one finished after midnight is yesterday's world, no
+/// longer the daily, and keeps yesterday's gust (it took today's).
+#[test]
+fn same_seed_again_keeps_the_runs_gust() {
+    use salt_line_sim::run::{daily_seed, daily_wind_bias};
+    let mut g = game();
+    g.start_run(daily_seed(TODAY), true);
+    g.tick(FRAME, &idle());
+    let bias = daily_wind_bias(TODAY);
+    g.play.run = Some(finished_gusted_run(daily_seed(TODAY), 320, 5, bias));
+    g.finish_run();
+    press(&mut g, Key::R);
+    assert!(g.play.daily);
+    assert_eq!(g.play.run.as_ref().unwrap().wind_bias, bias);
+
+    let yesterday = (TODAY - 3..TODAY)
+        .rev()
+        .find(|&d| daily_wind_bias(d) != bias)
+        .unwrap();
+    let (seed, old) = (daily_seed(yesterday), daily_wind_bias(yesterday));
+    g.play.run = Some(finished_gusted_run(seed, 320, 5, old));
+    g.play.last_seed = seed;
+    g.play.daily = true;
+    g.finish_run();
+    assert_eq!(g.mode, Mode::GameOver);
+    press(&mut g, Key::R);
+    assert_eq!(
+        state_hash(g.play.run.as_ref().unwrap()),
+        fresh(seed, 320, old)
+    );
+    assert!(!g.play.daily, "not today's daily");
+}
+
+/// A cup is not recorded, and its result has no WATCH: W there does not
+/// play the last endless run instead.
+#[test]
+fn a_cups_result_watches_nothing() {
+    let (mut g, _, _) = finished(9);
+    assert!(g.history.last_run.is_some());
+    g.play.cup = true;
+    press(&mut g, Key::W);
+    assert!(!g.watching());
+    assert_eq!(g.mode, Mode::GameOver);
+}
+
+/// A friend's pasted code, not kept: PLAY THIS SEED starts its world (its
+/// width and gust) and the replay is still not added to the list.
+#[test]
+fn play_this_seed_on_a_pasted_code_keeps_nothing_of_the_replay() {
+    let run = finished_gusted_run(11, 400, 5, 1);
+    let code = Record::run(TODAY - 5, &run, false).to_code().unwrap();
+    let mut g = game();
+    press(&mut g, Key::W);
+    let mut fx = paste(&mut g, &code);
+    assert!(g.watching());
+    assert!(g.watch.as_ref().unwrap().pasted);
+    to_the_end(&mut g);
+    fx.extend(press(&mut g, Key::N));
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(state_hash(g.play.run.as_ref().unwrap()), fresh(11, 400, 1));
+    assert!(history_writes(&fx).is_empty(), "{fx:?}");
+    assert!(g.history.file.records.is_empty());
+}
+
+/// From WATCH on a run's own result: the new run starts fresh, and the run
+/// just finished is recorded once.
+#[test]
+fn play_this_seed_from_a_runs_result_starts_fresh() {
+    let (mut g, run, _) = finished(9);
+    assert_eq!(g.history.file.records.len(), 1);
+    press(&mut g, Key::W);
+    to_the_end(&mut g);
+    let fx = press(&mut g, Key::N);
+    assert_eq!(g.mode, Mode::Playing);
+    let now = g.play.run.as_ref().unwrap();
+    assert_eq!(state_hash(now), fresh(9, run.width, 0));
+    assert!(g.play.anim.is_none() && g.play.clear_hold == 0.0);
+    assert!(history_writes(&fx).is_empty(), "{fx:?}");
+    assert_eq!(g.history.file.records.len(), 1);
+}
+
+/// The controller's button for it is RB, and another control in between
+/// (STAR) means it asks again.
+#[test]
+fn rb_plays_the_seed_and_another_control_asks_again() {
+    let (mut g, _, _) = finished(9);
+    g.run_file.resumable = Some(crate::resume::Saved::of(&RunState::new(1, 320), false));
+    press(&mut g, Key::W);
+    to_the_end(&mut g);
+    let rb = |g: &mut Game| {
+        let held = Intents {
+            pads: vec![crate::input::Pad::RightShoulder],
+            pads_held: vec![crate::input::Pad::RightShoulder],
+            ..idle()
+        };
+        g.tick(FRAME, &held);
+        g.tick(FRAME, &idle());
+    };
+    rb(&mut g);
+    assert!(g.watch.as_ref().unwrap().play_armed);
+    press(&mut g, Key::S);
+    assert!(!g.watch.as_ref().unwrap().play_armed, "STAR forgets it");
+    rb(&mut g);
+    assert!(g.watching());
+    rb(&mut g);
+    assert!(!g.watching());
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(g.run_file.resumable.is_none());
+}
+
+/// A star set at the end is written as PLAY THIS SEED leaves the watch,
+/// as it is by EXIT.
+#[test]
+fn a_star_set_at_the_end_is_written_when_play_this_seed_leaves() {
+    let mut g = watched_to_the_end(&finished_run(9, 320, 5), TODAY, false);
+    press(&mut g, Key::S);
+    assert!(g.history.unsaved);
+    let fx = press(&mut g, Key::N);
+    assert_eq!(g.mode, Mode::Playing);
+    let writes = history_writes(&fx);
+    assert_eq!(writes.len(), 1, "{fx:?}");
+    assert_eq!(crate::history::History::parse(&writes[0]).stars(), 1);
+    assert!(!g.history.unsaved);
+}
+
+/// A match's end has no seed to play: N does nothing there.
+#[test]
+fn a_match_replay_has_no_seed_to_play() {
+    let (mut g, _, _) = on_won_plate();
+    press(&mut g, Key::W);
+    to_the_end(&mut g);
+    assert!(g.watched_seed().is_none());
+    let fx = press(&mut g, Key::N);
+    assert!(g.watching());
+    assert_eq!(g.mode, Mode::Versus);
+    assert!(!fx.iter().any(Effect::touches_disk), "{fx:?}");
+}
+
+/// On a phone, the button under the result: the tap that starts the run
+/// fires nothing in it.
+#[test]
+fn a_touchscreen_plays_the_seed_by_its_button_and_the_tap_fires_nothing() {
+    let mut g = Game::new(true, Save::default());
+    g.fit_display(WINDOW, (0, 0));
+    g.history
+        .file
+        .push(Record::run(TODAY, &finished_run(9, 320, 5), false));
+    touch_frame(&mut g, Vec::new());
+    tap(&mut g, Action::Watch);
+    tap(&mut g, Action::Wb(Wb::Row(0)));
+    assert!(g.watching());
+    to_the_end(&mut g);
+    // Played on by keys; the finger is back.
+    g.input.touch_active = true;
+    touch_frame(&mut g, Vec::new());
+    tap(&mut g, Action::Wb(Wb::Play));
+    assert!(!g.watching());
+    assert_eq!(g.mode, Mode::Playing);
+    let now = g.play.run.as_ref().unwrap();
+    assert_eq!((now.run_seed, now.log.len()), (9, 0));
+    assert!(g.play.anim.is_none());
+
+    // Over a kept run: the first tap asks, the second plays.
+    let mut g = Game::new(true, Save::default());
+    g.fit_display(WINDOW, (0, 0));
+    g.history
+        .file
+        .push(Record::run(TODAY, &finished_run(9, 320, 5), false));
+    g.run_file.resumable = Some(crate::resume::Saved::of(&RunState::new(1, 320), false));
+    touch_frame(&mut g, Vec::new());
+    tap(&mut g, Action::Watch);
+    tap(&mut g, Action::Wb(Wb::Row(0)));
+    to_the_end(&mut g);
+    g.input.touch_active = true;
+    touch_frame(&mut g, Vec::new());
+    tap(&mut g, Action::Wb(Wb::Play));
+    assert!(g.watching(), "asks first");
+    assert!(g.watch.as_ref().unwrap().play_armed);
+    tap(&mut g, Action::Wb(Wb::Play));
+    assert!(!g.watching());
+    assert_eq!(g.play.run.as_ref().unwrap().log.len(), 0);
+    assert!(g.run_file.resumable.is_none());
 }

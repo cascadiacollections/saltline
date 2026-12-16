@@ -2397,10 +2397,11 @@ pub(crate) fn editor_newer_draft_note() -> &'static str {
 pub use editor::{
     Page as EditorPage, Purpose as EditorPurpose, TestFire, Toast, VISIBLE_ROWS as EDITOR_ROWS,
 };
+pub use session::{DISCARD_AGAIN, DISCARD_AGAIN_TAP};
 pub use versus::{Call as VersusCall, Stage as VersusStage, DING_DELAY, VERSUS_HOLD};
 pub(crate) use versus::{VersusPlay, VersusState};
 pub use watch::SPEEDS as WATCH_SPEEDS;
-pub(crate) use watch::{HistoryState, Watch, KEPT_FOR_NOW};
+pub(crate) use watch::{HistoryState, Watch, KEPT_FOR_NOW, PLAY_SEED};
 
 #[cfg(test)]
 mod awake_tests;

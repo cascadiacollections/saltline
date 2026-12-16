@@ -12,7 +12,12 @@ const LOB: (i32, i32) = (1400, 330);
 /// at the first standing target for `good` shots (drafts take offer 0),
 /// then every shell thrown away.
 pub(crate) fn finished_run(seed: u64, width: usize, good: usize) -> RunState {
-    let mut run = RunState::new(seed, width);
+    finished_gusted_run(seed, width, good, 0)
+}
+
+/// [`finished_run`] under a daily gust of `bias`.
+pub(crate) fn finished_gusted_run(seed: u64, width: usize, good: usize, bias: i8) -> RunState {
+    let mut run = RunState::with_wind_bias(seed, width, bias);
     let mut fired = 0;
     while !run.is_over() {
         match run.phase {
