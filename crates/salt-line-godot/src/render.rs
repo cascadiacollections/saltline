@@ -593,7 +593,7 @@ impl Painter<'_> {
                 let confirm = self.g.input_label(Action::Confirm);
                 // With a saved run, confirm continues it and a new run is a
                 // separate action that asks twice (`confirm_discard`).
-                let again = "PRESS AGAIN - SAVED RUN IS LOST";
+                let again = crate::app::DISCARD_AGAIN;
                 if self.g.run_file.resumable.is_some() {
                     y = self.menu_row(
                         y,

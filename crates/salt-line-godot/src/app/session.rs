@@ -20,6 +20,12 @@
 
 use super::*;
 
+/// What a new-run action says between its two presses over a saved run
+/// (`confirm_discard`, and a replay's PLAY THIS SEED).
+pub const DISCARD_AGAIN: &str = "PRESS AGAIN - SAVED RUN IS LOST";
+/// [`DISCARD_AGAIN`] on a button that is tapped: PLAY THIS SEED's.
+pub const DISCARD_AGAIN_TAP: &str = "TAP AGAIN - SAVED RUN IS LOST";
+
 impl Game {
     /// Show `text` on the status line for `STATUS_TIME` seconds. Not in
     /// the attract demo, whose only words are its banner.

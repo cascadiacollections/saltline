@@ -12,6 +12,12 @@ second. See RELEASING.md for the release steps.
 
 ### Added
 
+- At the end of a run's replay, PLAY THIS SEED lets you play that same
+  world yourself, with the same wind. It works for a friend's code too.
+  On a phone, tap the button under the result. With keys, press N (RB on
+  a controller). If you have a run saved for CONTINUE, press it twice: the
+  saved run is lost. Match replays do not have it.
+
 - A four-screen cup. It ends on a grade (ACE, NICE, OK, or CLEAR) instead
   of opening the draft, then offers the same four screens or a new seed.
   It is not saved on the endless board and does not replace CONTINUE.
@@ -33,6 +39,12 @@ second. See RELEASING.md for the release steps.
   screen number.
 
 ### Fixed
+
+- SAME SEED AGAIN after a daily finished past midnight used today's gust
+  on yesterday's seed, which is a different world. It now keeps the
+  run's own gust, and that run is no longer called the daily.
+- After a cup, W still watched a replay: the last endless run, not the
+  cup. A cup's result has no WATCH, and W there now does nothing.
 
 - A touch that went down again without an up (the lift was lost) kept the
   drag that finger already owned. Lifting afterward fired that old pull, and

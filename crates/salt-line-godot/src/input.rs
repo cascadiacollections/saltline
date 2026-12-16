@@ -341,6 +341,8 @@ pub enum Wb {
     Copy,
     /// KEEP over a pasted replay: add it to the list.
     Keep,
+    /// PLAY THIS SEED at a run's end: a new run on the world just watched.
+    Play,
 }
 
 /// The map editor's buttons, and the pre-match screen's GROUND row and

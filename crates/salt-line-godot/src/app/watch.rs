@@ -12,7 +12,13 @@
 //!        watch: the shots again, 1× 2× 4×, pause, next shot, next round
 //!                                                                   │
 //!            EXIT (Back, Esc, B, the back gesture) ──► where it started
+//!            PLAY THIS SEED (a run's end, New Run) ──► a new run on its world
 //! ```
+//!
+//! PLAY THIS SEED leaves as EXIT does, then starts the watched run's seed
+//! at its width and gust ([`Game::start_world`]). It replaces a run kept
+//! for CONTINUE, so over one it asks first (`Watch::play_armed`). New Run
+//! (`N`, pad RB) is its key, not Replay (`R`, pad Y): pad Y is STAR here.
 //!
 //! # Recorded where the kept file is cleared
 //!
@@ -146,15 +152,19 @@ pub const LIST_ROWS_KEYS: usize = 10;
 
 /// What a watch frame shows that input or a step can change, for
 /// `FrameState`: paused, the speed, ended, the next entry; whether it is
-/// starred, and a star refused.
+/// starred, and a star refused; kept, the bar's notice, and PLAY THIS SEED
+/// asking again.
 pub(crate) type Fingerprint = (
     (bool, usize, bool, usize),
     (bool, Option<crate::history::StarError>),
-    (bool, Option<&'static str>),
+    (bool, Option<&'static str>, bool),
 );
 
 /// What a copied code's note says. Words a child can read out.
 pub const CODE_COPIED: &str = "CODE COPIED - SEND IT TO A FRIEND";
+/// The button and the key hint at a run replay's end: a new run on the
+/// world just watched.
+pub const PLAY_SEED: &str = "PLAY THIS SEED";
 /// What KEEP says once a pasted replay is in the list.
 pub const KEPT: &str = "KEPT - IT IS IN YOUR REPLAYS";
 /// KEEP when the list is full of starred replays and the one kept is
@@ -239,6 +249,10 @@ pub(crate) struct Watch {
     pub(crate) kept: bool,
     /// What COPY CODE or KEEP last said, on a plate over the bar.
     pub(crate) notice: Option<&'static str>,
+    /// PLAY THIS SEED was pressed once over a run kept for CONTINUE: the
+    /// next press replaces that run ([`Game::play_watched_seed`]). AGAIN,
+    /// STAR, COPY CODE, KEEP and leaving forget it.
+    pub(crate) play_armed: bool,
     /// Index into [`SPEEDS`].
     pub(crate) speed: usize,
     pub(crate) paused: bool,
@@ -529,6 +543,10 @@ impl Game {
     /// COPY CODE at a replay's end. Said on the bar, where a status note is
     /// not shown.
     fn copy_watched(&mut self) {
+        // Another control: PLAY THIS SEED asks again, as the title's rows do.
+        if let Some(w) = self.watch.as_mut() {
+            w.play_armed = false;
+        }
         let Some(record) = self.watch.as_ref().map(|w| w.record.clone()) else {
             return;
         };
@@ -594,6 +612,10 @@ impl Game {
     /// game just finished is, and written once the watch is over (nothing
     /// is written while one plays).
     fn keep_watched(&mut self) {
+        // Another control: PLAY THIS SEED asks again, as the title's rows do.
+        if let Some(w) = self.watch.as_mut() {
+            w.play_armed = false;
+        }
         let Some(record) = self
             .watch
             .as_ref()
@@ -636,6 +658,10 @@ impl Game {
     /// STAR at a replay's end: set in memory now, written once the watch is
     /// over (nothing is written while one plays).
     fn star_watched(&mut self) {
+        // Another control: PLAY THIS SEED asks again, as the title's rows do.
+        if let Some(w) = self.watch.as_mut() {
+            w.play_armed = false;
+        }
         let Some(w) = self.watch.as_ref() else {
             return;
         };
@@ -745,6 +771,7 @@ impl Game {
             pasted: false,
             kept: false,
             notice: None,
+            play_armed: false,
             speed: 0,
             paused: false,
             ended: false,
@@ -775,6 +802,7 @@ impl Game {
         w.pending = None;
         w.star_refused = None;
         w.notice = None;
+        w.play_armed = false;
         let show = w.show.clone();
         self.input.touch.cancel_drag();
         self.input.drag_from = None;
@@ -852,6 +880,41 @@ impl Game {
         self.flush_history();
     }
 
+    /// What PLAY THIS SEED starts at a run's end: the watched run's seed,
+    /// width and gust, and whether that world is today's daily (the daily's
+    /// seed with today's gust; an older day's is played as a seed, its gust
+    /// kept so the screens are the ones just watched). `None` before the
+    /// end, and for a match.
+    pub(crate) fn watched_seed(&self) -> Option<(u64, usize, i8, bool)> {
+        let w = self.watch.as_ref().filter(|w| w.ended)?;
+        let Watchable::Run(replay, ..) = &w.show else {
+            return None;
+        };
+        let (seed, bias) = (replay.run_seed, replay.wind_bias);
+        let daily = seed == salt_line_sim::run::daily_seed(self.today)
+            && bias == salt_line_sim::run::daily_wind_bias(self.today);
+        Some((seed, replay.width, bias, daily))
+    }
+
+    /// PLAY THIS SEED: the watch ends, as EXIT ends it (a star or a kept
+    /// replay is written), and a new run starts on the world just watched
+    /// ([`Game::start_world`]). It replaces a run kept for CONTINUE, so
+    /// over one the first press only asks, as the title's new-run rows do.
+    fn play_watched_seed(&mut self) {
+        let Some((seed, width, bias, daily)) = self.watched_seed() else {
+            return;
+        };
+        self.play(Sound::Ui);
+        if self.run_file.resumable.is_some() {
+            if let Some(w) = self.watch.as_mut().filter(|w| !w.play_armed) {
+                w.play_armed = true;
+                return;
+            }
+        }
+        self.stop_watch();
+        self.start_world(seed, daily, Some(width), bias);
+    }
+
     /// What the game did is not what the log says: stop, and say so. Never
     /// expected once `Record::check` has passed; kept so a determinism bug
     /// shows as a note rather than as a different game.
@@ -864,9 +927,10 @@ impl Game {
     /// controller as the bar's hint names them): Back leaves; Confirm or
     /// Fire pauses and plays (AGAIN once it has ended); Up steps the speed;
     /// Right skips to the next shot and Down to the next round; at the end,
-    /// Star stars it (STAR on the bar) and Copy copies its code (COPY CODE);
-    /// over a pasted replay, `K` keeps it (KEEP). Mute and F1 are asked first, as in
-    /// every mode (`handle_global_input`).
+    /// Star stars it (STAR on the bar), Copy copies its code (COPY CODE)
+    /// and, at a run's end, New Run plays its seed (PLAY THIS SEED, under
+    /// the result); over a pasted replay, `K` keeps it (KEEP). Mute and F1
+    /// are asked first, as in every mode (`handle_global_input`).
     pub(super) fn handle_watch_input(&mut self) {
         self.handle_global_input();
         let tapped = |g: &Game, b: Wb| g.input.touch.pressed(Action::Wb(b));
@@ -876,6 +940,12 @@ impl Game {
             return;
         }
         let ended = self.watch.as_ref().is_some_and(|w| w.ended);
+        if self.watched_seed().is_some()
+            && (tapped(self, Wb::Play) || self.action_pressed(Action::NewRun))
+        {
+            self.play_watched_seed();
+            return;
+        }
         // A pasted replay has one "keep" at a time: KEEP, then STAR.
         let starrable = self.watch.as_ref().is_some_and(|w| !w.pasted || w.kept);
         if ended && starrable && (tapped(self, Wb::Star) || self.action_pressed(Action::Star)) {
@@ -1224,14 +1294,14 @@ impl Game {
     }
 
     /// What a watch frame shows that input or a step can change, for
-    /// `FrameState`: paused, the speed, ended, the entry reached, and its
-    /// star.
+    /// `FrameState`: paused, the speed, ended, the entry reached, its
+    /// star, and what the end offers.
     pub(super) fn watch_fingerprint(&self) -> Option<Fingerprint> {
         self.watch.as_ref().map(|w| {
             (
                 (w.paused, w.speed, w.ended, w.cursor),
                 (self.history.file.is_starred(&w.record), w.star_refused),
-                (self.watched_kept(), w.notice),
+                (self.watched_kept(), w.notice, w.play_armed),
             )
         })
     }

@@ -435,10 +435,19 @@ impl Game {
                         self.start_challenge(if failed { index } else { 0 });
                     }
                 } else if self.action_pressed(Action::Replay) {
+                    // The run's own gust: a run started from a replay of
+                    // an older daily keeps that day's (`play_watched_seed`),
+                    // and a daily finished after midnight is yesterday's
+                    // world, no longer the daily. The width is the
+                    // window's as it is now.
                     let seed = self.play.last_seed;
-                    let daily = self.play.daily;
-                    self.start_run(seed, daily);
-                } else if !challenge && self.action_pressed(Action::Watch) {
+                    let bias = self.play.run.as_ref().map_or(0, |r| r.wind_bias);
+                    let daily =
+                        self.play.daily && seed == salt_line_sim::run::daily_seed(self.today);
+                    self.start_world(seed, daily, None, bias);
+                } else if !challenge && !self.play.cup && self.action_pressed(Action::Watch) {
+                    // Not after a cup: it is not recorded, and WATCH would
+                    // play the last endless run instead.
                     // WATCH the run just ended, then back to this screen.
                     self.watch_last_run();
                 }

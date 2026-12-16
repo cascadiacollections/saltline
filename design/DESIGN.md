@@ -1013,8 +1013,26 @@ This follows the touch menus and §11.4's "reading it at a glance".
   plays (a 4× flight at 30 fps stutters), `frame::IDLE_FPS` while paused or
   at its end. A watch is shown, not played: it never asks for desktop
   GameMode (`Game::active_play`).
-- **Not built:** PLAY AGAIN (a new run on the same seed and width). COPY is
-  a share code (§9.7).
+- **PLAY THIS SEED** (built, December 2026) at a run replay's end: a new
+  run on the world just watched, its seed at its own width (letterboxed
+  when the device's width differs, as CONTINUE is) and under its own gust.
+  On a touchscreen a button under the result plate, apart from the bar, so
+  a run of taps on NEXT SCREEN as the replay ends lands on the bar and
+  never starts a run; with keys or a controller New Run (`N`, pad RB),
+  named on the result plate. Not Replay (`R`, pad Y): pad Y is STAR here.
+  Over a run kept for CONTINUE the first press only asks, `TAP AGAIN -
+  SAVED RUN IS LOST` (`PRESS AGAIN` with keys, the title's words); AGAIN,
+  STAR, COPY CODE, KEEP or leaving forgets it. It ends the watch as EXIT
+  does (a star set at the end, or a pasted replay kept, is written then)
+  and the run is kept on disk from its first frame like any other. Today's
+  daily played again is the daily; another day's is played as a seed with
+  that day's gust, so the screens are the ones watched. A match's end has
+  none: a match is played again with REMATCH on its own plate. SAME SEED
+  AGAIN on a run's own result keeps the run's gust too (a daily finished
+  after midnight is yesterday's world, no longer the daily), but fills the
+  window as it is now. A seed alone (COPY SEED, a list row, the board)
+  does not carry a gust, and nor does a cup of the seed; the share code
+  does. COPY is a share code (§9.7).
 
 ### 9.5 Testing (built)
 
@@ -1199,7 +1217,9 @@ spaces, hyphens and, here, line breaks) and checksum as a map's `SL…`
   replay just kept (every other one starred, the file past its limit,
   possible only for a hand-made file), it says `LIST IS FULL - TAKE A STAR
   OFF`; `TOO LONG TO KEEP` is only for a line too long to read back.
-- **Not built:** PLAY AGAIN on a code's seed; a QR code.
+- **PLAY THIS SEED** at a pasted run's end, as at any run's end (§9.4),
+  whether the code was kept or not.
+- **Not built:** a QR code.
 
 ### 9.8 Later stages (proposed)
 

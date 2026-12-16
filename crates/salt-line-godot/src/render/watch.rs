@@ -48,6 +48,11 @@
 //! touchscreen it is a row of buttons as tall as the aim buttons (18
 //! rows); with keys or a controller a plate saying what each key does. A
 //! replay draws no aim controls of its own, and no prompts.
+//!
+//! At a run's end the result is a plate up top (OUT OF SHELLS, the screens
+//! cleared) and, under it, PLAY THIS SEED: a button on a touchscreen, apart
+//! from the bar so taps meant for NEXT SCREEN cannot reach it; with keys a
+//! line of the plate naming New Run.
 
 use super::*;
 use crate::app::KEPT_FOR_NOW;
@@ -311,7 +316,8 @@ impl Painter<'_> {
         let (paused, ended, rate, duel) = (w.paused, w.ended, w.rate(), w.duel());
         let starred = self.g.history.file.is_starred(&w.record);
         let refused = w.star_refused;
-        let (pasted, notice) = (w.pasted, w.notice);
+        let (pasted, notice, play_armed) = (w.pasted, w.notice, w.play_armed);
+        let play_seed = self.g.watched_seed().is_some();
         let kept = self.g.watched_kept();
         let read_only = self.g.history.file.read_only();
         let pal = self.pal;
@@ -331,17 +337,55 @@ impl Painter<'_> {
                 } else {
                     "OUT OF SHELLS"
                 };
-                let lines = [how.to_string(), format!("{screens} SCREENS CLEARED")];
+                let mut lines = vec![
+                    (how.to_string(), pal.get(slot::ALERT)),
+                    (format!("{screens} SCREENS CLEARED"), fg),
+                ];
+                // PLAY THIS SEED: on a touchscreen a button under this
+                // plate, apart from the bar, where a run of taps on NEXT
+                // SCREEN as the replay ends cannot reach it; with keys a
+                // line of the plate. Over a run kept for CONTINUE the first
+                // press asks again: TAP AGAIN on a touchscreen, the title's
+                // PRESS AGAIN with keys.
+                let touch = self.g.input.touch_active;
+                let play_text = match (play_armed, touch) {
+                    (false, _) => crate::app::PLAY_SEED,
+                    (true, true) => crate::app::DISCARD_AGAIN_TAP,
+                    (true, false) => crate::app::DISCARD_AGAIN,
+                };
+                if play_seed && !touch {
+                    let key = self.g.input_label(Action::NewRun);
+                    let c = if play_armed {
+                        pal.get(slot::ALERT)
+                    } else {
+                        dim
+                    };
+                    lines.push((format!("{key}  {play_text}"), c));
+                }
                 let pw = lines
                     .iter()
-                    .map(|l| crate::font::small_width(l) as i32)
+                    .map(|(l, _)| crate::font::small_width(l) as i32)
                     .max()
                     .unwrap_or(0)
                     + 16;
+                let ph = 9 * lines.len() as i32 + 7;
                 let (px, py) = ((cw - pw) / 2, 40);
-                self.canvas.plate(px, py, pw, 25, pal);
-                self.centred(py + 6, &lines[0], pal.get(slot::ALERT));
-                self.centred(py + 15, &lines[1], fg);
+                self.canvas.plate(px, py, pw, ph, pal);
+                for (i, (text, c)) in lines.iter().enumerate() {
+                    self.centred(py + 6 + 9 * i as i32, text, *c);
+                }
+                if play_seed && touch {
+                    let bw = crate::font::small_width(play_text) as i32 + 12;
+                    let (bx, by) = ((cw - bw) / 2, py + ph + 6);
+                    let action = Action::Wb(Wb::Play);
+                    if play_armed {
+                        self.draw_touch_button(bx, by, bw, BAR_H, "", action);
+                        let ty = by + (BAR_H - crate::font::SMALL_H as i32) / 2;
+                        self.centred(ty, play_text, pal.get(slot::ALERT));
+                    } else {
+                        self.draw_touch_button(bx, by, bw, BAR_H, play_text, action);
+                    }
+                }
             }
         }
         let next_round = if duel { "NEXT ROUND" } else { "NEXT SCREEN" };
@@ -757,6 +801,73 @@ mod tests {
         panic!("never ended");
     }
 
+    /// PLAY THIS SEED at a run replay's end: on a phone a button under the
+    /// result plate, well apart from the bar (a run of taps on NEXT SCREEN
+    /// as the replay ends lands on the bar, never on it) and from EXIT, at
+    /// every width and cutout pad; over a run kept for CONTINUE it asks
+    /// again (TAP AGAIN on a phone). A match's end has no seed to play.
+    #[test]
+    fn the_end_of_a_run_replay_offers_its_seed_apart_from_the_bar() {
+        for window in [(1280, 720), (1600, 720), (2400, 1080)] {
+            for pad in [0, 10, 24] {
+                let mut g = game(true);
+                g.fit_display(window, (0, 0));
+                g.display.corner_pad = (pad, 6);
+                g.open_replays();
+                press(&mut g, Key::Down);
+                press(&mut g, Key::Enter);
+                assert_eq!(g.mode, Mode::Playing);
+                to_the_end(&mut g);
+                g.input.touch_active = true;
+                let (_, buttons) = draw(&g);
+                laid_out(&g, &buttons);
+                let at = |a: Wb| {
+                    buttons
+                        .iter()
+                        .find(|b| b.action == Action::Wb(a))
+                        .unwrap()
+                        .rect
+                };
+                let (play, exit, again) = (at(Wb::Play), at(Wb::Exit), at(Wb::Pause));
+                assert!(play.y >= 40 + 25, "under the result plate: {play:?}");
+                assert!(play.y - (exit.y + exit.h) >= 30, "{exit:?} {play:?}");
+                assert!(again.y - (play.y + play.h) >= 40, "{play:?} {again:?}");
+            }
+        }
+
+        let mut g = game(true);
+        g.display.corner_pad = (10, 6);
+        g.open_replays();
+        press(&mut g, Key::Down);
+        press(&mut g, Key::Enter);
+        to_the_end(&mut g);
+        g.run_file.resumable = Some(crate::resume::Saved::of(
+            &salt_line_sim::run::RunState::new(1, 320),
+            false,
+        ));
+        press(&mut g, Key::N);
+        assert!(g.watch.as_ref().is_some_and(|w| w.play_armed));
+        g.input.touch_active = true;
+        let (armed, buttons) = draw(&g);
+        laid_out(&g, &buttons);
+        insta::assert_snapshot!(
+            "watch_end_play_armed_phone",
+            armed.palette_text(&Palette::default())
+        );
+
+        // A match: no PLAY THIS SEED, and no seed for its key to play.
+        let mut g = game(true);
+        g.open_replays();
+        press(&mut g, Key::Enter);
+        assert_eq!(g.mode, Mode::Versus);
+        to_the_end(&mut g);
+        g.input.touch_active = true;
+        let (_, buttons) = draw(&g);
+        assert!(!buttons.iter().any(|b| b.action == Action::Wb(Wb::Play)));
+        g.input.touch_active = false;
+        assert!(g.watched_seed().is_none());
+    }
+
     /// STAR at a replay's end: a phone's bar gains it after AGAIN and the
     /// speed (STARRED, lit, once set; a plate over the bar when five are
     /// starred already), and the keys' plate names the key.
@@ -774,7 +885,7 @@ mod tests {
         laid_out(&g, &buttons);
         assert_eq!(
             buttons.iter().map(|b| b.action).collect::<Vec<_>>(),
-            [Wb::Exit, Wb::Pause, Wb::Speed, Wb::Star, Wb::Copy].map(Action::Wb)
+            [Wb::Play, Wb::Exit, Wb::Pause, Wb::Speed, Wb::Star, Wb::Copy].map(Action::Wb)
         );
         press(&mut g, Key::S);
         g.input.touch_active = true;
@@ -839,7 +950,16 @@ mod tests {
         laid_out(&g, &buttons);
         assert_eq!(
             buttons.iter().map(|b| b.action).collect::<Vec<_>>(),
-            [Wb::Exit, Wb::Pause, Wb::Speed, Wb::Star, Wb::Copy, Wb::Keep].map(Action::Wb)
+            [
+                Wb::Play,
+                Wb::Exit,
+                Wb::Pause,
+                Wb::Speed,
+                Wb::Star,
+                Wb::Copy,
+                Wb::Keep
+            ]
+            .map(Action::Wb)
         );
 
         // Not kept: no STAR at its end, only KEEP (one "keep" at a time).
@@ -853,7 +973,7 @@ mod tests {
         laid_out(&g, &buttons);
         assert_eq!(
             buttons.iter().map(|b| b.action).collect::<Vec<_>>(),
-            [Wb::Exit, Wb::Pause, Wb::Speed, Wb::Copy, Wb::Keep].map(Action::Wb)
+            [Wb::Play, Wb::Exit, Wb::Pause, Wb::Speed, Wb::Copy, Wb::Keep].map(Action::Wb)
         );
 
         let mut g = Game::new(false, Save::default());
