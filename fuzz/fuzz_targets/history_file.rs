@@ -13,11 +13,15 @@
 //! - **A star is not the record's**: each record's own line reads back to
 //!   the same record unstarred (the star is a line of its own, never part
 //!   of the game a share code carries), and the header says a format a
-//!   build before stars leaves alone whenever anything is starred.
+//!   build before stars leaves alone whenever anything is starred. A file
+//!   with a daily gust in it says one too (`FORMAT_WIND`, #264); only a
+//!   file with neither keeps format 1's header.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use salt_line_godot::history::{sound, History, Record, FORMAT_PLAIN, MAX_RECORDS, MAX_STARS};
+use salt_line_godot::history::{
+    sound, History, Kind, Record, FORMAT_PLAIN, MAX_RECORDS, MAX_STARS,
+};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
@@ -31,7 +35,11 @@ fuzz_target!(|data: &[u8]| {
     let again = History::parse(&text);
     assert_eq!(again.records, history.records);
     let plain = text.starts_with(&format!("history {FORMAT_PLAIN}\n"));
-    assert_eq!(plain, history.stars() == 0);
+    let gusted = history
+        .records
+        .iter()
+        .any(|r| matches!(&r.kind, Kind::Run(run) if run.wind_bias != 0));
+    assert_eq!(plain, history.stars() == 0 && !gusted);
     assert_eq!((again.damaged, again.newer), (0, 0));
     for record in &history.records {
         let line = record.to_line();
