@@ -443,6 +443,8 @@ impl Game {
         self.run_file.resumed = true;
         self.play.challenge = None;
         self.play.custom_challenge = None;
+        // A cup is never the saved run: one played since leaves the flag up.
+        self.play.cup = false;
         self.play.hint_arc.clear();
         self.play.run = Some(run);
         self.mode = Mode::Playing;

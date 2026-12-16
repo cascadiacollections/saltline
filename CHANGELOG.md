@@ -76,6 +76,10 @@ second. See RELEASING.md for the release steps.
   closed, and that error was ignored. The short temporary file was still
   moved over the save. A write that fails, or that is shorter than the
   text, is now deleted and the old save is left as it was.
+- CONTINUE after a four-screen cup carried the cup on. The saved endless
+  run ended on a cup grade at four screens cleared (or at its next clear,
+  if it was already past four) and was never put on the board. A challenge course or a custom challenge started
+  after a cup was graded as a cup too. Each is now its own game again.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.
