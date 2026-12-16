@@ -717,8 +717,8 @@ fn the_ground_redrawn_about_a_landing_is_the_ground_drawn_whole() {
                 (12, 2.0, -45.0),
             ];
             for (step, &(at, depth, gun_shift)) in steps.iter().enumerate() {
-                for c in at.saturating_sub(3)..(at + 4).min(len) {
-                    screen.field.scar[c] += depth;
+                for s in &mut screen.field.scar[at.saturating_sub(3)..(at + 4).min(len)] {
+                    *s += depth;
                 }
                 guns[0] += gun_shift;
                 let before = kept.ground.version;
@@ -846,8 +846,8 @@ fn a_landing_marks_only_its_ground_chunks() {
         "a whole layer marks every chunk"
     );
     // A crater at world column 200: layer column 201, chunk 6 of 32.
-    for x in 198..203 {
-        screen.field.scar[x] += 4.0;
+    for s in &mut screen.field.scar[198..203] {
+        *s += 4.0;
     }
     draw(&mut b, &screen);
     let now = b.ground().1;

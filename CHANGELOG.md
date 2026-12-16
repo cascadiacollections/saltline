@@ -76,6 +76,9 @@ second. See RELEASING.md for the release steps.
   closed, and that error was ignored. The short temporary file was still
   moved over the save. A write that fails, or that is shorter than the
   text, is now deleted and the old save is left as it was.
+- A crash report from a daily run left out the day's gust, so its seed
+  and shot log replayed a calmer run that missed from the first shot. The
+  report now has a `wind:` line when the run had a gust.
 - CONTINUE after a four-screen cup carried the cup on. The saved endless
   run ended on a cup grade at four screens cleared (or at its next clear,
   if it was already past four) and was never put on the board. A challenge course or a custom challenge started

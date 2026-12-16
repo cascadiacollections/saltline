@@ -854,9 +854,9 @@ mod tests {
     #[test]
     fn a_problem_on_the_editing_screen_is_pinned() {
         let mut pit = crate::editor::Draft::blank().layout;
-        for c in 288 - 19..288 + 20 {
+        for (c, h) in (288 - 19..).zip(&mut pit.heights[288 - 19..288 + 20]) {
             let floor = (276..303).contains(&c);
-            pit.heights[c] = salt_line_sim::layout::height_steps(if floor { 40.0 } else { 108.0 });
+            *h = salt_line_sim::layout::height_steps(if floor { 40.0 } else { 108.0 });
         }
         let mut g = editing(false, pit);
         g.editor.ed.as_mut().unwrap().cursor = 160;
@@ -894,9 +894,9 @@ mod tests {
         let mut g = game(true);
         let good = crate::custom::fork_duel(4, 0);
         let mut bad = good.clone();
-        for c in 288 - 19..288 + 20 {
+        for (c, h) in (288 - 19..).zip(&mut bad.heights[288 - 19..288 + 20]) {
             let floor = (276..303).contains(&c);
-            bad.heights[c] = salt_line_sim::layout::height_steps(if floor { 40.0 } else { 108.0 });
+            *h = salt_line_sim::layout::height_steps(if floor { 40.0 } else { 108.0 });
         }
         let text_file = format!(
             "layouts 1\nlayout 1 {}\nlayout 2 {}\nlayout 3 SLZZZZZZZZ\n",
