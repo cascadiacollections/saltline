@@ -79,6 +79,11 @@ second. See RELEASING.md for the release steps.
 - A crash report from a daily run left out the day's gust, so its seed
   and shot log replayed a calmer run that missed from the first shot. The
   report now has a `wind:` line when the run had a gust.
+- CONTINUE after a four-screen cup carried the cup on. The saved endless
+  run ended on a cup grade at four screens cleared (or at its next clear,
+  if it was already past four) and was never put on the board. A challenge
+  course or a custom challenge started after a cup was graded as a cup
+  too. Each is now its own game again.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.

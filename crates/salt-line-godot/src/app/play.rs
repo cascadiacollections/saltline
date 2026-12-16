@@ -108,6 +108,7 @@ impl Game {
         let run = RunState::from_challenge(&challenge, &layout);
         self.play.challenge = Some(index);
         self.play.custom_challenge = None;
+        self.play.cup = false;
         self.play.hint_arc = salt_line_sim::challenge::hint_path(challenge);
         self.play.angle_ticks = 900;
         self.play.power_ticks = 600;
@@ -151,6 +152,7 @@ impl Game {
         self.set_run_width(Some(layout.width()));
         self.play.challenge = None;
         self.play.custom_challenge = Some(layout.clone());
+        self.play.cup = false;
         self.play.hint_arc = crate::custom::challenge_hint_path(&layout);
         self.play.angle_ticks = 900;
         self.play.power_ticks = 600;

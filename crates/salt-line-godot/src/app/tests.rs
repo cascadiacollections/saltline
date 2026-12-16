@@ -1168,6 +1168,50 @@ fn a_cup_ends_after_four_screens_and_leaves_the_board_and_the_saved_run() {
     assert_eq!(g.play.last_seed, seed);
 }
 
+/// A cup leaves CONTINUE alone, and CONTINUE afterwards is the endless run
+/// again: not cut off as a cup at its next clear and not kept off the
+/// board. A course started after a cup is a course too.
+#[test]
+fn a_run_or_course_started_after_a_cup_is_not_a_cup() {
+    let mut g = game();
+    g.run_file.resumable = Some(crate::resume::Saved::of(
+        &salt_line_sim::run::RunState::new(7, 320),
+        false,
+    ));
+    g.start_cup(0xC0FFEE);
+    g.play.run.as_mut().unwrap().shells = 1;
+    g.play.angle_ticks = 20;
+    g.play.power_ticks = 40;
+    tick(&mut g, keys(&[Key::Space]));
+    run_until(&mut g, 8000, |g| g.mode == Mode::GameOver);
+    assert!(g.play.cup);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert_eq!(g.mode, Mode::Title);
+
+    g.continue_run();
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(g.play.last_seed, 7);
+    assert!(!g.play.cup, "CONTINUE is the endless run");
+    g.play.run.as_mut().unwrap().shells = 0;
+    g.finish_run();
+    assert!(
+        g.play.endless_result.is_some(),
+        "scored as an endless run, not graded as a cup"
+    );
+    assert!(g.save.cup_best(7).is_none());
+
+    g.start_cup(0xC0FFEE);
+    g.finish_run();
+    g.start_challenge(0);
+    assert!(!g.play.cup, "a course is not a cup");
+    g.start_cup(0xC0FFEE);
+    g.finish_run();
+    let layout = salt_line_sim::challenge::layout(salt_line_sim::challenge::get(0).unwrap());
+    g.start_custom_challenge(layout);
+    assert!(g.play.custom_challenge.is_some());
+    assert!(!g.play.cup, "a custom challenge is not a cup");
+}
+
 #[test]
 fn a_cup_that_runs_out_of_shells_is_not_an_ace() {
     let mut g = game();
