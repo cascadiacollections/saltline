@@ -81,6 +81,9 @@ pub struct Context {
 pub struct RunContext {
     pub seed: u64,
     pub width: usize,
+    /// The daily gust (`RunState::wind_bias`). The seed and the log replay
+    /// another run without it.
+    pub wind_bias: i8,
     pub screen_index: u32,
     /// The aim on the dial. A panic inside `fire` happens before the shot is
     /// in anything the node has seen, so this is how the fatal shot is known.
@@ -126,6 +129,7 @@ pub fn note(mode: &'static str, run: Option<&RunState>, aim: (i32, i32), resumed
     let have = rc.log.len();
     let same_run = rc.seed == run.run_seed
         && rc.width == run.width
+        && rc.wind_bias == run.wind_bias
         && have <= run.log.len()
         && rc.log.last() == have.checked_sub(1).and_then(|i| run.log.get(i));
     if !same_run {
@@ -133,6 +137,7 @@ pub fn note(mode: &'static str, run: Option<&RunState>, aim: (i32, i32), resumed
     }
     rc.seed = run.run_seed;
     rc.width = run.width;
+    rc.wind_bias = run.wind_bias;
     rc.screen_index = run.screen_index;
     rc.resumed = resumed;
     (rc.angle_ticks, rc.power_ticks) = aim;
@@ -182,6 +187,10 @@ pub fn format_report(r: &Report) -> String {
     };
     let _ = writeln!(s, "seed: {}", format_seed(run.seed));
     let _ = writeln!(s, "width: {}", run.width);
+    // Only a daily has one, and a replay without it diverges at once.
+    if run.wind_bias != 0 {
+        let _ = writeln!(s, "wind: {:+}", run.wind_bias);
+    }
     // As the player counts it, then as `--salt-screen` and the log take it.
     let _ = writeln!(
         s,
@@ -376,6 +385,7 @@ mod tests {
             run: Some(RunContext {
                 seed: 20260907,
                 width: 480,
+                wind_bias: 0,
                 screen_index: 3,
                 angle_ticks: 875,
                 power_ticks: 640,
@@ -421,8 +431,45 @@ mod tests {
         assert!(got.log.is_empty());
         assert!(got.resumed);
 
+        // The daily gust is kept with the seed.
+        let gust = RunState::with_wind_bias(8, 320, 2);
+        note("Playing", Some(&gust), (900, 600), false);
+        assert_eq!(CONTEXT.lock().unwrap().run.as_ref().unwrap().wind_bias, 2);
+
         note("Title", None, (0, 0), false);
         assert_eq!(CONTEXT.lock().unwrap().run, None);
+    }
+
+    /// A daily run's gust is part of what rebuilds it: the seed and the log
+    /// alone replay a calmer run that diverges at the first shot.
+    #[test]
+    fn a_daily_gust_is_in_the_report() {
+        let mut run = RunState::with_wind_bias(20260907, 320, -2);
+        run.log.push(shot(0, 900, 600));
+        let got = RunContext {
+            seed: run.run_seed,
+            width: run.width,
+            wind_bias: run.wind_bias,
+            log: run.log.clone(),
+            ..RunContext::default()
+        };
+        let replay = salt_line_sim::replay::Replay {
+            run_seed: got.seed,
+            width: got.width,
+            log: got.log.clone(),
+            wind_bias: got.wind_bias,
+        };
+        assert_eq!(replay.reconstruct().unwrap().screen.wind, run.screen.wind);
+        let mut ctx = Context {
+            mode: "Playing",
+            run: Some(got),
+        };
+        let text = sample(Some(&ctx));
+        assert!(text.contains("\nwidth: 320\nwind: -2\n"), "{text}");
+        ctx.run.as_mut().unwrap().wind_bias = 1;
+        assert!(sample(Some(&ctx)).contains("\nwind: +1\n"));
+        ctx.run.as_mut().unwrap().wind_bias = 0;
+        assert!(!sample(Some(&ctx)).contains("wind:"));
     }
 
     #[rstest::rstest]

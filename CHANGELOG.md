@@ -76,6 +76,9 @@ second. See RELEASING.md for the release steps.
   closed, and that error was ignored. The short temporary file was still
   moved over the save. A write that fails, or that is shorter than the
   text, is now deleted and the old save is left as it was.
+- A crash report from a daily run left out the day's gust, so its seed
+  and shot log replayed a calmer run that missed from the first shot. The
+  report now has a `wind:` line when the run had a gust.
 - The README's example of a custom binding, `bind fire F X`, named a key
   the game could not read: Space stopped firing and F did not fire. F, A,
   B, G, J, O and Q can now be bound.
