@@ -854,6 +854,66 @@ fn a_held_key_repeats_after_the_delay() {
     assert_eq!(g.play.power_ticks, before);
 }
 
+/// A key, pad button or stick let go and pushed again on a screen that does
+/// not read it (the pause plate here; a shell in the air or a draft too) is
+/// a new press when play reads it again: one step, then the delay. It used
+/// to keep the old hold's repeat state and step at the full repeat rate at
+/// once.
+#[test]
+fn a_hold_let_go_and_pushed_again_while_paused_starts_over() {
+    let quantum = |g: &Game| {
+        g.play
+            .run
+            .as_ref()
+            .unwrap()
+            .loadout
+            .angle_quantum_ticks
+            .max(1)
+    };
+    // How each device goes down (a press where it has one) and is held.
+    type Press = fn() -> Intents;
+    type Hold = fn(&mut Intents);
+    let cases: [(&str, Press, Hold); 3] = [
+        ("key", || keys(&[Key::Right]), |i| i.keys_held.push(Key::Right)),
+        ("pad", || pads(&[Pad::DpadRight]), |i| {
+            i.pads_held.push(Pad::DpadRight)
+        }),
+        ("stick", idle, |i| i.stick[input::STICK_RIGHT] = true),
+    ];
+    let down = |press: Press, hold: Hold| {
+        let mut i = press();
+        hold(&mut i);
+        i
+    };
+    for (name, press, hold) in cases {
+        let mut g = playing(1);
+        let q = quantum(&g);
+        // Held well past the delay, so it is repeating.
+        tick(&mut g, down(press, hold));
+        for _ in 0..40 {
+            tick(&mut g, down(idle, hold));
+        }
+        // Pause, let go there, and push again: the plate reads none of it.
+        let mut i = keys(&[Key::Escape]);
+        hold(&mut i);
+        tick(&mut g, i);
+        assert_eq!(g.mode, Mode::Paused, "{name}");
+        tick(&mut g, idle());
+        tick(&mut g, idle());
+        tick(&mut g, down(press, hold));
+        let mut i = keys(&[Key::Enter]);
+        hold(&mut i);
+        tick(&mut g, i);
+        assert_eq!(g.mode, Mode::Playing, "{name}");
+        // Ten frames in play: under the delay, so a new press is one step.
+        let before = g.play.angle_ticks;
+        for _ in 0..10 {
+            tick(&mut g, down(idle, hold));
+        }
+        assert_eq!(g.play.angle_ticks, before + q, "{name}");
+    }
+}
+
 #[test]
 fn shift_makes_the_steps_coarse_and_the_aim_is_clamped() {
     let mut g = playing(1);
