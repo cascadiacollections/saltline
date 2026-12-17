@@ -729,7 +729,7 @@ impl Game {
     ///
     /// The mark for this seed updates when the result beats the one kept:
     /// more screens, then more aces, then more shells left.
-    fn finish_cup(&mut self) {
+    pub(super) fn finish_cup(&mut self) {
         self.run_file.run_persist = false;
         self.play.miss = None;
         self.status_time = 0.0;

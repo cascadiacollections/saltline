@@ -96,33 +96,62 @@ fn a_controller_fires_a_live_trial_and_a_resumes_it_from_pause() {
     assert_eq!(trial.simulation.ammo(), paused_ammo, "A resumes from pause");
 }
 
-/// The Drone Trial is the one real-time sim (an accumulator of frame time
-/// stepped at `DT`), so it is the one the frame rate could move. Two
-/// seconds at 30, 60, 90 and 120 Hz, with an aim tap at 0.5 s and shots at
-/// 1.0 and 1.5 s, reach the same tick with the same state and the same
-/// fire commands. Runs and matches resolve a whole shot when it is fired,
-/// so their frame rate only paces the animation.
+/// One second of frames at `hz`, in one of three paces: `Even`, every
+/// frame `1/hz`; `Uneven`, frames 30% long and short by turns; `Micros`,
+/// whole microseconds as the engine's clock counts them (6944 and 6945 at
+/// 144 Hz), spread so the second is exact. Each pace sums to one second.
+fn second_of_frames(hz: u32, pace: Pace) -> Vec<f64> {
+    let n = hz as usize;
+    match pace {
+        Pace::Even => vec![1.0 / f64::from(hz); n],
+        Pace::Uneven => (0..n)
+            .map(|f| {
+                // An odd count leaves the last frame even.
+                let j = if f + 1 == n && n % 2 == 1 {
+                    1.0
+                } else if f % 2 == 0 {
+                    1.3
+                } else {
+                    0.7
+                };
+                j / f64::from(hz)
+            })
+            .collect(),
+        Pace::Micros => (0..n as u64)
+            .map(|f| ((f + 1) * 1_000_000 / n as u64 - f * 1_000_000 / n as u64) as f64 / 1e6)
+            .collect(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    Even,
+    Uneven,
+    Micros,
+}
+
+/// The Drone Trial is the one real-time sim (frame time stepped as whole
+/// `DT` ticks, `frame::TickClock`), so it is the one the frame rate could
+/// move. Three seconds at each refresh rate phones and monitors run, with
+/// even, uneven and whole-microsecond frames: an aim tap on the first
+/// frame, and shots on the first frame of the second and third seconds.
+/// Each reaches tick 360 with the shots on ticks 120 and 240, and the same
+/// state as 60 Hz even. Runs and matches resolve a whole shot when it is
+/// fired, so their frame rate only paces the animation.
 ///
-/// The shots sit exactly on tick boundaries. At some rates (48 and 144 Hz,
-/// say) the summed frame times fall a hair short of one, so a shot is
-/// taken a tick earlier and the round ends a tick short. The trial still
-/// records the tick each shot was fired on, so its replay is exact; real
-/// frame times jitter by far more than that.
+/// A tick due on a frame's last instant runs in that frame, so a shot on
+/// the next frame is taken after it. An `f64` sum of frame times fell a
+/// hair short at 48, 144 and 165 Hz, and the shot went a tick early.
 #[test]
-fn the_trial_is_the_same_at_30_60_90_and_120_hz() {
-    let play = |hz: u32| {
+fn the_trial_is_the_same_at_every_refresh_rate() {
+    let play = |hz: u32, pace: Pace| {
         let mut g = game();
         g.start_trial(7);
-        let frame = 1.0 / f64::from(hz);
-        for i in 0..2 * hz {
-            let i = if i == hz / 2 {
-                keys(&[Key::Up])
-            } else if i == hz || i == 3 * hz / 2 {
-                keys(&[Key::Space])
-            } else {
-                idle()
-            };
-            g.tick(frame, &i);
+        for first in [keys(&[Key::Up]), keys(&[Key::Space]), keys(&[Key::Space])] {
+            for (f, delta) in second_of_frames(hz, pace).into_iter().enumerate() {
+                let i = if f == 0 { first.clone() } else { idle() };
+                g.tick(delta, &i);
+            }
         }
         let t = g.trial.as_ref().unwrap();
         (
@@ -132,12 +161,21 @@ fn the_trial_is_the_same_at_30_60_90_and_120_hz() {
             t.simulation.ammo(),
         )
     };
-    let at_60 = play(60);
-    assert_eq!(at_60.0, 240);
-    assert_eq!(at_60.2.len(), 2, "both shots fired");
-    for hz in [30, 90, 120] {
-        assert_eq!(play(hz), at_60, "{hz} Hz");
+    let at_60 = play(60, Pace::Even);
+    assert_eq!(at_60.0, 360);
+    let fired: Vec<_> = at_60.2.iter().map(|c| c.tick).collect();
+    assert_eq!(fired, [120, 240], "both shots fired on the second");
+    let mut odd = Vec::new();
+    for hz in [30, 48, 50, 60, 75, 90, 120, 144, 165, 240] {
+        for pace in [Pace::Even, Pace::Uneven, Pace::Micros] {
+            let got = play(hz, pace);
+            if got != at_60 {
+                let fired: Vec<_> = got.2.iter().map(|c| c.tick).collect();
+                odd.push((hz, pace, got.0, fired));
+            }
+        }
     }
+    assert!(odd.is_empty(), "differ from 60 Hz even: {odd:?}");
 }
 
 /// Keys that went down this frame and are still held.
@@ -1353,6 +1391,135 @@ fn a_cup_that_runs_out_of_shells_is_not_an_ace() {
     assert!(result.screens < 4);
     assert_eq!(result.word, "CLEAR");
     assert!(g.save.scores.is_empty());
+}
+
+/// A cup three screens in, the shell that clears its fourth just fired:
+/// the cup is decided, and its flight and clear hold are still to play.
+fn cup_decided_in_flight() -> Game {
+    let mut g = game();
+    g.start_cup(0xC0FFEE);
+    while g.play.run.as_ref().unwrap().screens_cleared < 3 {
+        fire_solver(&mut g);
+        run_until(&mut g, 8000, |g| {
+            g.play.anim.is_none() && g.play.clear_hold <= 0.0
+        });
+    }
+    fire_solver(&mut g);
+    let run = g.play.run.as_ref().unwrap();
+    assert_eq!(run.phase, Phase::Cleared, "band 0 solves in one shot");
+    assert!(g.play.anim.is_some(), "the clearing shell is in the air");
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(g.save.cup_best(0xC0FFEE).is_none());
+    g
+}
+
+/// The same, a frame into the hold on the cleared fourth screen.
+fn cup_decided_in_hold() -> Game {
+    let mut g = cup_decided_in_flight();
+    run_until(&mut g, 8000, |g| g.play.anim.is_none());
+    assert!(g.play.clear_hold > 0.0, "held on the cleared screen");
+    assert_eq!(g.mode, Mode::Playing);
+    g
+}
+
+#[test]
+fn quitting_a_cup_on_its_last_clear_keeps_the_cup() {
+    // The pause froze the flight or the hold, and QUIT left for the title
+    // with the cup never ended: no result, no best. It ends as the hold
+    // would have ended it.
+    for (when, mut g) in [
+        ("flight", cup_decided_in_flight()),
+        ("hold", cup_decided_in_hold()),
+    ] {
+        tick(&mut g, keys(&[Key::Escape]));
+        assert_eq!(g.mode, Mode::Paused, "{when}");
+        tick(&mut g, keys(&[Key::R]));
+        assert_eq!(g.mode, Mode::GameOver, "{when}: the cup's result");
+        assert_eq!(g.cup_result().screens, 4, "{when}");
+        assert!(g.play.cup_new_best, "{when}");
+        assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().screens, 4, "{when}");
+        assert!(g.save.scores.is_empty(), "{when}: not on the endless board");
+    }
+}
+
+#[test]
+fn a_cup_paused_by_the_platform_on_its_last_clear_is_saved() {
+    // The platform pausing the app froze the flight or the hold, so a kill
+    // in the background lost the cup: a cup is never kept to continue. A
+    // focus loss alone (alt-tab, the notification shade) still only pauses.
+    for (when, mut g) in [
+        ("flight", cup_decided_in_flight()),
+        ("hold", cup_decided_in_hold()),
+    ] {
+        g.focus_lost(&[]);
+        assert_eq!(g.mode, Mode::Paused, "{when}: focus lost only pauses");
+        assert!(g.save.cup_best(0xC0FFEE).is_none(), "{when}");
+        let fx = g.app_paused(&[]);
+        assert_eq!(g.mode, Mode::GameOver, "{when}: the cup's result");
+        assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().screens, 4, "{when}");
+        assert!(g.play.cup_new_best, "{when}");
+        assert!(
+            fx.iter().any(|e| matches!(e, Effect::Store(_))),
+            "{when}: the best is written before the app can be killed: {fx:?}"
+        );
+    }
+    // Paused by the platform with no focus loss first, and over the
+    // player's own pause, too.
+    let mut g = cup_decided_in_hold();
+    g.app_paused(&[]);
+    assert_eq!(g.mode, Mode::GameOver);
+    assert!(g.save.cup_best(0xC0FFEE).is_some());
+    let mut g = cup_decided_in_flight();
+    tick(&mut g, keys(&[Key::Escape]));
+    assert_eq!(g.mode, Mode::Paused);
+    g.app_paused(&[]);
+    assert_eq!(g.mode, Mode::GameOver);
+    assert!(g.save.cup_best(0xC0FFEE).is_some());
+}
+
+#[test]
+fn leaving_a_challenge_as_its_clearing_shell_flies_keeps_the_clear() {
+    // The course's best was kept when the clear's flight ended, so a QUIT
+    // or a kill while the shell was in the air lost a clear already made.
+    let cleared = || {
+        let mut g = game();
+        g.start_challenge(0);
+        fire_solver(&mut g);
+        assert_eq!(g.play.run.as_ref().unwrap().phase, Phase::Cleared);
+        assert!(g.play.anim.is_some());
+        assert_eq!(g.save.challenge_best(0), None);
+        g
+    };
+    let mut g = cleared();
+    tick(&mut g, keys(&[Key::Escape]));
+    tick(&mut g, keys(&[Key::R]));
+    assert_eq!(g.mode, Mode::Title);
+    assert!(g.save.challenge_best(0).is_some(), "quit");
+
+    // Over the player's own pause, as over one from focus loss.
+    let mut g = cleared();
+    tick(&mut g, keys(&[Key::Escape]));
+    g.focus_lost(&[]);
+    assert_eq!(g.mode, Mode::Paused);
+    assert!(
+        g.save.challenge_best(0).is_some(),
+        "paused, then focus lost"
+    );
+
+    let mut g = cleared();
+    let fx = g.focus_lost(&[]);
+    assert_eq!(g.mode, Mode::Paused, "the flight is paused, not skipped");
+    assert!(g.save.challenge_best(0).is_some(), "focus lost");
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Store(_))),
+        "written before the app can be killed: {fx:?}"
+    );
+    // Resumed, the flight and the clear play out as before, once.
+    let best = g.save.challenge_best(0);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert_eq!(g.mode, Mode::Playing);
+    run_until(&mut g, 8000, |g| g.play.clear_hold > 0.0);
+    assert_eq!(g.save.challenge_best(0), best);
 }
 
 #[test]

@@ -1670,6 +1670,11 @@ impl Game {
         self.unfocused = true;
         self.demo_unwatched();
         self.input.touch.release_all();
+        // A phone may kill a paused app: a cup decided on its last clear
+        // ends now rather than be lost with the process.
+        if matches!(self.mode, Mode::Playing | Mode::Paused) {
+            self.settle_decided_clear(true);
+        }
         self.auto_pause();
         self.flush_settings_final();
         self.flush_history_final();

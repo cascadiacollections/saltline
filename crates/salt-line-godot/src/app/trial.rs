@@ -1,11 +1,13 @@
 use super::*;
+use crate::frame::TickClock;
 use salt_line_sim::ballistics::Shot;
 
 pub(crate) struct TrialState {
     pub(crate) seed: u64,
     pub(crate) simulation: salt_line_sim::trial::Trial,
     pub(crate) paused: bool,
-    accumulator: f64,
+    /// Frame time not yet stepped as sim ticks.
+    clock: TickClock,
     pub(crate) commands: Vec<salt_line_sim::trial::FireCommand>,
     pub(crate) angle_ticks: i32,
     pub(crate) power_ticks: i32,
@@ -27,7 +29,7 @@ impl TrialState {
             seed,
             simulation: salt_line_sim::trial::Trial::new(seed),
             paused: false,
-            accumulator: 0.0,
+            clock: TickClock::default(),
             commands: Vec::new(),
             angle_ticks: 900,
             power_ticks: 600,
@@ -132,11 +134,12 @@ impl Game {
         if trial.paused || trial.simulation.finished() {
             return;
         }
-        trial.accumulator += delta;
+        trial.clock.add(delta);
         for _ in 0..240 {
-            let can_step = self.trial.as_ref().is_some_and(|trial| {
-                trial.accumulator >= salt_line_sim::DT && !trial.simulation.finished()
-            });
+            let can_step = self
+                .trial
+                .as_mut()
+                .is_some_and(|trial| !trial.simulation.finished() && trial.clock.take());
             if !can_step {
                 break;
             }
@@ -151,7 +154,6 @@ impl Game {
             let (hits, finished, replay, miss) = {
                 let trial = self.trial.as_mut().unwrap();
                 trial.simulation.step();
-                trial.accumulator -= salt_line_sim::DT;
                 let events = trial.simulation.take_events();
                 let hits = events
                     .iter()

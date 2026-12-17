@@ -46,6 +46,17 @@ second. See RELEASING.md for the release steps.
 
 ### Fixed
 
+- In the Drone Trial at 48, 144 or 165 Hz, a shot fired right on a tick
+  could be taken a tick early, because frame times were summed with
+  rounding error. The trial now counts frame time in whole units, so no
+  tick is lost to rounding at any common refresh rate.
+- Quitting from pause while the shell that clears a cup's fourth screen
+  was still in the air, or while the cleared screen was held, left the cup
+  with no result and no best. The cup now ends there with its result. If
+  the phone puts the game in the background at that moment, the cup also
+  ends with its result, so it is not lost if the phone then closes the
+  game. A challenge course cleared by a shell still in the air now keeps
+  its best when you quit or leave the game.
 - SAME SEED AGAIN after a daily finished past midnight used today's gust
   on yesterday's seed, which is a different world. It now keeps the
   run's own gust, and that run is no longer called the daily.
