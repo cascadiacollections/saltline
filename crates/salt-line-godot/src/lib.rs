@@ -32,6 +32,7 @@
 //!            cli            developer flags
 //! drawing    render         a Game painted into a Canvas (engine-free)
 //!            raster         the Canvas and its drawing primitives
+//!            qr             a share code as a QR symbol, and where it fits
 //!            palette, font, the 16 colours, bitmap fonts, HUD icons,
 //!            icons, sprites sprite sheets (palette and sprites load via Godot)
 //! pacing     frame          redraw only when something changed; idle frame cap
@@ -87,6 +88,7 @@ pub mod perf;
 pub mod presentation;
 #[cfg(feature = "profiling")]
 mod profiling;
+pub mod qr;
 pub mod raster;
 pub mod render;
 pub mod resume;

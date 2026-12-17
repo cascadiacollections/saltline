@@ -1817,3 +1817,156 @@ fn a_touchscreen_plays_the_seed_by_its_button_and_the_tap_fires_nothing() {
     assert_eq!(g.play.run.as_ref().unwrap().log.len(), 0);
     assert!(g.run_file.resumable.is_none());
 }
+
+// ------------------------------------------------------------ QR CODE
+
+/// The QR symbol is up over the replay's end.
+fn qr_up(g: &Game) -> bool {
+    g.watch.as_ref().is_some_and(|w| w.qr.is_some())
+}
+
+/// QR CODE at a replay's end (`Q`): the code COPY CODE copies, as a
+/// symbol, with nothing written or copied. Not before the end. While it is
+/// up nothing else is read, and Back, Confirm or `Q` again only puts the
+/// bar back: the replay's end is still there, not left and not played again.
+#[test]
+fn qr_code_at_a_replays_end_shows_its_code_and_back_only_closes_it() {
+    let (mut g, _, _) = finished(9);
+    let record = g.history.last_run.clone().unwrap();
+    press(&mut g, Key::W);
+    press(&mut g, Key::Q);
+    assert!(!qr_up(&g), "not before the end");
+    to_the_end(&mut g);
+    let fx = press(&mut g, Key::Q);
+    assert!(qr_up(&g));
+    assert!(!fx.iter().any(Effect::touches_disk), "{fx:?}");
+    assert!(clipboard(&fx).is_empty());
+    let code = record.to_code().unwrap();
+    assert_eq!(
+        g.watch.as_ref().unwrap().qr,
+        crate::qr::Qr::encode(&code),
+        "the symbol is the code COPY CODE copies"
+    );
+    // Up, it swallows STAR and PLAY THIS SEED.
+    press(&mut g, Key::S);
+    press(&mut g, Key::N);
+    assert!(g.watching() && qr_up(&g));
+    assert_eq!(g.history.file.stars(), 0);
+    for close in [Key::Escape, Key::Enter, Key::Q] {
+        if !qr_up(&g) {
+            press(&mut g, Key::Q);
+        }
+        assert!(qr_up(&g));
+        let fx = press(&mut g, close);
+        assert!(!qr_up(&g), "{close:?}");
+        assert!(g.watching() && ended(&g), "{close:?} stays on the end");
+        assert!(!fx.iter().any(Effect::touches_disk), "{fx:?}");
+    }
+}
+
+/// QR CODE is another control: PLAY THIS SEED asking again is forgotten,
+/// as COPY CODE forgets it.
+#[test]
+fn qr_code_forgets_play_this_seed_asking_again() {
+    let (mut g, _, _) = finished(9);
+    g.run_file.resumable = Some(crate::resume::Saved::of(&RunState::new(1, 320), false));
+    press(&mut g, Key::W);
+    to_the_end(&mut g);
+    press(&mut g, Key::N);
+    assert!(g.watch.as_ref().unwrap().play_armed);
+    press(&mut g, Key::Q);
+    assert!(!g.watch.as_ref().unwrap().play_armed);
+    press(&mut g, Key::Q);
+    press(&mut g, Key::N);
+    assert!(g.watching(), "asks again");
+}
+
+/// A pasted replay offers it too, kept or not, and a match's end as a
+/// run's: whatever COPY CODE would copy.
+#[test]
+fn a_pasted_replay_and_a_match_offer_qr_code() {
+    let (code, _) = friends_code(9);
+    let mut g = game();
+    press(&mut g, Key::W);
+    paste(&mut g, &code);
+    to_the_end(&mut g);
+    press(&mut g, Key::Q);
+    assert_eq!(g.watch.as_ref().unwrap().qr, crate::qr::Qr::encode(&code));
+
+    let (mut g, _, _) = on_won_plate();
+    press(&mut g, Key::W);
+    to_the_end(&mut g);
+    press(&mut g, Key::Q);
+    let record = g.watch.as_ref().unwrap().record.clone();
+    let shown = g.watch.as_ref().unwrap().qr.clone();
+    assert_eq!(shown, crate::qr::Qr::encode(&record.to_code().unwrap()));
+}
+
+/// On a phone: QR CODE on the bar, the whole screen the one button while
+/// it is up, and a tap anywhere puts the bar back, firing nothing.
+#[test]
+fn a_touchscreen_shows_the_qr_code_and_a_tap_closes_it() {
+    let mut g = Game::new(true, Save::default());
+    g.fit_display(WINDOW, (0, 0));
+    g.history
+        .file
+        .push(Record::run(TODAY, &finished_run(9, 320, 5), false));
+    touch_frame(&mut g, Vec::new());
+    tap(&mut g, Action::Watch);
+    tap(&mut g, Action::Wb(Wb::Row(0)));
+    to_the_end(&mut g);
+    g.input.touch_active = true;
+    touch_frame(&mut g, Vec::new());
+    tap(&mut g, Action::Wb(Wb::Qr));
+    assert!(qr_up(&g));
+    let actions: Vec<Action> = g.input.buttons.iter().map(|b| b.action).collect();
+    assert_eq!(actions, [Action::Wb(Wb::QrClose)]);
+    let all = g.input.buttons[0].rect;
+    assert_eq!(
+        (all.x, all.y, all.w, all.h),
+        (0, 0, g.display.buffer_w, g.display.buffer_h)
+    );
+    let fx = tap(&mut g, Action::Wb(Wb::QrClose));
+    assert!(!qr_up(&g));
+    assert!(g.watching() && ended(&g));
+    assert!(!fx.iter().any(Effect::touches_disk), "{fx:?}");
+    let actions: Vec<Action> = g.input.buttons.iter().map(|b| b.action).collect();
+    assert!(actions.contains(&Action::Wb(Wb::Qr)), "{actions:?}");
+}
+
+/// Up, it holds the screen on, even once the app is back from the
+/// background, where a watch pauses itself; the end without it lets the
+/// screen go as a paused watch does.
+#[test]
+fn the_qr_code_holds_the_screen_on_after_the_background() {
+    let (mut g, _, _) = finished(9);
+    press(&mut g, Key::W);
+    to_the_end(&mut g);
+    press(&mut g, Key::Q);
+    g.auto_pause();
+    assert!(g.watch.as_ref().unwrap().paused);
+    assert!(g.screen_awake_wanted());
+    press(&mut g, Key::Q);
+    assert!(!qr_up(&g));
+    g.auto_pause();
+    assert!(!g.screen_awake_wanted());
+}
+
+/// A code too long for one pixel a module on this screen is not drawn:
+/// the bar says so, and COPY CODE still copies it.
+#[test]
+fn a_code_too_long_for_the_screen_says_so() {
+    let (mut g, _, _) = finished(9);
+    press(&mut g, Key::W);
+    to_the_end(&mut g);
+    // A screen too short for even this run's symbol.
+    g.display.buffer_h = crate::qr::TOP + crate::qr::BOTTOM + 40;
+    press(&mut g, Key::Q);
+    assert!(!qr_up(&g));
+    assert_eq!(
+        g.watch.as_ref().unwrap().notice,
+        Some(crate::app::QR_TOO_LONG)
+    );
+    let fx = press(&mut g, Key::C);
+    assert_eq!(clipboard(&fx).len(), 1);
+}

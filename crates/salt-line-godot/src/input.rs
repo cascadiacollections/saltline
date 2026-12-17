@@ -347,6 +347,10 @@ pub enum Wb {
     Keep,
     /// PLAY THIS SEED at a run's end: a new run on the world just watched.
     Play,
+    /// QR CODE at the end of a replay: its code as a QR symbol.
+    Qr,
+    /// The whole screen while the QR symbol is up: a tap puts the bar back.
+    QrClose,
 }
 
 /// The map editor's buttons, and the pre-match screen's GROUND row and

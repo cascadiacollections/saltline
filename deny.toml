@@ -20,6 +20,12 @@ allow = [
     "Unicode-3.0",
 ]
 confidence-threshold = 0.93
+# The QR decoder the `qr` tests read symbols back with is a port of quirc,
+# whose ISC notice it carries alongside MIT OR Apache-2.0. A dev-dependency
+# only: nothing of it is in a build of the game. ISC is MIT-equivalent.
+exceptions = [
+    { allow = ["ISC"], crate = "rqrr" },
+]
 
 [bans]
 multiple-versions = "warn"

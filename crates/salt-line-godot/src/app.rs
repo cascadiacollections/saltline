@@ -1259,7 +1259,10 @@ impl Game {
         // without input by design, as a demo from the menu is; paused, it
         // lets the screen sleep as a paused run does.
         if let Some(w) = &self.watch {
-            return !w.paused && (exempt || self.input_quiet < DEMO_AWAKE_LIMIT);
+            // QR CODE up is someone holding it to a friend's camera, even
+            // back from the background, where a watch pauses itself.
+            return (!w.paused || w.qr.is_some())
+                && (exempt || self.input_quiet < DEMO_AWAKE_LIMIT);
         }
         if let Some(demo) = &self.demo {
             return demo.started == DemoStarted::Menu
@@ -2401,7 +2404,7 @@ pub use session::{DISCARD_AGAIN, DISCARD_AGAIN_TAP};
 pub use versus::{Call as VersusCall, Stage as VersusStage, DING_DELAY, VERSUS_HOLD};
 pub(crate) use versus::{VersusPlay, VersusState};
 pub use watch::SPEEDS as WATCH_SPEEDS;
-pub(crate) use watch::{HistoryState, Watch, KEPT_FOR_NOW, PLAY_SEED};
+pub(crate) use watch::{HistoryState, Watch, KEPT_FOR_NOW, PLAY_SEED, QR_TOO_LONG};
 
 #[cfg(test)]
 mod awake_tests;
