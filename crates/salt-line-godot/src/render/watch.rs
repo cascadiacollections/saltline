@@ -53,6 +53,17 @@
 //! cleared) and, under it, PLAY THIS SEED: a button on a touchscreen, apart
 //! from the bar so taps meant for NEXT SCREEN cannot reach it; with keys a
 //! line of the plate naming New Run.
+//!
+//! # QR CODE
+//!
+//! At a replay's end QR CODE, last on the bar (`Q` with keys), puts the
+//! code up as a QR symbol over the whole screen (`crate::qr` has the
+//! layout): the light ground, the symbol in the dark ink at a whole number
+//! of pixels a module, a caption above (what to do) and two below (how
+//! the code gets into the other phone's game, and how to close it). On a
+//! touchscreen the whole screen is the one button, and a tap closes it;
+//! opened with keys, the first tap makes the touchscreen the input (as
+//! anywhere) and the next closes it.
 
 use super::*;
 use crate::app::KEPT_FOR_NOW;
@@ -89,6 +100,13 @@ fn keep_hint(kept: bool, read_only: bool) -> &'static str {
         (false, true) => "K  KEEP UNTIL THE GAME CLOSES",
     }
 }
+
+/// QR CODE's button and key hint at a replay's end.
+const QR_LABEL: &str = "QR CODE";
+/// QR CODE's captions: what to do, above the symbol, and where the code
+/// goes on the other phone, under it. Words a child can follow.
+pub(crate) const QR_SCAN: &str = "SCAN IT WITH ANOTHER PHONE";
+pub(crate) const QR_PASTE: &str = "COPY THE TEXT THERE, THEN REPLAYS > PASTE CODE";
 
 /// The watch bar's buttons: as tall as the aim buttons.
 const BAR_H: i32 = 18;
@@ -313,6 +331,9 @@ impl Painter<'_> {
         let Some(w) = self.g.watch.as_ref() else {
             return;
         };
+        if let Some(qr) = w.qr.as_ref() {
+            return self.render_qr(qr);
+        }
         let (paused, ended, rate, duel) = (w.paused, w.ended, w.rate(), w.duel());
         let starred = self.g.history.file.is_starred(&w.record);
         let refused = w.star_refused;
@@ -418,6 +439,11 @@ impl Painter<'_> {
             if pasted {
                 buttons.push((if kept { "KEPT" } else { "KEEP" }, Wb::Keep));
             }
+            // Last, where a run of taps on NEXT SCREEN as the replay ends
+            // may reach it: harmless, a tap anywhere puts the bar back.
+            if ended {
+                buttons.push((QR_LABEL, Wb::Qr));
+            }
             // The star's button has its star drawn before the word.
             let icon = |b: Wb| if b == Wb::Star { STAR_PX + 3 } else { 0 };
             let width =
@@ -490,13 +516,13 @@ impl Painter<'_> {
             (
                 if ended && (!pasted || kept) {
                     format!(
-                        "{}  {}   {}  COPY CODE",
+                        "{}  {}   {}  COPY CODE   Q  {QR_LABEL}",
                         label(Action::Star),
                         star_hint(starred, read_only),
                         label(Action::Copy)
                     )
                 } else if ended {
-                    format!("{}  COPY CODE", label(Action::Copy))
+                    format!("{}  COPY CODE   Q  {QR_LABEL}", label(Action::Copy))
                 } else {
                     format!(
                         "{}  NEXT SHOT   {}  {next_round}",
@@ -522,6 +548,55 @@ impl Painter<'_> {
         self.canvas.plate(px, py, pw, ph, pal);
         for (i, (text, c)) in lines.iter().enumerate() {
             self.centred(py + 4 + 8 * i as i32, text, *c);
+        }
+    }
+
+    /// QR CODE: the replay's code as a QR symbol over the whole screen,
+    /// dark modules on the light ground, at the largest whole scale that
+    /// fits between the captions (`qr::place`). The screen is one button on
+    /// a touchscreen: a tap anywhere closes it.
+    fn render_qr(&mut self, qr: &crate::qr::Qr) {
+        let pal = self.pal;
+        let (cw, ch) = (self.canvas.w, self.canvas.h);
+        let pad = self.g.display.corner_pad.1;
+        let (light, dark, dim) = (
+            pal.get(slot::UI_FG),
+            pal.get(slot::UI_BG),
+            pal.get(slot::SHADOW),
+        );
+        // Nothing under it may be tapped: the symbol is all there is.
+        self.buttons.clear();
+        self.canvas.rect(0, 0, cw, ch, light);
+        let placed = crate::qr::place(qr.size(), cw, ch, pad);
+        let fits = placed.is_some();
+        match placed {
+            Some(p) => {
+                for y in 0..qr.size() {
+                    for x in 0..qr.size() {
+                        if qr.dark(x, y) {
+                            let (px, py) = (p.x + x * p.scale, p.y + y * p.scale);
+                            self.canvas.rect(px, py, p.scale, p.scale, dark);
+                        }
+                    }
+                }
+            }
+            // The window shrank since it was offered: say so, as QR CODE
+            // would have, and nothing about scanning.
+            None => self.centred(ch / 2 - 2, crate::app::QR_TOO_LONG, dark),
+        }
+        if fits {
+            self.centred(pad + 4, QR_SCAN, dark);
+            self.centred(ch - pad - 16, QR_PASTE, dim);
+        }
+        let touch = self.g.input.touch_active;
+        let close = if touch {
+            "TAP TO CLOSE".to_string()
+        } else {
+            format!("{}  CLOSE", self.g.input_label(Action::Back))
+        };
+        self.centred(ch - pad - 8, &close, dim);
+        if touch {
+            self.touch_button(Rect::new(0, 0, cw, ch), Action::Wb(Wb::QrClose));
         }
     }
 }
@@ -885,7 +960,16 @@ mod tests {
         laid_out(&g, &buttons);
         assert_eq!(
             buttons.iter().map(|b| b.action).collect::<Vec<_>>(),
-            [Wb::Play, Wb::Exit, Wb::Pause, Wb::Speed, Wb::Star, Wb::Copy].map(Action::Wb)
+            [
+                Wb::Play,
+                Wb::Exit,
+                Wb::Pause,
+                Wb::Speed,
+                Wb::Star,
+                Wb::Copy,
+                Wb::Qr
+            ]
+            .map(Action::Wb)
         );
         press(&mut g, Key::S);
         g.input.touch_active = true;
@@ -957,7 +1041,8 @@ mod tests {
                 Wb::Speed,
                 Wb::Star,
                 Wb::Copy,
-                Wb::Keep
+                Wb::Keep,
+                Wb::Qr
             ]
             .map(Action::Wb)
         );
@@ -973,7 +1058,16 @@ mod tests {
         laid_out(&g, &buttons);
         assert_eq!(
             buttons.iter().map(|b| b.action).collect::<Vec<_>>(),
-            [Wb::Play, Wb::Exit, Wb::Pause, Wb::Speed, Wb::Copy, Wb::Keep].map(Action::Wb)
+            [
+                Wb::Play,
+                Wb::Exit,
+                Wb::Pause,
+                Wb::Speed,
+                Wb::Copy,
+                Wb::Keep,
+                Wb::Qr
+            ]
+            .map(Action::Wb)
         );
 
         let mut g = Game::new(false, Save::default());
@@ -1081,5 +1175,102 @@ mod tests {
         let (_, buttons) = draw(&g);
         assert!(buttons.iter().any(|b| b.action == Action::Watch));
         laid_out(&g, &buttons);
+    }
+
+    /// The frame as a camera would see it, read by an independent decoder
+    /// (`rqrr`): every symbol it finds, as text.
+    fn scan(canvas: &Canvas) -> Vec<String> {
+        let (w, h) = (canvas.pixel_w() as usize, canvas.pixel_h() as usize);
+        let px = canvas.bytes();
+        let mut img = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
+            let c = &px[(y * w + x) * 4..][..4];
+            let luma = (299 * c[0] as u32 + 587 * c[1] as u32 + 114 * c[2] as u32) / 1000;
+            luma as u8
+        });
+        img.detect_grids()
+            .iter()
+            .map(|g| g.decode().expect("a symbol that reads").1)
+            .collect()
+    }
+
+    /// QR CODE at a replay's end, drawn as the game draws it, reads back as
+    /// the replay's code: at a phone's widths and corner pads, on a
+    /// touchscreen and with keys, a run's and a match's. The touchscreen's
+    /// one button is the whole screen; keys have none.
+    #[test]
+    fn the_qr_code_on_screen_reads_back_as_the_replays_code() {
+        for window in [(1280, 720), (1600, 720), (2400, 1080)] {
+            for pad in [0, 6, 10] {
+                for (row, phone) in [(0, true), (1, false)] {
+                    let mut g = game(phone);
+                    g.fit_display(window, (0, 0));
+                    g.display.corner_pad = (pad, pad);
+                    g.open_replays();
+                    if row == 1 {
+                        press(&mut g, Key::Down);
+                    }
+                    press(&mut g, Key::Enter);
+                    to_the_end(&mut g);
+                    press(&mut g, Key::Q);
+                    let code = g.watch.as_ref().unwrap().record.to_code().unwrap();
+                    g.input.touch_active = phone;
+                    let (canvas, buttons) = draw(&g);
+                    assert_eq!(scan(&canvas), [code], "{window:?} pad {pad} row {row}");
+                    if phone {
+                        laid_out(&g, &buttons);
+                        assert_eq!(buttons.len(), 1);
+                        assert_eq!(buttons[0].action, Action::Wb(Wb::QrClose));
+                    } else {
+                        assert!(buttons.is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The QR CODE screen, pinned: on a phone with its corner pad, and with
+    /// keys. The light ground, the symbol at a whole scale, the captions.
+    #[test]
+    fn the_qr_code_screen_is_pinned() {
+        let mut g = game(true);
+        g.display.corner_pad = (10, 6);
+        g.open_replays();
+        press(&mut g, Key::Down);
+        press(&mut g, Key::Enter);
+        to_the_end(&mut g);
+        press(&mut g, Key::Q);
+        g.input.touch_active = true;
+        let (phone, _) = draw(&g);
+        insta::assert_snapshot!("watch_qr_phone", phone.palette_text(&Palette::default()));
+        g.input.touch_active = false;
+        let (keys, _) = draw(&g);
+        insta::assert_snapshot!("watch_qr_keys", keys.palette_text(&Palette::default()));
+        // The captions fit the narrowest buffer.
+        for text in [QR_SCAN, QR_PASTE, crate::app::QR_TOO_LONG] {
+            assert!(crate::font::small_width(text) as i32 + 8 <= 320, "{text}");
+        }
+    }
+
+    /// The ink and the ground are far apart in brightness under every
+    /// biome's palette, the night's included, as a camera needs.
+    #[test]
+    fn the_qr_inks_keep_their_contrast() {
+        use crate::biome::Biome;
+        let luma = |c: crate::palette::Rgba| {
+            (299 * c[0] as i32 + 587 * c[1] as i32 + 114 * c[2] as i32) / 1000
+        };
+        let base = Palette::default();
+        for biome in [
+            Biome::Salt,
+            Biome::Snow,
+            Biome::Forest,
+            Biome::Desert,
+            Biome::Night,
+            Biome::Volcanic,
+        ] {
+            let pal = biome.palette(&base);
+            let (light, dark) = (luma(pal.get(slot::UI_FG)), luma(pal.get(slot::UI_BG)));
+            assert!(light - dark >= 160, "{biome:?}: {light} vs {dark}");
+        }
     }
 }

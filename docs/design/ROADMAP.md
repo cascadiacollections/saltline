@@ -64,7 +64,8 @@ Done items stay in the list so the order is still readable.
 | 10 | **Trial hit and best** (round 9) | S | A hit says HIT +25. The result names NEW BEST or BEST n, kept on this device, off the artillery board. A reason to play the round again. |
 | 11 | **Trial reachability** (round 10) | S | Every height, speed, and wind the spawner can draw has a dialable shot that hits. A miss says SHORT, LONG, HIGH, or LOW. |
 | 12 | **Gust certificate** (round 11) | S | Every band through the wind cap, under each daily gust, still has a shot. The gust stays applied after the gate. Nothing was unfair, so generation did not change. |
-| 13 | **Play a replay's seed** (this round) | S | A watched run, or a friend's code, ends on PLAY THIS SEED: the same world, now yours to try. Watching becomes "can I beat that?" DESIGN §9.4 had it queued as not built. |
+| 13 | **Play a replay's seed** (round 12) | S | A watched run, or a friend's code, ends on PLAY THIS SEED: the same world, now yours to try. Watching becomes "can I beat that?" DESIGN §9.4 had it queued as not built. |
+| 14 | **QR CODE** (this round) | S | A replay's code as a QR symbol at its end. A child's phone often has no chat to send a code by; another phone's camera can read it off the screen. DESIGN §9.7 listed it as not built. |
 
 Not in this list on purpose: ads, purchases, accounts, live ops, gore, and
 a second currency. Also not here: retuning the refund table. The batch
@@ -73,16 +74,20 @@ the table before changing it.
 
 ## This round
 
-**Play a replay's seed.** The end of a watched run offers PLAY THIS
-SEED: a new run on that seed at the width it was played at and under its
-gust, so the screens are the ones just watched. A pasted code offers it
-too. On a phone it sits under the result, apart from the bar; with keys
-it is N (RB on a controller). Over a saved run you press it twice, as on
-the title. Presentation only: the sim, `SIM_EPOCH` (6) and the digests are unchanged.
+**QR CODE.** The end of a replay offers QR CODE beside COPY CODE (`Q`
+with keys): the replay's `SR…` code as a QR symbol over the whole screen,
+for a friend's phone to scan, then PASTE CODE on theirs. Kids without a
+chat app can now pass a replay across the table. Presentation only: the
+sim, `SIM_EPOCH` (6) and the digests are unchanged. It adds one
+crate to the shipped game, Project Nayuki's `qrcodegen` (MIT, no
+dependencies of its own, in the credits).
+
+Round 12 was **Play a replay's seed**: PLAY THIS SEED at a run replay's
+end, a new run on the world just watched.
 
 The roadmap had no other small item this round could ship without a
 phone. The device pass below is still the next big step; it needs a
-phone.
+phone, and now includes scanning a QR CODE with a second phone.
 
 ## Production checklist
 
@@ -109,7 +114,8 @@ Still open for a store build:
       and mute cover the other sensory switches
 - [ ] A playtest pass on an iPhone: the cup (four screens, the grade,
       same seed, next cup), the clear plate, the miss word, the supply
-      plate, the daily gust, and haptics. The logical buffer is what
+      plate, the daily gust, haptics, and a QR CODE scanned by a second
+      phone (an iPhone and an Android one) and pasted there. The logical buffer is what
       the tests draw
 - [x] Daily gust stays solvable through the wind cap (band 21), under
       each of −2, −1, +1, +2, including one stack of Ballast,

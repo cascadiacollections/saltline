@@ -115,6 +115,21 @@
 //! clipboard's text (`Record::from_clipboard`): a code in a chat message,
 //! with words round it, line breaks a chat app put in it, or zero-width
 //! spaces, still plays.
+//!
+//! # QR CODE
+//!
+//! At a replay's end QR CODE (`Q` with keys) shows the same code as a QR
+//! symbol over the whole screen (`crate::qr`), for a friend's phone to
+//! scan when there is no chat to send it by: a child's phone often has
+//! none. The camera app copies the text, and PASTE CODE on that phone's
+//! REPLAYS list watches it. It is offered where COPY CODE is and on the
+//! same terms: only a record that rebuilds to its own result. A tap
+//! anywhere, Back, Confirm or `Q` again puts the bar back. Nothing is
+//! written, and the screen is held on while it is up (until 15 minutes
+//! pass without input, as for any watch), even after the app comes back
+//! from the background, where a watch pauses itself (a friend may take a
+//! while to find their camera). A code too long for one pixel a module says so, and
+//! COPY CODE still copies it.
 
 use super::versus::Stage;
 use super::*;
@@ -152,16 +167,20 @@ pub const LIST_ROWS_KEYS: usize = 10;
 
 /// What a watch frame shows that input or a step can change, for
 /// `FrameState`: paused, the speed, ended, the next entry; whether it is
-/// starred, and a star refused; kept, the bar's notice, and PLAY THIS SEED
-/// asking again.
+/// starred, and a star refused; kept, the bar's notice, PLAY THIS SEED
+/// asking again, and the QR symbol being up.
 pub(crate) type Fingerprint = (
     (bool, usize, bool, usize),
     (bool, Option<crate::history::StarError>),
-    (bool, Option<&'static str>, bool),
+    (bool, Option<&'static str>, bool, bool),
 );
 
 /// What a copied code's note says. Words a child can read out.
 pub const CODE_COPIED: &str = "CODE COPIED - SEND IT TO A FRIEND";
+/// QR CODE for a code too long to draw at one pixel a module on this
+/// screen (`qr::place`). Rare: past about 1,800 characters on a phone, a
+/// run of some 300 shots. COPY CODE still copies it.
+pub const QR_TOO_LONG: &str = "TOO LONG FOR A QR CODE - USE COPY CODE";
 /// The button and the key hint at a run replay's end: a new run on the
 /// world just watched.
 pub const PLAY_SEED: &str = "PLAY THIS SEED";
@@ -251,8 +270,11 @@ pub(crate) struct Watch {
     pub(crate) notice: Option<&'static str>,
     /// PLAY THIS SEED was pressed once over a run kept for CONTINUE: the
     /// next press replaces that run ([`Game::play_watched_seed`]). AGAIN,
-    /// STAR, COPY CODE, KEEP and leaving forget it.
+    /// STAR, COPY CODE, QR CODE, KEEP and leaving forget it.
     pub(crate) play_armed: bool,
+    /// QR CODE is up: the replay's code as a symbol over the whole screen
+    /// (see "QR CODE" in the module docs). Only at the end.
+    pub(crate) qr: Option<crate::qr::Qr>,
     /// Index into [`SPEEDS`].
     pub(crate) speed: usize,
     pub(crate) paused: bool,
@@ -518,12 +540,7 @@ impl Game {
     /// Only a record that rebuilds to its own result (`Record::check`, as
     /// WATCH asks), so a friend is never sent one their game will refuse.
     fn copy_code(&mut self, record: &Record) -> Result<(), ShareError> {
-        match record.check() {
-            Ok(_) => {}
-            Err(crate::history::Refused::Mismatch) => return Err(ShareError::Unencodable),
-            Err(why) => return Err(ShareError::Version(why)),
-        }
-        let code = record.to_code()?;
+        let code = share_code(record)?;
         self.fx.push(Effect::Clipboard(code));
         self.play(Sound::Ui);
         Ok(())
@@ -556,6 +573,38 @@ impl Game {
         };
         if let Some(w) = self.watch.as_mut() {
             w.notice = Some(said);
+        }
+        self.fx.push(Effect::Redraw);
+    }
+
+    /// QR CODE at a replay's end: its code as a symbol over the whole
+    /// screen, or a note on the bar saying why not (as COPY CODE's).
+    fn show_qr(&mut self) {
+        if let Some(w) = self.watch.as_mut() {
+            w.play_armed = false;
+        }
+        let Some(record) = self.watch.as_ref().map(|w| w.record.clone()) else {
+            return;
+        };
+        let (bw, bh, pad) = (
+            self.display.buffer_w,
+            self.display.buffer_h,
+            self.display.corner_pad.1,
+        );
+        let shown = share_code(&record).map(|code| {
+            crate::qr::Qr::encode(&code)
+                .filter(|qr| crate::qr::place(qr.size(), bw, bh, pad).is_some())
+        });
+        self.play(Sound::Ui);
+        if let Some(w) = self.watch.as_mut() {
+            match shown {
+                Ok(Some(qr)) => {
+                    w.qr = Some(qr);
+                    w.notice = None;
+                }
+                Ok(None) => w.notice = Some(QR_TOO_LONG),
+                Err(why) => w.notice = Some(why.note()),
+            }
         }
         self.fx.push(Effect::Redraw);
     }
@@ -772,6 +821,7 @@ impl Game {
             kept: false,
             notice: None,
             play_armed: false,
+            qr: None,
             speed: 0,
             paused: false,
             ended: false,
@@ -803,6 +853,7 @@ impl Game {
         w.star_refused = None;
         w.notice = None;
         w.play_armed = false;
+        w.qr = None;
         let show = w.show.clone();
         self.input.touch.cancel_drag();
         self.input.drag_from = None;
@@ -927,13 +978,34 @@ impl Game {
     /// controller as the bar's hint names them): Back leaves; Confirm or
     /// Fire pauses and plays (AGAIN once it has ended); Up steps the speed;
     /// Right skips to the next shot and Down to the next round; at the end,
-    /// Star stars it (STAR on the bar), Copy copies its code (COPY CODE)
-    /// and, at a run's end, New Run plays its seed (PLAY THIS SEED, under
+    /// Star stars it (STAR on the bar), Copy copies its code (COPY CODE),
+    /// `Q` shows it as a QR symbol (QR CODE; while it is up only a tap,
+    /// Back, Confirm, Fire or `Q` is read, and puts the bar back) and, at
+    /// a run's end, New Run plays its seed (PLAY THIS SEED, under
     /// the result); over a pasted replay, `K` keeps it (KEEP). Mute and F1
     /// are asked first, as in every mode (`handle_global_input`).
     pub(super) fn handle_watch_input(&mut self) {
         self.handle_global_input();
         let tapped = |g: &Game, b: Wb| g.input.touch.pressed(Action::Wb(b));
+        // QR CODE is up: a tap anywhere, Back, Confirm or Q again puts the
+        // bar back, and nothing else is read (Back must not leave the
+        // replay from under a friend's camera).
+        if self.watch.as_ref().is_some_and(|w| w.qr.is_some()) {
+            if tapped(self, Wb::QrClose)
+                || self.action_pressed(Action::Back)
+                || self.action_pressed(Action::Confirm)
+                || self.action_pressed(Action::Fire)
+                || self.pressed(Key::KpEnter)
+                || self.pressed(Key::Q)
+            {
+                self.play(Sound::Ui);
+                if let Some(w) = self.watch.as_mut() {
+                    w.qr = None;
+                }
+                self.fx.push(Effect::Redraw);
+            }
+            return;
+        }
         if tapped(self, Wb::Exit) || self.action_pressed(Action::Back) {
             self.play(Sound::Ui);
             self.stop_watch();
@@ -954,6 +1026,11 @@ impl Game {
         }
         if ended && (tapped(self, Wb::Copy) || self.action_pressed(Action::Copy)) {
             self.copy_watched();
+            return;
+        }
+        // `Q` is a key, like `K`: not bindable.
+        if ended && (tapped(self, Wb::Qr) || self.pressed(Key::Q)) {
+            self.show_qr();
             return;
         }
         let pasted = self.watch.as_ref().is_some_and(|w| w.pasted);
@@ -1301,8 +1378,20 @@ impl Game {
             (
                 (w.paused, w.speed, w.ended, w.cursor),
                 (self.history.file.is_starred(&w.record), w.star_refused),
-                (self.watched_kept(), w.notice, w.play_armed),
+                (self.watched_kept(), w.notice, w.play_armed, w.qr.is_some()),
             )
         })
     }
+}
+
+/// `record`'s share code, only if it rebuilds to its own result
+/// (`Record::check`, as WATCH asks), so a friend is never sent one their
+/// game will refuse: what COPY CODE copies and QR CODE draws.
+fn share_code(record: &Record) -> Result<String, ShareError> {
+    match record.check() {
+        Ok(_) => {}
+        Err(crate::history::Refused::Mismatch) => return Err(ShareError::Unencodable),
+        Err(why) => return Err(ShareError::Version(why)),
+    }
+    record.to_code()
 }

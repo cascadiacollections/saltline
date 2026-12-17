@@ -1219,7 +1219,36 @@ spaces, hyphens and, here, line breaks) and checksum as a map's `SL…`
   OFF`; `TOO LONG TO KEEP` is only for a line too long to read back.
 - **PLAY THIS SEED** at a pasted run's end, as at any run's end (§9.4),
   whether the code was kept or not.
-- **Not built:** a QR code.
+- **QR CODE** (built, December 2026) at a replay's end, last on the bar
+  (`Q` with keys; not bindable, like `K`): the same code as a QR symbol
+  over the whole screen, for a friend's phone to scan when there is no
+  chat to send it by, as on a child's phone. The camera app copies the
+  text and PASTE CODE on the other phone watches it. Offered where COPY
+  CODE is and on the same terms (only a record that rebuilds to its own
+  result). The symbol is the bare `SR…` code: digits and capitals, QR's
+  alphanumeric mode, about 350 characters for a 60-shot run, a version 10
+  symbol (`crates/salt-line-godot/src/qr.rs`, Project Nayuki's
+  `qrcodegen` encoder, error correction Low raised to the strongest level
+  that fits the same version). The light UI ground fills the screen, the
+  symbol in the dark ink at the largest whole number of pixels a module
+  that fits between a caption above (`SCAN IT WITH ANOTHER PHONE`) and two
+  below (`COPY THE TEXT THERE, THEN REPLAYS > PASTE CODE`, how to close
+  it); on a phone two pixels a module (about 12 physical pixels). A code too long
+  for one pixel a module (past about 1,800 characters on a phone) says
+  `TOO LONG FOR A QR CODE - USE COPY CODE`. While it is up, a tap
+  anywhere, Back, Confirm or `Q` only puts the bar back, nothing is
+  written, and the screen is held on (until 15 minutes without input, as
+  for any watch), even after the app comes back from the background. Tests read the drawn frame back with an independent
+  decoder (`rqrr`) at three window sizes and three corner pads.
+  **The weak side is iOS:** Android's camera and Lens offer "copy text"
+  for a plain-text symbol, but the iPhone Camera app offers a web search
+  for one, which hands the code to a search engine and makes copying
+  fiddly for a child. Unchecked on a device. **Open:** a link instead of
+  the bare code (a web page or a scheme that opens the game; needs a host,
+  and should stay all capitals to keep alphanumeric mode), the screen at
+  full brightness while it is up (native code on both platforms), a QR on
+  the REPLAYS list's rows and for a map's `SL…` code in the editor, and a
+  controller button for it.
 
 ### 9.8 Later stages (proposed)
 
