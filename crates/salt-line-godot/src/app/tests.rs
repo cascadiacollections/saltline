@@ -96,33 +96,62 @@ fn a_controller_fires_a_live_trial_and_a_resumes_it_from_pause() {
     assert_eq!(trial.simulation.ammo(), paused_ammo, "A resumes from pause");
 }
 
-/// The Drone Trial is the one real-time sim (an accumulator of frame time
-/// stepped at `DT`), so it is the one the frame rate could move. Two
-/// seconds at 30, 60, 90 and 120 Hz, with an aim tap at 0.5 s and shots at
-/// 1.0 and 1.5 s, reach the same tick with the same state and the same
-/// fire commands. Runs and matches resolve a whole shot when it is fired,
-/// so their frame rate only paces the animation.
+/// One second of frames at `hz`, in one of three paces: `Even`, every
+/// frame `1/hz`; `Uneven`, frames 30% long and short by turns; `Micros`,
+/// whole microseconds as the engine's clock counts them (6944 and 6945 at
+/// 144 Hz), spread so the second is exact. Each pace sums to one second.
+fn second_of_frames(hz: u32, pace: Pace) -> Vec<f64> {
+    let n = hz as usize;
+    match pace {
+        Pace::Even => vec![1.0 / f64::from(hz); n],
+        Pace::Uneven => (0..n)
+            .map(|f| {
+                // An odd count leaves the last frame even.
+                let j = if f + 1 == n && n % 2 == 1 {
+                    1.0
+                } else if f % 2 == 0 {
+                    1.3
+                } else {
+                    0.7
+                };
+                j / f64::from(hz)
+            })
+            .collect(),
+        Pace::Micros => (0..n as u64)
+            .map(|f| ((f + 1) * 1_000_000 / n as u64 - f * 1_000_000 / n as u64) as f64 / 1e6)
+            .collect(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    Even,
+    Uneven,
+    Micros,
+}
+
+/// The Drone Trial is the one real-time sim (frame time stepped as whole
+/// `DT` ticks, `frame::TickClock`), so it is the one the frame rate could
+/// move. Three seconds at each refresh rate phones and monitors run, with
+/// even, uneven and whole-microsecond frames: an aim tap on the first
+/// frame, and shots on the first frame of the second and third seconds.
+/// Each reaches tick 360 with the shots on ticks 120 and 240, and the same
+/// state as 60 Hz even. Runs and matches resolve a whole shot when it is
+/// fired, so their frame rate only paces the animation.
 ///
-/// The shots sit exactly on tick boundaries. At some rates (48 and 144 Hz,
-/// say) the summed frame times fall a hair short of one, so a shot is
-/// taken a tick earlier and the round ends a tick short. The trial still
-/// records the tick each shot was fired on, so its replay is exact; real
-/// frame times jitter by far more than that.
+/// A tick due on a frame's last instant runs in that frame, so a shot on
+/// the next frame is taken after it. An `f64` sum of frame times fell a
+/// hair short at 48, 144 and 165 Hz, and the shot went a tick early.
 #[test]
-fn the_trial_is_the_same_at_30_60_90_and_120_hz() {
-    let play = |hz: u32| {
+fn the_trial_is_the_same_at_every_refresh_rate() {
+    let play = |hz: u32, pace: Pace| {
         let mut g = game();
         g.start_trial(7);
-        let frame = 1.0 / f64::from(hz);
-        for i in 0..2 * hz {
-            let i = if i == hz / 2 {
-                keys(&[Key::Up])
-            } else if i == hz || i == 3 * hz / 2 {
-                keys(&[Key::Space])
-            } else {
-                idle()
-            };
-            g.tick(frame, &i);
+        for first in [keys(&[Key::Up]), keys(&[Key::Space]), keys(&[Key::Space])] {
+            for (f, delta) in second_of_frames(hz, pace).into_iter().enumerate() {
+                let i = if f == 0 { first.clone() } else { idle() };
+                g.tick(delta, &i);
+            }
         }
         let t = g.trial.as_ref().unwrap();
         (
@@ -132,12 +161,21 @@ fn the_trial_is_the_same_at_30_60_90_and_120_hz() {
             t.simulation.ammo(),
         )
     };
-    let at_60 = play(60);
-    assert_eq!(at_60.0, 240);
-    assert_eq!(at_60.2.len(), 2, "both shots fired");
-    for hz in [30, 90, 120] {
-        assert_eq!(play(hz), at_60, "{hz} Hz");
+    let at_60 = play(60, Pace::Even);
+    assert_eq!(at_60.0, 360);
+    let fired: Vec<_> = at_60.2.iter().map(|c| c.tick).collect();
+    assert_eq!(fired, [120, 240], "both shots fired on the second");
+    let mut odd = Vec::new();
+    for hz in [30, 48, 50, 60, 75, 90, 120, 144, 165, 240] {
+        for pace in [Pace::Even, Pace::Uneven, Pace::Micros] {
+            let got = play(hz, pace);
+            if got != at_60 {
+                let fired: Vec<_> = got.2.iter().map(|c| c.tick).collect();
+                odd.push((hz, pace, got.0, fired));
+            }
+        }
     }
+    assert!(odd.is_empty(), "differ from 60 Hz even: {odd:?}");
 }
 
 /// Keys that went down this frame and are still held.
