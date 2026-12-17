@@ -1443,21 +1443,38 @@ fn quitting_a_cup_on_its_last_clear_keeps_the_cup() {
 }
 
 #[test]
-fn leaving_the_app_on_a_cup_s_last_clear_saves_the_cup() {
-    // A pause on focus loss froze it instead, so a kill in the background
-    // lost the cup: a cup is never kept to continue.
+fn a_cup_paused_by_the_platform_on_its_last_clear_is_saved() {
+    // The platform pausing the app froze the flight or the hold, so a kill
+    // in the background lost the cup: a cup is never kept to continue. A
+    // focus loss alone (alt-tab, the notification shade) still only pauses.
     for (when, mut g) in [
         ("flight", cup_decided_in_flight()),
         ("hold", cup_decided_in_hold()),
     ] {
-        let fx = g.focus_lost(&[]);
+        g.focus_lost(&[]);
+        assert_eq!(g.mode, Mode::Paused, "{when}: focus lost only pauses");
+        assert!(g.save.cup_best(0xC0FFEE).is_none(), "{when}");
+        let fx = g.app_paused(&[]);
         assert_eq!(g.mode, Mode::GameOver, "{when}: the cup's result");
         assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().screens, 4, "{when}");
+        assert!(g.play.cup_new_best, "{when}");
         assert!(
             fx.iter().any(|e| matches!(e, Effect::Store(_))),
             "{when}: the best is written before the app can be killed: {fx:?}"
         );
     }
+    // Paused by the platform with no focus loss first, and over the
+    // player's own pause, too.
+    let mut g = cup_decided_in_hold();
+    g.app_paused(&[]);
+    assert_eq!(g.mode, Mode::GameOver);
+    assert!(g.save.cup_best(0xC0FFEE).is_some());
+    let mut g = cup_decided_in_flight();
+    tick(&mut g, keys(&[Key::Escape]));
+    assert_eq!(g.mode, Mode::Paused);
+    g.app_paused(&[]);
+    assert_eq!(g.mode, Mode::GameOver);
+    assert!(g.save.cup_best(0xC0FFEE).is_some());
 }
 
 #[test]
@@ -1478,6 +1495,16 @@ fn leaving_a_challenge_as_its_clearing_shell_flies_keeps_the_clear() {
     tick(&mut g, keys(&[Key::R]));
     assert_eq!(g.mode, Mode::Title);
     assert!(g.save.challenge_best(0).is_some(), "quit");
+
+    // Over the player's own pause, as over one from focus loss.
+    let mut g = cleared();
+    tick(&mut g, keys(&[Key::Escape]));
+    g.focus_lost(&[]);
+    assert_eq!(g.mode, Mode::Paused);
+    assert!(
+        g.save.challenge_best(0).is_some(),
+        "paused, then focus lost"
+    );
 
     let mut g = cleared();
     let fx = g.focus_lost(&[]);

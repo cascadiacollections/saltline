@@ -275,12 +275,13 @@ impl Game {
             return;
         }
         self.auto_pause_versus();
-        if self.mode != Mode::Playing {
-            return;
+        // A course's clear already made is kept before the app can be
+        // killed while paused, by this pause or the player's own (a cup's
+        // last waits for `app_paused`).
+        if matches!(self.mode, Mode::Playing | Mode::Paused) {
+            self.settle_decided_clear(false);
         }
-        // A clear already made is kept before the app can be killed while
-        // paused: a cup's last ends now, a course's best is noted.
-        if self.settle_decided_clear() {
+        if self.mode != Mode::Playing {
             return;
         }
         if self.play.run.as_ref().map(|r| r.phase) == Some(Phase::Drafting) {
@@ -295,11 +296,13 @@ impl Game {
     /// Keep a clear the sim has already made while its flight or hold is
     /// still on screen, for a pause that freezes it and may never end (QUIT,
     /// or the app killed in the background). A course's best is noted now
-    /// (`record_challenge_clear`, which the flight's end repeats harmlessly);
-    /// a cup whose last screen it is ends now, with its result, as the hold
-    /// would end it: a cup is never kept to continue, so nothing else would.
-    /// Returns whether the cup ended.
-    pub(super) fn settle_decided_clear(&mut self) -> bool {
+    /// (`record_challenge_clear`, which the flight's end repeats harmlessly).
+    /// With `end_cup`, a cup whose last screen it is ends now, with its
+    /// result, as the hold would end it: a cup is never kept to continue, so
+    /// nothing else would keep it. Not for a mere focus loss (alt-tab, the
+    /// notification shade), which cannot kill the app; only for QUIT and the
+    /// platform pausing the app. Returns whether the cup ended.
+    pub(super) fn settle_decided_clear(&mut self, end_cup: bool) -> bool {
         if self.spectating() || self.play.run.as_ref().map(|r| r.phase) != Some(Phase::Cleared) {
             return false;
         }
@@ -307,7 +310,7 @@ impl Game {
             self.record_challenge_clear();
             return false;
         }
-        if !self.play.cup {
+        if !end_cup || !self.play.cup {
             return false;
         }
         // Resolved on a copy, as `suspend_run` does a shareware cap: only a
@@ -427,7 +430,7 @@ impl Game {
         }
         // So is a cup left on the clear of its last screen, and a course
         // left on a clear keeps it.
-        if self.settle_decided_clear() {
+        if self.settle_decided_clear(true) {
             return;
         }
         // So is one left during the clear of this edition's last screen: the
