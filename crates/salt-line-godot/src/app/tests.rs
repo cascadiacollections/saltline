@@ -1393,6 +1393,108 @@ fn a_cup_that_runs_out_of_shells_is_not_an_ace() {
     assert!(g.save.scores.is_empty());
 }
 
+/// A cup three screens in, the shell that clears its fourth just fired:
+/// the cup is decided, and its flight and clear hold are still to play.
+fn cup_decided_in_flight() -> Game {
+    let mut g = game();
+    g.start_cup(0xC0FFEE);
+    while g.play.run.as_ref().unwrap().screens_cleared < 3 {
+        fire_solver(&mut g);
+        run_until(&mut g, 8000, |g| {
+            g.play.anim.is_none() && g.play.clear_hold <= 0.0
+        });
+    }
+    fire_solver(&mut g);
+    let run = g.play.run.as_ref().unwrap();
+    assert_eq!(run.phase, Phase::Cleared, "band 0 solves in one shot");
+    assert!(g.play.anim.is_some(), "the clearing shell is in the air");
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(g.save.cup_best(0xC0FFEE).is_none());
+    g
+}
+
+/// The same, a frame into the hold on the cleared fourth screen.
+fn cup_decided_in_hold() -> Game {
+    let mut g = cup_decided_in_flight();
+    run_until(&mut g, 8000, |g| g.play.anim.is_none());
+    assert!(g.play.clear_hold > 0.0, "held on the cleared screen");
+    assert_eq!(g.mode, Mode::Playing);
+    g
+}
+
+#[test]
+fn quitting_a_cup_on_its_last_clear_keeps_the_cup() {
+    // The pause froze the flight or the hold, and QUIT left for the title
+    // with the cup never ended: no result, no best. It ends as the hold
+    // would have ended it.
+    for (when, mut g) in [
+        ("flight", cup_decided_in_flight()),
+        ("hold", cup_decided_in_hold()),
+    ] {
+        tick(&mut g, keys(&[Key::Escape]));
+        assert_eq!(g.mode, Mode::Paused, "{when}");
+        tick(&mut g, keys(&[Key::R]));
+        assert_eq!(g.mode, Mode::GameOver, "{when}: the cup's result");
+        assert_eq!(g.cup_result().screens, 4, "{when}");
+        assert!(g.play.cup_new_best, "{when}");
+        assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().screens, 4, "{when}");
+        assert!(g.save.scores.is_empty(), "{when}: not on the endless board");
+    }
+}
+
+#[test]
+fn leaving_the_app_on_a_cup_s_last_clear_saves_the_cup() {
+    // A pause on focus loss froze it instead, so a kill in the background
+    // lost the cup: a cup is never kept to continue.
+    for (when, mut g) in [
+        ("flight", cup_decided_in_flight()),
+        ("hold", cup_decided_in_hold()),
+    ] {
+        let fx = g.focus_lost(&[]);
+        assert_eq!(g.mode, Mode::GameOver, "{when}: the cup's result");
+        assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().screens, 4, "{when}");
+        assert!(
+            fx.iter().any(|e| matches!(e, Effect::Store(_))),
+            "{when}: the best is written before the app can be killed: {fx:?}"
+        );
+    }
+}
+
+#[test]
+fn leaving_a_challenge_as_its_clearing_shell_flies_keeps_the_clear() {
+    // The course's best was kept when the clear's flight ended, so a QUIT
+    // or a kill while the shell was in the air lost a clear already made.
+    let cleared = || {
+        let mut g = game();
+        g.start_challenge(0);
+        fire_solver(&mut g);
+        assert_eq!(g.play.run.as_ref().unwrap().phase, Phase::Cleared);
+        assert!(g.play.anim.is_some());
+        assert_eq!(g.save.challenge_best(0), None);
+        g
+    };
+    let mut g = cleared();
+    tick(&mut g, keys(&[Key::Escape]));
+    tick(&mut g, keys(&[Key::R]));
+    assert_eq!(g.mode, Mode::Title);
+    assert!(g.save.challenge_best(0).is_some(), "quit");
+
+    let mut g = cleared();
+    let fx = g.focus_lost(&[]);
+    assert_eq!(g.mode, Mode::Paused, "the flight is paused, not skipped");
+    assert!(g.save.challenge_best(0).is_some(), "focus lost");
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Store(_))),
+        "written before the app can be killed: {fx:?}"
+    );
+    // Resumed, the flight and the clear play out as before, once.
+    let best = g.save.challenge_best(0);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert_eq!(g.mode, Mode::Playing);
+    run_until(&mut g, 8000, |g| g.play.clear_hold > 0.0);
+    assert_eq!(g.save.challenge_best(0), best);
+}
+
 #[test]
 fn a_worse_cup_is_not_a_new_best_and_an_endless_loss_starts_one() {
     let mut g = game();

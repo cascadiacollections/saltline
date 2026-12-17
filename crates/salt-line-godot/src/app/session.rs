@@ -278,6 +278,11 @@ impl Game {
         if self.mode != Mode::Playing {
             return;
         }
+        // A clear already made is kept before the app can be killed while
+        // paused: a cup's last ends now, a course's best is noted.
+        if self.settle_decided_clear() {
+            return;
+        }
         if self.play.run.as_ref().map(|r| r.phase) == Some(Phase::Drafting) {
             return;
         }
@@ -285,6 +290,44 @@ impl Game {
         self.mode = Mode::Paused;
         // From a notification, outside the frame's before/after compare.
         self.fx.push(Effect::Redraw);
+    }
+
+    /// Keep a clear the sim has already made while its flight or hold is
+    /// still on screen, for a pause that freezes it and may never end (QUIT,
+    /// or the app killed in the background). A course's best is noted now
+    /// (`record_challenge_clear`, which the flight's end repeats harmlessly);
+    /// a cup whose last screen it is ends now, with its result, as the hold
+    /// would end it: a cup is never kept to continue, so nothing else would.
+    /// Returns whether the cup ended.
+    pub(super) fn settle_decided_clear(&mut self) -> bool {
+        if self.spectating() || self.play.run.as_ref().map(|r| r.phase) != Some(Phase::Cleared) {
+            return false;
+        }
+        if self.play.challenge.is_some() || self.play.custom_challenge.is_some() {
+            self.record_challenge_clear();
+            return false;
+        }
+        if !self.play.cup {
+            return false;
+        }
+        // Resolved on a copy, as `suspend_run` does a shareware cap: only a
+        // clear that ends the cup is taken early.
+        let Some(mut run) = self.play.run.clone() else {
+            return false;
+        };
+        if !(run.resolve_clear()
+            && run.screens_cleared >= salt_line_sim::BAND_LEN
+            && !run.is_over())
+        {
+            return false;
+        }
+        self.play.anim = None;
+        self.play.clear_hold = 0.0;
+        self.play.cam_target = 0.0;
+        self.play.cam_x = 0;
+        self.play.run = Some(run);
+        self.finish_cup();
+        true
     }
 
     /// A new run replaces whatever was saved: it is written on the next
@@ -380,6 +423,11 @@ impl Game {
             self.play.anim = None;
             self.play.clear_hold = 0.0;
             self.finish_run();
+            return;
+        }
+        // So is a cup left on the clear of its last screen, and a course
+        // left on a clear keeps it.
+        if self.settle_decided_clear() {
             return;
         }
         // So is one left during the clear of this edition's last screen: the
