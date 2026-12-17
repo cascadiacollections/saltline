@@ -165,7 +165,7 @@ pub const UNITS_PER_SEC: u64 = 9_009_000_000;
 
 /// One sim tick in [`UNITS_PER_SEC`] units.
 pub const UNITS_PER_TICK: u64 = UNITS_PER_SEC / TICKS_PER_SEC;
-const _: () = assert!(UNITS_PER_SEC % TICKS_PER_SEC == 0);
+const _: () = assert!(UNITS_PER_SEC.is_multiple_of(TICKS_PER_SEC));
 
 /// The fixed-timestep accumulator: frame times in, whole sim ticks out.
 ///
@@ -288,7 +288,7 @@ mod tests {
         for hz in [
             30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240, 360,
         ] {
-            assert_eq!(UNITS_PER_SEC % hz, 0, "{hz} Hz");
+            assert!(UNITS_PER_SEC.is_multiple_of(hz), "{hz} Hz");
             let t = ticks_per_frame(vec![1.0 / hz as f64; hz as usize]);
             assert_eq!(t.iter().sum::<u32>(), 120, "{hz} Hz");
         }
