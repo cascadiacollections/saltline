@@ -12,6 +12,12 @@ second. See RELEASING.md for the release steps.
 
 ### Added
 
+- At the end of any replay, QR CODE puts the replay's code up as a QR
+  code, so a friend can scan it with their phone's camera, copy the text,
+  and paste it in their REPLAYS with PASTE CODE. Handy when there is no
+  chat to send the code by. Tap anywhere to close it. With keys, press Q.
+  Q can no longer be bound to another action.
+
 - At the end of a run's replay, PLAY THIS SEED lets you play that same
   world yourself, with the same wind. It works for a friend's code too.
   On a phone, tap the button under the result. With keys, press N (RB on

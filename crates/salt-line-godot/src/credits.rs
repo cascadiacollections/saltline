@@ -1,8 +1,8 @@
 //! Offline credits and license notices, rendered with the game's bitmap font.
 //! The bundled notices come from Godot's LICENSE.txt, gdext's License.txt,
-//! the Cargo.lock versions of glam/libc (MIT option), and qrcodegen's
-//! notice (its source header). Update notices when
-//! replacing dependencies; addon notices remain in their upstream directory.
+//! the Cargo.lock versions of glam/libc (MIT option), and qrcodegen's notice
+//! (its source header). Update notices when replacing dependencies; addon
+//! notices remain in their upstream directory.
 
 const OVERVIEW: &str = "SALT LINE\nCascadia Collections\nCopyright 2026 Cascadia Collections\nSource: github.com/cascadiacollections/saltline\nLicense: MIT\n\nGODOT ENGINE\nGodot Engine contributors\nJuan Linietsky and Ariel Manzur\nLicense: MIT\ngodotengine.org/license\n\nGODOT RUST BINDINGS (GDEXT)\ngodot-rust contributors\nLicense: MPL-2.0\ngithub.com/godot-rust/gdext\nmozilla.org/MPL/2.0\n\nRUST RUNTIME LIBRARIES\nglam - MIT OR Apache-2.0\ngithub.com/bitshifter/glam-rs\nlibc - MIT OR Apache-2.0\ngithub.com/rust-lang/libc\nqrcodegen - Project Nayuki - MIT\nnayuki.io/page/qr-code-generator-library\n\nLINUX DESKTOP INTEGRATION\ngodot-xdg-portals - Kevin Coughlin\nLicense: MIT\ngithub.com/KevinTCoughlin/godot-xdg-portals\ngodot-cpp - Godot Engine contributors (MIT)\nGLib / GIO / GObject (system): LGPL-2.1+\nxdg-desktop-portal (service): LGPL-2.1+\n\nTHANK YOU\nTo the free and open-source communities\nwhose work makes Salt Line possible.";
 

@@ -115,7 +115,7 @@ Still open for a store build:
 - [ ] A playtest pass on an iPhone: the cup (four screens, the grade,
       same seed, next cup), the clear plate, the miss word, the supply
       plate, the daily gust, haptics, and a QR CODE scanned by a second
-      phone and pasted there. The logical buffer is what
+      phone (an iPhone and an Android one) and pasted there. The logical buffer is what
       the tests draw
 - [x] Daily gust stays solvable through the wind cap (band 21), under
       each of −2, −1, +1, +2, including one stack of Ballast,

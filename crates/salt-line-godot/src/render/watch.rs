@@ -59,9 +59,11 @@
 //! At a replay's end QR CODE, last on the bar (`Q` with keys), puts the
 //! code up as a QR symbol over the whole screen (`crate::qr` has the
 //! layout): the light ground, the symbol in the dark ink at a whole number
-//! of pixels a module, a caption above (what to do) and two below (where
-//! the code goes on the other phone, and how to close it). On a
-//! touchscreen the whole screen is the one button, and a tap closes it.
+//! of pixels a module, a caption above (what to do) and two below (how
+//! the code gets into the other phone's game, and how to close it). On a
+//! touchscreen the whole screen is the one button, and a tap closes it;
+//! opened with keys, the first tap makes the touchscreen the input (as
+//! anywhere) and the next closes it.
 
 use super::*;
 use crate::app::KEPT_FOR_NOW;
@@ -104,7 +106,7 @@ const QR_LABEL: &str = "QR CODE";
 /// QR CODE's captions: what to do, above the symbol, and where the code
 /// goes on the other phone, under it. Words a child can follow.
 pub(crate) const QR_SCAN: &str = "SCAN IT WITH ANOTHER PHONE";
-pub(crate) const QR_PASTE: &str = "THEN PASTE THE CODE IN ITS REPLAYS";
+pub(crate) const QR_PASTE: &str = "COPY THE TEXT THERE, THEN REPLAYS > PASTE CODE";
 
 /// The watch bar's buttons: as tall as the aim buttons.
 const BAR_H: i32 = 18;
@@ -565,7 +567,9 @@ impl Painter<'_> {
         // Nothing under it may be tapped: the symbol is all there is.
         self.buttons.clear();
         self.canvas.rect(0, 0, cw, ch, light);
-        match crate::qr::place(qr.size(), cw, ch, pad) {
+        let placed = crate::qr::place(qr.size(), cw, ch, pad);
+        let fits = placed.is_some();
+        match placed {
             Some(p) => {
                 for y in 0..qr.size() {
                     for x in 0..qr.size() {
@@ -577,18 +581,20 @@ impl Painter<'_> {
                 }
             }
             // The window shrank since it was offered: say so, as QR CODE
-            // would have.
+            // would have, and nothing about scanning.
             None => self.centred(ch / 2 - 2, crate::app::QR_TOO_LONG, dark),
         }
-        self.centred(pad + 4, QR_SCAN, dark);
-        self.centred(ch - pad - 17, QR_PASTE, dim);
+        if fits {
+            self.centred(pad + 4, QR_SCAN, dark);
+            self.centred(ch - pad - 16, QR_PASTE, dim);
+        }
         let touch = self.g.input.touch_active;
         let close = if touch {
             "TAP TO CLOSE".to_string()
         } else {
             format!("{}  CLOSE", self.g.input_label(Action::Back))
         };
-        self.centred(ch - pad - 9, &close, dim);
+        self.centred(ch - pad - 8, &close, dim);
         if touch {
             self.touch_button(Rect::new(0, 0, cw, ch), Action::Wb(Wb::QrClose));
         }

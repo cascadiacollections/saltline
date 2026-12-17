@@ -7,6 +7,9 @@
 //! code and nothing else, no link: the game reads a code out of any text a
 //! camera app copies (`Record::from_clipboard`), so a later wrapper (a web
 //! page, a scheme) can be added without making today's symbols unreadable.
+//! A link should stay all capitals (`HTTPS://HOST/R/SR…`): one lower-case
+//! letter puts the whole symbol in byte mode, about 45% bigger, and a
+//! 60-shot run down to one pixel a module.
 //!
 //! The encoder is Project Nayuki's `qrcodegen` (MIT), the reference
 //! implementation: error correction from Low up, raised to the strongest
@@ -26,7 +29,7 @@
 //!   |              .   # ## #  ## #   .            |  a module
 //!   |              .  #### # # ## #   .            |
 //!   |              . . . . . . . . . .             |  quiet zone
-//!   |      THEN PASTE THE CODE IN ITS REPLAYS      |  BOTTOM
+//!   | COPY THE TEXT THERE, THEN REPLAYS > PASTE CODE |  BOTTOM
 //!   |                 TAP TO CLOSE                 |
 //!   +----------------------------------------------+
 //! ```
@@ -44,10 +47,12 @@ use qrcodegen::{QrCode, QrCodeEcc, QrSegment, Version};
 /// Light modules round the symbol, the standard's quiet zone.
 pub const QUIET: i32 = 4;
 /// Pixels above the room for the symbol (inside the screen's corner pad):
-/// a caption line and its margins.
-pub const TOP: i32 = 12;
-/// Pixels below it: two caption lines and their margins.
-pub const BOTTOM: i32 = 20;
+/// a caption line, 4 rows from the pad, and one blank row under it. The
+/// rest of the margin is the quiet zone, inside the room.
+pub const TOP: i32 = 10;
+/// Pixels below it: one blank row, then two caption lines 8 rows apart,
+/// the last 4 rows from the pad.
+pub const BOTTOM: i32 = 18;
 
 /// A QR symbol: `size` by `size` modules, dark or light.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -204,10 +209,12 @@ mod tests {
 
     #[test]
     fn a_long_run_fits_a_phone_at_two_pixels_a_module() {
-        // 180 rows, a phone's rounded corners: version 10, about 350
-        // characters, gets two pixels a module.
-        let p = place(57, 400, 180, 6).unwrap();
-        assert_eq!(p.scale, 2);
+        // 180 rows, a phone's rounded corners (6 today, 10 at the most
+        // the tests try): version 10, about 350 characters, gets two
+        // pixels a module.
+        for pad in [0, 6, 10] {
+            assert_eq!(place(57, 320, 180, pad).unwrap().scale, 2, "pad {pad}");
+        }
         assert_eq!(place(0, 400, 180, 6), None);
     }
 

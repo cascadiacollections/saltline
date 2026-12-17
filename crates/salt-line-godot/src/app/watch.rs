@@ -125,9 +125,10 @@
 //! REPLAYS list watches it. It is offered where COPY CODE is and on the
 //! same terms: only a record that rebuilds to its own result. A tap
 //! anywhere, Back, Confirm or `Q` again puts the bar back. Nothing is
-//! written, and the screen is held on while it is up, even after the app
-//! comes back from the background (a friend may take a while to find
-//! their camera). A code too long for one pixel a module says so, and
+//! written, and the screen is held on while it is up (until 15 minutes
+//! pass without input, as for any watch), even after the app comes back
+//! from the background, where a watch pauses itself (a friend may take a
+//! while to find their camera). A code too long for one pixel a module says so, and
 //! COPY CODE still copies it.
 
 use super::versus::Stage;
@@ -600,9 +601,6 @@ impl Game {
                 Ok(Some(qr)) => {
                     w.qr = Some(qr);
                     w.notice = None;
-                    // Somebody is looking at it: held on even if the app
-                    // was in the background (`screen_awake_wanted`).
-                    w.paused = false;
                 }
                 Ok(None) => w.notice = Some(QR_TOO_LONG),
                 Err(why) => w.notice = Some(why.note()),
@@ -981,8 +979,9 @@ impl Game {
     /// Fire pauses and plays (AGAIN once it has ended); Up steps the speed;
     /// Right skips to the next shot and Down to the next round; at the end,
     /// Star stars it (STAR on the bar), Copy copies its code (COPY CODE),
-    /// `Q` shows it as a QR symbol (QR CODE; while it is up, the next
-    /// input only puts the bar back) and, at a run's end, New Run plays its seed (PLAY THIS SEED, under
+    /// `Q` shows it as a QR symbol (QR CODE; while it is up only a tap,
+    /// Back, Confirm, Fire or `Q` is read, and puts the bar back) and, at
+    /// a run's end, New Run plays its seed (PLAY THIS SEED, under
     /// the result); over a pasted replay, `K` keeps it (KEEP). Mute and F1
     /// are asked first, as in every mode (`handle_global_input`).
     pub(super) fn handle_watch_input(&mut self) {

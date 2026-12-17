@@ -1831,6 +1831,8 @@ fn qr_up(g: &Game) -> bool {
 /// bar back: the replay's end is still there, not left and not played again.
 #[test]
 fn qr_code_at_a_replays_end_shows_its_code_and_back_only_closes_it() {
+    // Read as a key, like K: no `bind` line can take it first.
+    assert_eq!(Key::from_token("Q"), None);
     let (mut g, _, _) = finished(9);
     let record = g.history.last_run.clone().unwrap();
     press(&mut g, Key::W);

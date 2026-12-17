@@ -95,6 +95,9 @@ pub enum Key {
     G,
     J,
     O,
+    /// QR CODE at a replay's end (DESIGN §9.7). Read as a key, as K is,
+    /// so no longer bindable; declared here, after the letters that are,
+    /// because `Key::ALL` keeps the declared order.
     Q,
     /// The debug overlay. Not bindable.
     F1,
@@ -185,9 +188,8 @@ impl Key {
             "G" => Self::G,
             "J" => Self::J,
             "O" => Self::O,
-            "Q" => Self::Q,
             // The map editor's keys E, Z, Y, I, X and P and the replays' K
-            // are read as keys, not through bindings, so no `bind` line may
+            // and Q are read as keys, not through bindings, so no `bind` line may
             // put an action on them, where those screens would take their
             // presses first. The editor reads T and C as keys too, and
             // those two are bindable all the same: they are the default
@@ -837,7 +839,7 @@ mod tests {
     #[test]
     fn every_letter_can_be_bound_unless_a_screen_keeps_it() {
         for c in 'A'..='Z' {
-            let kept = "EZYIXPK".contains(c);
+            let kept = "EZYIXPKQ".contains(c);
             assert_eq!(
                 Key::from_token(&c.to_string()).is_none(),
                 kept,
