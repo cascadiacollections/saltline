@@ -1462,6 +1462,15 @@ jobs:
           test -s build/SaltLine-shareware.apk
           cp build/SaltLine-shareware.apk dist/SaltLine-shareware-android-arm64.apk
           ls -l dist
+      - name: Check Android assets for Cargo fingerprints
+        run: |
+          for apk in dist/*.apk; do
+            unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-entries.txt"
+            if grep -E '^assets/target/.*/build/.*/fingerprint/.*[.]json$' "$RUNNER_TEMP/apk-entries.txt"; then
+              echo "::error::$apk contains Cargo build metadata"
+              exit 1
+            fi
+          done
       # The certificate digest is what decides whether this APK installs over
       # an existing one; print it so a key mix-up is visible in the log.
       - name: signing certificate and version
