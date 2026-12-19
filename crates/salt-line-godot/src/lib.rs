@@ -44,6 +44,9 @@
 //!            resume         the in-progress run file, for CONTINUE
 //!            match_log      the suspended versus match's file, for RESUME MATCH
 //!            crash          the panic hook and its report
+//!            shake          shake detector (presentation only, not the sim)
+//!            bug_report     offline shake-to-report text and GitHub issue URL
+//!            channel        Debug / TestFlight default for shake-to-report
 //! dev        profiling      opt-in (`--features profiling`) frame-upload timing
 //!            perf           debug frame-time overlay, `--salt-bench` soak log,
 //!                           iOS thermal/memory shim
@@ -63,6 +66,8 @@ pub mod aim;
 pub mod app;
 pub mod backdrop;
 pub mod biome;
+pub mod bug_report;
+pub mod channel;
 pub mod cli;
 pub mod crash;
 pub mod credits;
@@ -96,6 +101,7 @@ pub mod save;
 pub mod save_format;
 pub mod scene;
 pub mod seasonal;
+pub mod shake;
 pub mod sky;
 pub mod sprites;
 pub mod strips;

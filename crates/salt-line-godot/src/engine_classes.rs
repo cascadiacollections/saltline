@@ -46,6 +46,7 @@ pub const REQUIRED: &[&str] = &[
     "ResourceLoader",
     "Texture2D",
     "Time",
+    "Viewport",
     "Window",
     // Reached without being named: what the imported sprites and sounds load
     // as, the scene tree the node lives in, and the scripts in godot/ and the
@@ -53,7 +54,6 @@ pub const REQUIRED: &[&str] = &[
     "AudioStreamWAV",
     "CompressedTexture2D",
     "SceneTree",
-    "Viewport",
     "GDScript",
 ];
 

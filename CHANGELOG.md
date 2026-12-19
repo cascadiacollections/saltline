@@ -12,6 +12,14 @@ second. See RELEASING.md for the release steps.
 
 ### Added
 
+- Shake the phone to report a problem. A confirmation asks first, so a
+  mid-run shake does not throw the run away. The report stays on the
+  device: COPY REPORT, or OPEN GITHUB ISSUE, and a screenshot at
+  `user://bug_report.png` you can attach yourself. Nothing is sent
+  anywhere. CONTROLS has SHAKE TO REPORT and REPORT A PROBLEM. The
+  toggle starts on in debug and TestFlight builds, and off in a store
+  release.
+
 - At the end of any replay, QR CODE puts the replay's code up as a QR
   code, so a friend can scan it with their phone's camera, copy the text,
   and paste it in their REPLAYS with PASTE CODE. Handy when there is no

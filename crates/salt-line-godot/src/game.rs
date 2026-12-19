@@ -83,7 +83,7 @@ use godot::classes::{
     window::ContentScaleAspect, AudioStream, AudioStreamPlayer, DisplayServer, Engine, INode2D,
     Image, ImageTexture, Input, InputEvent, InputEventJoypadButton, InputEventJoypadMotion,
     InputEventKey, InputEventMouseMotion, InputEventScreenDrag, InputEventScreenTouch, Node2D, Os,
-    RenderingServer, ResourceLoader, Time,
+    RenderingServer, ResourceLoader, Time, Viewport,
 };
 use godot::global::{JoyAxis, JoyButton, Key};
 use godot::prelude::*;
@@ -367,6 +367,16 @@ impl INode2D for SaltLine {
         }
         self.g = Game::new(mobile, save::load());
         self.g.tier = tier;
+        let os = Os::singleton();
+        self.g.set_host(
+            crate::bug_report::HostInfo {
+                os: os.get_name().to_string(),
+                arch: std::env::consts::ARCH.into(),
+                os_version: os.get_version().to_string(),
+                model: os.get_model_name().to_string(),
+            },
+            os.is_debug_build(),
+        );
         // Versus seeds differ from launch to launch: the wall clock, to the
         // microsecond, read here as the date is.
         let micros = (Time::singleton().get_unix_time_from_system() * 1e6) as u64;
@@ -532,6 +542,8 @@ impl INode2D for SaltLine {
         self.poll_display(capped);
         self.watch_drift(capped);
         self.gather_intents();
+        let accel = Input::singleton().get_accelerometer();
+        self.g.set_accel([accel.x, accel.y, accel.z]);
         // Keep the crash hook's picture of the run current. Taken before this
         // frame's input is acted on, so a panic inside `fire` still reports
         // the aim it fired. The core gets the raw `delta` and caps it itself.
@@ -1134,6 +1146,13 @@ impl SaltLine {
                 }
                 Effect::TrialReplay(text) => {
                     save::write(save::TRIAL_REPLAY_PATH, save::TRIAL_REPLAY_TEMP_PATH, &text);
+                }
+                Effect::CaptureBugScreenshot => self.capture_bug_screenshot(),
+                Effect::OpenUrl(url) => {
+                    let err = Os::singleton().shell_open(&GString::from(url.as_str()));
+                    if err != godot::global::Error::OK {
+                        godot_warn!("salt-line: could not open {url}: {err:?}");
+                    }
                 }
                 Effect::CrashReport(CrashReport::Retire) => {
                     if let (Some(from), Some(to)) = (
@@ -2001,6 +2020,25 @@ impl SaltLine {
         self.shot_path = None;
         self.g.capture_taken();
         self.base().get_tree().quit();
+    }
+
+    /// Viewport PNG at shake time, overwritten so disk use stays one file.
+    /// Falls back to the game canvas if the viewport cannot be read.
+    fn capture_bug_screenshot(&mut self) {
+        let path = crate::bug_report::SCREENSHOT_PATH;
+        let image = self
+            .base()
+            .get_viewport()
+            .and_then(|v: Gd<Viewport>| v.get_texture())
+            .and_then(|t| t.get_image());
+        if let Some(image) = image {
+            let err = image.save_png(&GString::from(path));
+            if err == godot::global::Error::OK {
+                return;
+            }
+            godot_warn!("salt-line: viewport screenshot failed: {err:?}");
+        }
+        self.save_canvas(path);
     }
 
     /// Write the finished backing image to a PNG at artwork resolution.

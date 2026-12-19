@@ -137,6 +137,8 @@
 //! | `CrashReport(Retire)` | the report copied, or a run started | rename the report to the old report | no | yes |
 //! | `History(text)` | a kept run finished (`finish_run`), a kept match left once won (`drop_live_match`), a star set on the REPLAYS list; a star set at a replay's end, or a pasted replay kept, once the watch is over, or as the app is paused or closed (`app/watch.rs`); never otherwise while the demo or a watch runs | `save::write` of `user://history.txt` by way of `history.txt.new` | no | yes |
 //! | `ScreenAwake(on)` | [`Game::take_effects`], whenever [`Game::screen_awake_wanted`] changes: live play or a versus match not paused, a menu-started demo, each until its quiet limit | `DisplayServer::screen_set_keep_on` | no | no |
+//! | `CaptureBugScreenshot` | a shake that opens the confirmation, or REPORT A PROBLEM in Settings | viewport PNG at `user://bug_report.png`, overwriting the last | no | yes |
+//! | `OpenUrl(url)` | OPEN GITHUB ISSUE on the report screen | `OS.shell_open`; the game itself stays offline | no | no |
 //!
 //! # Scoring at most once
 //!
@@ -577,6 +579,11 @@ pub enum Effect {
     History(String),
     /// Persist the completed Drone Trial replay.
     TrialReplay(String),
+    /// Capture the viewport to `user://bug_report.png`, overwriting the last.
+    CaptureBugScreenshot,
+    /// Ask the operating system to open this URL (`OS.shell_open`). The
+    /// game itself makes no network request.
+    OpenUrl(String),
 }
 
 /// What to do with the saved run (DESIGN §9.6). Which files that means is the
@@ -679,6 +686,7 @@ impl Effect {
                 | Effect::CrashReport(_)
                 | Effect::History(_)
                 | Effect::TrialReplay(_)
+                | Effect::CaptureBugScreenshot
         )
     }
 }
@@ -736,6 +744,8 @@ pub struct FrameState {
     haptics: Option<bool>,
     /// The SHAKE setting. On means the landing shake is skipped.
     motion: Option<bool>,
+    /// SHAKE TO REPORT, and which overlay phase is showing.
+    shake_report: (Option<bool>, Option<bug::BugPhase>),
     /// The attract demo running, and the IDLE DEMO setting.
     demo: (bool, Option<bool>),
     /// A watch (paused, speed, ended, entry), the REPLAYS list's chosen
@@ -786,6 +796,8 @@ pub struct Game {
     pub(crate) run_file: RunFileState,
     pub(crate) dev: Dev,
     pub(crate) crash: CrashInfo,
+    /// Shake-to-report: detector, host facts, overlay. Presentation only.
+    pub(crate) bug: bug::BugState,
     /// Local versus: the pre-match choices and the match on screen.
     pub(crate) versus: VersusState,
     /// The versus match found on disk at launch, already checked, that
@@ -1136,6 +1148,7 @@ impl Default for Game {
             },
             dev: Dev::default(),
             crash: CrashInfo::default(),
+            bug: bug::BugState::default(),
             versus: VersusState::default(),
             saved_match: None,
             demo: None,
@@ -1224,6 +1237,9 @@ impl Game {
         if self.watch.as_ref().is_some_and(|w| w.paused) {
             return true;
         }
+        if self.bug_overlay_open() {
+            return true;
+        }
         match self.mode {
             Mode::Paused => true,
             Mode::Trial => self.trial.as_ref().is_some_and(|t| t.paused),
@@ -1284,6 +1300,9 @@ impl Game {
     /// finished. What holds the screen on and asks for desktop GameMode
     /// (the adapter's `is_active_play`).
     pub fn live_play(&self) -> bool {
+        if self.bug_overlay_open() {
+            return false;
+        }
         match self.mode {
             Mode::Playing => true,
             // A finished trial is its result, as `GameOver` is a run's.
@@ -1349,9 +1368,13 @@ impl Game {
         let demo_before = self.in_demo();
         let watch_before = self.watching();
         self.begin_input_frame(delta, intents);
+        self.poll_shake(delta);
         let versus_before = self.versus_screen();
         let editor_before = self.editor_screen();
-        if demo_before {
+        if self.bug_overlay_open() {
+            self.handle_global_input();
+            self.handle_bug_input();
+        } else if demo_before {
             // The demo reads no action: any input ends it, and is spent.
             if self.demo_interrupted(intents) {
                 self.stop_demo();
@@ -1497,7 +1520,7 @@ impl Game {
         // it is still.
         let live = match &self.watch {
             Some(w) => !w.paused,
-            None => self.mode == Mode::Playing || self.demo.is_some(),
+            None => (self.mode == Mode::Playing && !self.bug_overlay_open()) || self.demo.is_some(),
         };
         let run_moving = live && (self.play.anim.is_some() || self.play.clear_hold > 0.0);
         run_moving
@@ -1522,6 +1545,7 @@ impl Game {
     pub fn idle(&self) -> bool {
         self.watch.as_ref().is_some_and(|w| w.paused || w.ended)
             || self.crash.broken
+            || self.bug_overlay_open()
             || !(matches!(self.mode, Mode::Playing | Mode::Versus)
                 || (self.mode == Mode::Trial && self.live_play())
                 || (self.mode == Mode::Editor && self.editor.testing_in_flight()))
@@ -2231,6 +2255,10 @@ impl Game {
             ),
             haptics: self.save.haptics,
             motion: self.save.reduced_motion,
+            shake_report: (
+                self.save.shake_to_report,
+                self.bug.ui.as_ref().map(|u| u.phase),
+            ),
             demo: (self.demo.is_some(), self.save.idle_demo),
             watch: (
                 self.watch_fingerprint(),
@@ -2383,6 +2411,7 @@ impl Game {
     }
 }
 
+pub(crate) mod bug;
 mod controls;
 mod demo;
 mod editor;

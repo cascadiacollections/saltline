@@ -1082,7 +1082,12 @@ impl Game {
     /// focus, and nothing here runs in the demo or for the dev autopilot,
     /// which drive both guns themselves.
     pub(super) fn step_versus_ai(&mut self, delta: f64) -> bool {
-        if self.mode != Mode::Versus || self.spectating() || self.dev.auto || self.unfocused {
+        if self.mode != Mode::Versus
+            || self.spectating()
+            || self.dev.auto
+            || self.unfocused
+            || self.bug_overlay_open()
+        {
             return false;
         }
         let Some(vs) = self.versus.live.as_mut() else {
@@ -1152,7 +1157,7 @@ impl Game {
     /// Walk the playback, announce the landing, then pass the phone or show
     /// the result.
     pub(super) fn step_versus(&mut self, delta: f64) {
-        if self.mode != Mode::Versus {
+        if self.mode != Mode::Versus || self.bug_overlay_open() {
             return;
         }
         let mut sounds = Vec::new();

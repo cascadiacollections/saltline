@@ -361,6 +361,15 @@ impl Game {
                     self.settings.touch();
                     self.play(Sound::Ui);
                 }
+                if self.input.touch.pressed(Action::ShakeReport) || self.pressed(Key::G) {
+                    self.save.shake_to_report = Some(!self.shake_to_report_on());
+                    self.settings.touch();
+                    self.play(Sound::Ui);
+                }
+                if self.input.touch.pressed(Action::ReportProblem) || self.pressed(Key::J) {
+                    self.open_bug_report_from_settings();
+                    return;
+                }
                 if self.action_pressed(Action::Replay) {
                     self.save.bindings.clear();
                     self.settings.touch();

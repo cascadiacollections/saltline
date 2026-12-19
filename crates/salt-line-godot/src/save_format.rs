@@ -19,12 +19,13 @@
 //! seasonal <token>
 //! haptics 1
 //! motion 1
+//! shake_report 1
 //! bind fire SPACE A
 //! run <seed> <screens> <shells> <shots> <daily>
 //! ```
 //!
 //! `version`, `volume`, `muted`, `title_music` and `learned` are always written. Optional
-//! settings (`touch_aim`, `arc_hint`, `last_arc`, `idle_demo`, `controller`, `seasonal`, `haptics`) appear
+//! settings (`touch_aim`, `arc_hint`, `last_arc`, `idle_demo`, `controller`, `seasonal`, `haptics`, `motion`, `shake_report`) appear
 //! only once the player has chosen a value. There is one `challenge` line per bundled challenge
 //! cleared and one `custom_challenge` line per custom layout cleared (each keeping the most
 //! shells left over), one `cup` line per remembered seed (aces, then screens,
@@ -249,6 +250,10 @@ pub struct Save {
     /// Landing shake off. `None` until the player toggles SHAKE in Controls,
     /// which reads as on. Not a sim input.
     pub reduced_motion: Option<bool>,
+    /// Shake-to-report. `None` until the player toggles SHAKE TO REPORT;
+    /// the default is then on in Debug / TestFlight and off in a store
+    /// release. Not a sim input.
+    pub shake_to_report: Option<bool>,
     /// The file on disk was written by a newer build than this one. The save
     /// is treated as empty and, more importantly, is never overwritten — a
     /// player who downgrades for one session should not lose their board.
@@ -376,6 +381,7 @@ impl Default for Save {
             seasonal: None,
             haptics: None,
             reduced_motion: None,
+            shake_to_report: None,
             from_the_future: false,
             unreadable: false,
         }
@@ -474,6 +480,13 @@ impl Save {
                 }
                 Some("motion") => {
                     save.reduced_motion = match it.next() {
+                        Some("1") => Some(true),
+                        Some("0") => Some(false),
+                        _ => None,
+                    }
+                }
+                Some("shake_report") => {
+                    save.shake_to_report = match it.next() {
                         Some("1") => Some(true),
                         Some("0") => Some(false),
                         _ => None,
@@ -599,6 +612,9 @@ impl Save {
         }
         if let Some(on) = self.reduced_motion {
             out.push_str(&format!("motion {}\n", on as u8));
+        }
+        if let Some(on) = self.shake_to_report {
+            out.push_str(&format!("shake_report {}\n", on as u8));
         }
         for (action, key, pad) in &self.bindings {
             out.push_str(&format!("bind {action} {key} {pad}\n"));
@@ -990,6 +1006,21 @@ mod tests {
             assert_eq!(Save::parse(&chosen.serialize()).haptics, Some(on));
         }
         assert_eq!(Save::parse("haptics maybe\n").haptics, None);
+    }
+
+    #[test]
+    fn the_shake_to_report_setting_defaults_for_old_saves_and_is_saved_once_toggled() {
+        let old = Save::parse("version 2\nvolume 70\n");
+        assert_eq!(old.shake_to_report, None);
+        assert!(!old.serialize().contains("shake_report"));
+        for on in [true, false] {
+            let chosen = Save {
+                shake_to_report: Some(on),
+                ..Save::default()
+            };
+            assert_eq!(Save::parse(&chosen.serialize()).shake_to_report, Some(on));
+        }
+        assert_eq!(Save::parse("shake_report maybe\n").shake_to_report, None);
     }
 
     #[test]

@@ -271,6 +271,8 @@ persisted replays and produce a cross-platform digest.
 | S | Y (REPLAYS list, a replay's end) | the star beside a row; STAR at a replay's end | Star a replay to keep it for good, or take its star off (see below) |
 | D | D-pad down (on Controls) | IDLE DEMO | Start the demo by itself after 30 s on the title (on by default) |
 | — | — | VIBRATION (on Controls) | On a phone, feel the recoil, each landing and a collapse (on by default) |
+| G | — | SHAKE TO REPORT (on Controls) | Shake the phone to report a problem (on in debug and TestFlight, off in a store release) |
+| J | — | REPORT A PROBLEM (on Controls) | Open the offline bug report without shaking |
 | U | RB (on Controls) | SEASONAL | Cycle automatic, off, Halloween, Thanksgiving and Christmas target art |
 | C | X | COPY SEED | Copy the seed (on the run-over screen) |
 | R | Y | SAME SEED AGAIN | Replay the same seed |
@@ -876,6 +878,15 @@ seed, width, screen and shot log (enough to replay it). **COPY REPORT** puts it
 on the clipboard; the next launch offers **COPY LAST CRASH REPORT** on the title
 screen, then keeps the file as `crash-old.txt`. Nothing leaves the device unless
 you paste it somewhere.
+
+On a phone you can also shake to report a problem that did not crash. The
+game asks **REPORT A PROBLEM?** first, so a shake mid-run does not throw the
+run away. **REPORT** opens a screen with **COPY REPORT** and **OPEN GITHUB
+ISSUE**; **CANCEL** resumes. The same report is **REPORT A PROBLEM** on
+CONTROLS / AUDIO, and **SHAKE TO REPORT** turns the gesture off. Debug and
+TestFlight builds start with the gesture on; a store release starts with it
+off. A screenshot is saved at `user://bug_report.png` for you to attach if
+you want. Nothing is sent anywhere.
 
 Open an issue with the bug template and paste the report, or the seed if
 nothing crashed. The files live in Godot's user data folder:

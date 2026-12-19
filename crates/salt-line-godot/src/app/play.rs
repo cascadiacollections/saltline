@@ -296,7 +296,7 @@ impl Game {
     /// shot replay, the clear hold and its pan, the end of the run, and the
     /// camera.
     pub(super) fn step(&mut self, delta: f64) {
-        if self.mode != Mode::Playing {
+        if self.mode != Mode::Playing || self.bug_overlay_open() {
             return;
         }
         if self.play.supply_cheer > 0.0 {
