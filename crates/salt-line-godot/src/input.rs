@@ -305,6 +305,12 @@ pub enum Action {
     Haptics,
     /// Controls: landing shake on or off. Off is reduced motion.
     Motion,
+    /// Controls: SHAKE TO REPORT on or off. Not the landing-shake toggle.
+    ShakeReport,
+    /// Controls: REPORT A PROBLEM, and the confirmation's REPORT button.
+    ReportProblem,
+    /// Report screen: OPEN GITHUB ISSUE.
+    OpenIssue,
     /// A seed keypad key: types its character.
     Type(char),
     /// The seed keypad's DEL.
@@ -477,6 +483,9 @@ impl Action {
             | Self::AimMode
             | Self::ArcHint
             | Self::Haptics
+            | Self::ShakeReport
+            | Self::ReportProblem
+            | Self::OpenIssue
             | Self::Type(_)
             | Self::Delete
             | Self::Edit(_)

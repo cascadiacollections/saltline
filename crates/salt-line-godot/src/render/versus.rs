@@ -513,7 +513,7 @@ impl Painter<'_> {
         self.render_versus_hud(vs, aiming);
 
         match vs.stage {
-            _ if vs.paused => self.render_pause(),
+            _ if vs.paused && !self.g.bug_overlay_open() => self.render_pause(),
             Stage::Handoff => self.render_handoff(vs),
             Stage::Result => self.render_result(vs),
             Stage::Aiming | Stage::Flight => {}

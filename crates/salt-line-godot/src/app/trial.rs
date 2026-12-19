@@ -125,6 +125,9 @@ impl Game {
     }
 
     pub(super) fn step_trial(&mut self, delta: f64) {
+        if self.bug_overlay_open() {
+            return;
+        }
         let Some(trial) = self.trial.as_mut() else {
             return;
         };

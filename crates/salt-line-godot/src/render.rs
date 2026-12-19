@@ -165,6 +165,9 @@ pub fn frame(
     if g.watching() {
         p.render_watch_bar();
     }
+    if g.bug_overlay_open() {
+        p.render_bug_overlay();
+    }
 }
 
 /// [`frame`], for a canvas that keeps the last frame: of a frame of play,
@@ -364,7 +367,7 @@ impl Painter<'_> {
                 };
                 self.centred(prompt_y, "ENTER / A REPLAY   ESC / B TITLE", fg);
             }
-        } else if trial_state.paused {
+        } else if trial_state.paused && !self.g.bug_overlay_open() {
             self.centred(65, "PAUSED", alert);
             if self.g.input.touch_active {
                 let y = height - 22 - ey;
@@ -824,6 +827,13 @@ impl Painter<'_> {
                 };
                 self.menu_row_at(y, Action::Motion, shake, fg, -w / 4);
                 y = self.menu_row_at(y, Action::Haptics, buzz, fg, w / 4);
+                let shake_report = if self.g.shake_to_report_on() {
+                    "SHAKE TO REPORT: ON"
+                } else {
+                    "SHAKE TO REPORT: OFF"
+                };
+                self.menu_row_at(y, Action::ShakeReport, shake_report, fg, -w / 4);
+                y = self.menu_row_at(y, Action::ReportProblem, "REPORT A PROBLEM", fg, w / 4);
                 let aim = match self.g.touch_aim() {
                     TouchAim::Buttons => "AIM: BUTTONS",
                     TouchAim::Drag => "AIM: DRAG",
@@ -837,9 +847,10 @@ impl Painter<'_> {
                     };
                     y = self.menu_row(y, Action::ArcHint, "", arc, fg);
                 }
-                y += 4;
-                y = self.menu_row(y, Action::Confirm, "", "CREDITS / LICENSES", fg);
-                self.menu_row(y, Action::Back, "", "BACK", fg);
+                // Credits and Back share a row: SHAKE TO REPORT took the
+                // spare line the screen used to have.
+                self.menu_row_at(y, Action::Confirm, "CREDITS / LICENSES", fg, -w / 4);
+                self.menu_row_at(y, Action::Back, "BACK", fg, w / 4);
             }
             Mode::Controls => {
                 self.centred(y, "SETTINGS", fg);
@@ -906,11 +917,20 @@ impl Painter<'_> {
                     self.g.save.seasonal.unwrap_or_default().label()
                 );
                 self.centred(y, &season, fg);
-                y += 9;
+                y += 7;
+                let on = if self.g.shake_to_report_on() {
+                    "ON"
+                } else {
+                    "OFF"
+                };
+                self.centred(y, &format!("G  SHAKE TO REPORT: {on}"), fg);
+                y += 7;
+                self.centred(y, "J  REPORT A PROBLEM", fg);
+                y += 8;
                 self.centred(y, "EDIT bind LINES IN salt_line.txt TO REMAP", dim);
                 y += 7;
                 self.centred(y, "FORMAT: bind ACTION KEY PAD", dim);
-                y += 9;
+                y += 8;
                 let confirm = self.g.input_label(Action::Confirm);
                 self.centred(y, &format!("{confirm}  CREDITS / LICENSES"), fg);
                 y += 9;
@@ -1405,7 +1425,7 @@ impl Painter<'_> {
         if phase == Phase::Drafting && !watch_over {
             self.render_draft(&offers, &loadout);
         }
-        if self.g.mode == Mode::Paused {
+        if self.g.mode == Mode::Paused && !self.g.bug_overlay_open() {
             self.render_pause();
         }
     }
@@ -2122,6 +2142,74 @@ impl Painter<'_> {
                 &format!("{key}  MAKE MAP OF THIS ROUND"),
                 dim,
             );
+        }
+    }
+
+    /// Confirmation or the report screen, over whatever was showing.
+    fn render_bug_overlay(&mut self) {
+        let pal = self.pal;
+        let fg = pal.get(slot::UI_FG);
+        let dim = pal.get(slot::SKY_LO);
+        let alert = pal.get(slot::ALERT);
+        let (w, h) = (self.canvas.w, self.canvas.h);
+        let Some(ui) = self.g.bug.ui.as_ref() else {
+            return;
+        };
+        match ui.phase {
+            crate::app::bug::BugPhase::Confirm => {
+                let ph = 56;
+                let top = (h - ph) / 2;
+                self.canvas.plate((w - 170) / 2, top, 170, ph, pal);
+                self.centred(top + 8, "REPORT A PROBLEM?", fg);
+                if self.g.input.touch_active {
+                    let y = self.menu_row(top + 24, Action::Confirm, "", "REPORT", fg);
+                    self.menu_row(y, Action::Back, "", "CANCEL", fg);
+                } else {
+                    let confirm = self.g.input_label(Action::Confirm);
+                    let back = self.g.input_label(Action::Back);
+                    self.centred(top + 24, &format!("{confirm}  REPORT"), fg);
+                    self.centred(top + 34, &format!("{back}  CANCEL"), fg);
+                }
+            }
+            crate::app::bug::BugPhase::Report => {
+                self.canvas.fill(pal.get(slot::UI_BG));
+                let mut y = 18;
+                self.centred(y, "REPORT A PROBLEM", alert);
+                y += 12;
+                self.centred(y, "NOTHING WAS SENT ANYWHERE.", dim);
+                y += 10;
+                self.centred(y, "COPY REPORT, OR OPEN A GITHUB ISSUE.", dim);
+                y += 14;
+                let copy = self.g.input_label(Action::Copy);
+                y = self.menu_row(
+                    y,
+                    Action::Copy,
+                    &format!("{copy}      COPY REPORT"),
+                    "COPY REPORT",
+                    fg,
+                );
+                let confirm = self.g.input_label(Action::Confirm);
+                y = self.menu_row(
+                    y,
+                    Action::OpenIssue,
+                    &format!("{confirm}  OPEN GITHUB ISSUE"),
+                    "OPEN GITHUB ISSUE",
+                    fg,
+                );
+                y += 4;
+                self.centred(y, "SCREENSHOT SAVED AT", dim);
+                y += 8;
+                self.centred(y, self.g.bug_screenshot_path(), fg);
+                y += 8;
+                self.centred(y, "ATTACH IT YOURSELF IF YOU WANT.", dim);
+                y += 14;
+                let back = self.g.input_label(Action::Back);
+                self.menu_row(y, Action::Back, &format!("{back}  BACK"), "BACK", fg);
+                if self.g.status_time > 0.0 {
+                    let text = self.g.status.clone();
+                    self.centred(h - 16, &text, alert);
+                }
+            }
         }
     }
 }

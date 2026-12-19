@@ -3353,3 +3353,98 @@ fn each_screen_reads_distinct_default_pad_buttons() {
         clashes.join("\n")
     );
 }
+
+fn prime_shake(g: &mut Game) {
+    g.bug.default_on = true;
+    for _ in 0..30 {
+        g.set_accel([0.0, -9.81, 0.0]);
+        tick(g, idle());
+    }
+}
+
+fn shake_until_overlay(g: &mut Game) {
+    for i in 0..30 {
+        let x = if i % 2 == 0 { 22.0 } else { -22.0 };
+        g.set_accel([x, -9.81, 0.0]);
+        tick(g, idle());
+        if g.bug_overlay_open() {
+            return;
+        }
+    }
+    panic!("shake did not open the overlay");
+}
+
+#[test]
+fn shake_pauses_a_run_and_cancel_resumes_it() {
+    let mut g = playing(1);
+    assert_eq!(g.mode, Mode::Playing);
+    let shells = g.play.run.as_ref().unwrap().shells;
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert!(g.bug_overlay_open());
+    assert_eq!(g.mode, Mode::Playing, "the run stays under the overlay");
+    assert!(!g.live_play());
+    // A shot must not fire while the confirmation is up.
+    tick(&mut g, keys(&[Key::Space]));
+    assert_eq!(g.play.run.as_ref().unwrap().shells, shells);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert!(!g.bug_overlay_open());
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(g.live_play());
+}
+
+#[test]
+fn shake_is_ignored_while_the_overlay_is_open() {
+    let mut g = playing(2);
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    // Cooldown would also block, but the overlay check is the one named.
+    g.bug.detector = crate::shake::Detector::default();
+    prime_shake(&mut g);
+    for i in 0..30 {
+        let x = if i % 2 == 0 { 22.0 } else { -22.0 };
+        g.set_accel([x, -9.81, 0.0]);
+        tick(&mut g, idle());
+    }
+    assert!(g.bug_overlay_open());
+    tick(&mut g, keys(&[Key::Enter]));
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+    let text = g.bug.ui.as_ref().unwrap().text.clone();
+    assert!(text.contains("Nothing was sent anywhere."), "{text}");
+    assert!(text.contains("screenshot: user://bug_report.png"), "{text}");
+}
+
+#[test]
+fn shake_to_report_toggle_is_saved_and_settings_can_open_a_report() {
+    let mut g = game();
+    g.mode = Mode::Controls;
+    g.bug.default_on = true;
+    assert!(g.shake_to_report_on());
+    tick(&mut g, keys(&[Key::G]));
+    assert_eq!(g.save.shake_to_report, Some(false));
+    assert!(!g.shake_to_report_on());
+    tick(&mut g, keys(&[Key::J]));
+    assert!(g.bug_overlay_open());
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+}
+
+#[test]
+fn shake_does_nothing_when_the_setting_is_off() {
+    let mut g = playing(3);
+    g.bug.default_on = false;
+    g.save.shake_to_report = Some(false);
+    prime_shake(&mut g);
+    g.bug.default_on = false;
+    for i in 0..30 {
+        let x = if i % 2 == 0 { 22.0 } else { -22.0 };
+        g.set_accel([x, -9.81, 0.0]);
+        tick(&mut g, idle());
+    }
+    assert!(!g.bug_overlay_open());
+}
