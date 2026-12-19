@@ -2,7 +2,8 @@
 resolver = "2"
 members = ["crates/salt-line-sim", "crates/salt-line-godot"]
 # Fuzzing lives in its own workspace (fuzz/Cargo.toml) and needs nightly.
-exclude = ["fuzz"]
+# The dual-build codec harness (verify/codec) is its own workspace too.
+exclude = ["fuzz", "verify/codec"]
 
 [workspace.package]
 version = "0.2.0"

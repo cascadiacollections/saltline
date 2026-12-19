@@ -77,6 +77,7 @@ instead of failing loudly.
 |---|---|
 | `design/DESIGN.md` | Full specification — mechanics, terrain, modifiers, art |
 | `crates/salt-line-sim` | The whole game. No Godot dependency, no runtime dependencies at all |
+| `verify/codec/` | Dual-build rustc + proved Rattle check of the share-code codec |
 | `crates/salt-line-godot` | Rendering, input, UI. Draws what the sim says is true |
 | `art/` | Source artwork, detailed game sprites, native fallback, UI palette and app icons |
 | `tools/export_sprites.py` | Exports authored Aseprite artwork and embedded textures |
@@ -553,6 +554,10 @@ parser, the seed parser and replay reconstruction; run one locally with
 `just deny` (cargo-deny, `deny.toml`) checks the dependency tree for security
 advisories, disallowed licences and unknown sources. CI runs it on every pull
 request.
+`verify/codec/` is a dual-build of the integer share-code codec: rustc and
+proved Rattle run the same vectors and must print the same digest. See
+`verify/codec/README.md`. The workflow `rattle-codec.yml` runs that check on
+Linux x86-64.
 
 ```sh
 # Solvability: 5,000 screens across 50 seeds, and the candidate histogram that
