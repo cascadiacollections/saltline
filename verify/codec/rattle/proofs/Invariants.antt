@@ -1,0 +1,54 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌
+from RattleGenerated.Prelude use length
+from Rattle.rattle.crate.given use
+  codec-impl-BitWriter-put-given,
+  codec-impl-BitReader-a-get-given,
+  codec-put_rice-given,
+  codec-get_gamma-given,
+  codec-base32-given,
+  codec-unbase32-given,
+  codec-candidates-given
+
+abbrev pub codec-impl-BitWriter-put {𝓁} : codec-impl-BitWriter-put-given {𝓁, _}
+codec-impl-BitWriter-put = record {
+  loop-i = λ now. now.self.old.used ≤ 7;
+}
+
+abbrev pub codec-impl-BitReader-a-get {𝓁} : codec-impl-BitReader-a-get-given {𝓁, _}
+codec-impl-BitReader-a-get = record {
+  loop-i = λ now. now.i ≤ 32;
+}
+
+abbrev pub codec-put_rice {𝓁} : codec-put_rice-given {𝓁, _}
+codec-put_rice = record {
+  loop-i = λ now. now.i ≤ now.q;
+  loop-i-else-q-lt24 = λ now. now.i ≤ 24;
+}
+
+abbrev pub codec-get_gamma {𝓁} : codec-get_gamma-given {𝓁, _}
+codec-get_gamma = record {
+  loop-r = λ now. now.zeros ≤ 32;
+}
+
+abbrev pub codec-base32 {𝓁} : codec-base32-given {𝓁, _}
+codec-base32 = record {
+  loop-i = λ now. now.bits < 8;
+  loop-bits = λ now. now.bits < 16;
+}
+
+abbrev pub codec-unbase32 {𝓁} : codec-unbase32-given {𝓁, _}
+codec-unbase32 = record {
+  loop-c = λ now. now.bits < 8;
+}
+
+abbrev pub codec-candidates {𝓁} : codec-candidates-given {𝓁, _}
+codec-candidates = record {
+  loop-i = λ now. now.starts ≤ 8;
+  loop-j = λ now. now.j ≤ length now.p;
+  loop-k = λ now. now.k ≤ length now.chars;
+  loop-keep = λ now. now.keep ≤ length now.words;
+  loop-w = λ now. now.w ≤ now.keep;
+}

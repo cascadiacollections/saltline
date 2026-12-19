@@ -1,0 +1,11 @@
+//! Proved Rattle harness: decode never panics, vectors match rustc.
+
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod codec;
+mod vectors;
+
+fn main() {
+    print!("{}", vectors::transcript());
+}

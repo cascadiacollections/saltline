@@ -1,0 +1,13 @@
+# Dual-build rustc harness for the share-code codec. Its own workspace, like
+# `fuzz/`, so nothing here reaches a build of the game.
+[package]
+name = "salt-line-codec-vectors"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[workspace]
+
+[[bin]]
+name = "codec-vectors"
+path = "src/main.rs"

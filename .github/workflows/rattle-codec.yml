@@ -1,0 +1,42 @@
+# Dual-build rustc + proved Rattle check for the integer share-code codec.
+# Linux x86-64 only: Rattle targets that platform, and this workflow adds
+# no macOS or Windows jobs. The installer and the proved dual-build live in
+# KevinTCoughlin/rattle-action; this file only checks the generated sources
+# and then calls that action.
+name: rattle-codec
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    name: rustc + proved rattle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+
+      - name: generated Rattle sources match the rustc dialect
+        run: python3 tools/gen_rattle_codec.py --check
+
+      # v1 / v1.0.0 is commit 223ce5595babcc962ee82311b2f341d0f110c9a8.
+      # Pin the commit, as the other workflows pin theirs.
+      - uses: KevinTCoughlin/rattle-action@223ce5595babcc962ee82311b2f341d0f110c9a8 # v1.0.0
+        with:
+          crate: verify/codec/rattle
+          rustc-crate: verify/codec
