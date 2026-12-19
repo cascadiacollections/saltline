@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Dual-build check: rustc and proved Rattle run the same share-code vectors
 # and must print the same transcript. Needs Linux x86-64 with AVX2 and a
-# Rattle toolchain on PATH (`rattle-run`) whose compiler hash matches the
-# pin below.
+# Rattle toolchain on PATH (`rattle-run`). CI runs the same comparison
+# through KevinTCoughlin/rattle-action.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,7 +22,8 @@ if ! command -v rattle-run > /dev/null; then
 fi
 
 # Proved mode: bodies, theorem, verdict. Not `rattle build --unproved`.
-rattle-run --proved --name codec_rattle verify/codec/rattle > "$rattle_out"
+# The crate name is the folder name, which is what rattle-action passes too.
+rattle-run --proved --name rattle verify/codec/rattle > "$rattle_out"
 
 if ! diff -u "$rustc_out" "$rattle_out"; then
   echo "rustc and proved Rattle transcripts differ" >&2

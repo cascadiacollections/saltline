@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌
 from RattleGenerated.Prelude use length
-from Rattle.codec_rattle.crate.given use
+from Rattle.rattle.crate.given use
   codec-impl-BitWriter-put-given,
   codec-impl-BitReader-a-get-given,
   codec-put_rice-given,

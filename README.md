@@ -557,7 +557,7 @@ request.
 `verify/codec/` is a dual-build of the integer share-code codec: rustc and
 proved Rattle run the same vectors and must print the same digest. See
 `verify/codec/README.md`. The workflow `rattle-codec.yml` runs that check on
-Linux x86-64.
+Linux x86-64 through `KevinTCoughlin/rattle-action`.
 
 ```sh
 # Solvability: 5,000 screens across 50 seeds, and the candidate histogram that

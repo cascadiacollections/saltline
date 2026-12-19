@@ -56,8 +56,13 @@ bash tools/rattle_codec_check.sh
 ```
 
 The GitHub Actions workflow `rattle-codec.yml` does the same on
-`ubuntu-24.04`. It pins the rattleup archive by SHA-256 and checks the
-compiler hash before proving.
+`ubuntu-24.04`. It checks that the generated Rattle sources match the
+rustc dialect, then runs
+[`KevinTCoughlin/rattle-action`](https://github.com/KevinTCoughlin/rattle-action)
+(`v1.0.0`, commit `223ce5595babcc962ee82311b2f341d0f110c9a8`) with
+`crate: verify/codec/rattle` and `rustc-crate: verify/codec`. That action
+installs the same pinned rattleup archive, proves the crate, and fails if
+the rustc and Rattle transcripts diverge.
 
 Rattle is a research preview, not a security audit. A green proved build
 is a checked verdict about this crate's MIR, not a claim about the rest

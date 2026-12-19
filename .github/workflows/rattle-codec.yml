@@ -1,6 +1,8 @@
 # Dual-build rustc + proved Rattle check for the integer share-code codec.
 # Linux x86-64 only: Rattle targets that platform, and this workflow adds
-# no macOS or Windows jobs.
+# no macOS or Windows jobs. The installer and the proved dual-build live in
+# KevinTCoughlin/rattle-action; this file only checks the generated sources
+# and then calls that action.
 name: rattle-codec
 
 on:
@@ -29,29 +31,12 @@ jobs:
         with:
           toolchain: stable
 
-      - name: install pinned Rattle (rattleup rattle-3237c1496)
-        env:
-          RATTLEUP_TAG: rattle-3237c1496
-          ARCHIVE: rattle-x86_64-linux.tar.zst
-          ARCHIVE_SHA256: 71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
-          COMPILER_SHA256: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
-        run: |
-          set -euo pipefail
-          if ! grep -qw avx2 /proc/cpuinfo; then
-            echo "this runner does not report AVX2" >&2
-            exit 1
-          fi
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq zstd
-          base="https://github.com/mikamika06/rattleup/releases/download/${RATTLEUP_TAG}"
-          curl -fsSL --retry 3 -o "$ARCHIVE" "$base/$ARCHIVE"
-          echo "$ARCHIVE_SHA256  $ARCHIVE" | sha256sum -c -
-          mkdir -p "$HOME/.rattle-unpack"
-          zstd -dc "$ARCHIVE" | tar -xf - -C "$HOME/.rattle-unpack"
-          home="$HOME/.rattle-unpack/rattle-x86_64-linux"
-          echo "$COMPILER_SHA256  $home/bin/rattle" | sha256sum -c -
-          echo "RATTLE_HOME=$home" >> "$GITHUB_ENV"
-          echo "$home/bin" >> "$GITHUB_PATH"
+      - name: generated Rattle sources match the rustc dialect
+        run: python3 tools/gen_rattle_codec.py --check
 
-      - name: rustc and proved Rattle transcripts match
-        run: bash tools/rattle_codec_check.sh
+      # v1 / v1.0.0 is commit 223ce5595babcc962ee82311b2f341d0f110c9a8.
+      # Pin the commit, as the other workflows pin theirs.
+      - uses: KevinTCoughlin/rattle-action@223ce5595babcc962ee82311b2f341d0f110c9a8 # v1.0.0
+        with:
+          crate: verify/codec/rattle
+          rustc-crate: verify/codec
