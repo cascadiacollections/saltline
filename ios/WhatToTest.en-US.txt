@@ -1,0 +1,15 @@
+Salt Line 0.2.0 development preview. Internal TestFlight build.
+
+Please play in landscape on an iPhone or iPad and say what feels wrong.
+
+What to try
+- Daily run, a typed seed, and CONTINUE after quitting mid-run.
+- The four-screen cup. It ends on ACE, NICE, OK, or CLEAR. CONTINUE should still resume the endless run, not the cup.
+- Challenge course, local versus against a person or the AI, and the map editor.
+- Replays: WATCH, STAR, QR CODE, PASTE CODE, and PLAY THIS SEED.
+- Touch aim, FIRE, pause, and the home-indicator inset on a gesture-bar phone.
+- Shake to report, or CONTROLS > REPORT A PROBLEM. The report stays on the device. Copy it or open a GitHub issue, and attach the screenshot yourself.
+
+Notes
+- Free development preview. Nothing is for sale.
+- Saves stay on the device. Builds expire after 90 days.

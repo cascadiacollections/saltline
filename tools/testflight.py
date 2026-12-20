@@ -26,6 +26,9 @@ profile needs an Admin team key.
 An upload exports an IPA (destination=export) and sends it with xcrun
 altool. destination=upload ignores -authenticationKeyPath on a CI runner
 and asks for a signed-in Apple ID, which the runner does not have.
+After a successful upload with the API key, the script waits for the
+build in App Store Connect and sets TestFlight What to Test from
+ios/WhatToTest.en-US.txt.
 """
 import argparse
 import base64
@@ -39,7 +42,9 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import godot_template
@@ -52,6 +57,15 @@ BUNDLE = "com.cascadiacollections.saltline"
 # The iOS preset's application/min_ios_version (Justfile ios_min). The Rust
 # binary is linked at this floor.
 IOS_MIN = "16.0"
+# TestFlight "What to Test" for locale en-US. Apple's limit is 4000 characters.
+WHAT_TO_TEST = ROOT / "ios" / "WhatToTest.en-US.txt"
+WHAT_TO_TEST_LOCALE = "en-US"
+WHAT_TO_TEST_MAX = 4000
+# Bounded wait for the uploaded build to appear in App Store Connect.
+BUILD_POLL_TIMEOUT = 20 * 60
+BUILD_POLL_INTERVAL = 20
+# Refresh the 10-minute JWT before it expires while polling.
+_ASC_TOKEN_REFRESH = 480
 
 def run(*args, **kwargs):
     subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True, **kwargs)
@@ -1100,6 +1114,287 @@ def upload_with_altool(ipa, source, key_id, issuer, work, home=None, runner=None
         for path in created:
             path.unlink(missing_ok=True)
 
+def read_what_to_test(path=None):
+    """Tester notes from ios/WhatToTest.en-US.txt.
+
+    The file must exist, be non-empty after stripping, and stay within
+    Apple's 4000-character What to Test limit. Surrounding whitespace is
+    dropped; the returned text is what App Store Connect stores.
+    """
+    notes_path = WHAT_TO_TEST if path is None else Path(path)
+    if not notes_path.is_file():
+        raise ValueError(f"Missing TestFlight What to Test notes: {notes_path}")
+    try:
+        text = notes_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{notes_path} is not UTF-8 text.") from exc
+    notes = text.strip()
+    if not notes:
+        raise ValueError(f"{notes_path} is empty.")
+    if len(notes) > WHAT_TO_TEST_MAX:
+        raise ValueError(
+            f"{notes_path} is {len(notes)} characters; "
+            f"TestFlight What to Test allows {WHAT_TO_TEST_MAX}."
+        )
+    return notes
+
+def copy_what_to_test(dest_dir, notes=None):
+    """Write the validated notes next to the archive output."""
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / WHAT_TO_TEST.name
+    body = notes if notes is not None else read_what_to_test()
+    dest.write_text(body + "\n", encoding="utf-8")
+    return dest
+
+def ios_short_version(preset_text=None):
+    """CFBundleShortVersionString from the iOS export preset."""
+    text = (
+        preset_text if preset_text is not None
+        else (ROOT / "export_presets.cfg").read_text(encoding="utf-8")
+    )
+    match = re.search(
+        r'(?m)^name="iOS"\n(?:.*\n)*?^application/short_version="([^"\n]+)"',
+        text,
+    )
+    if match is None:
+        raise ValueError("export_presets.cfg has no iOS application/short_version")
+    version = match.group(1)
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", version):
+        raise ValueError(f"iOS short version is not usable ({version})")
+    return version
+
+def has_asc_api_credentials(env):
+    """True when all three App Store Connect API key variables are set."""
+    return bool(
+        env.get("ASC_API_KEY_PATH")
+        and env.get("ASC_API_KEY_ID")
+        and env.get("ASC_API_KEY_ISSUER_ID")
+    )
+
+def notes_fallback_message(notes_path, reason):
+    """Non-fatal message after a successful IPA upload that could not set notes."""
+    return (
+        f"{reason} The IPA upload succeeded. "
+        f"Paste the TestFlight What to Test notes from {notes_path} by hand."
+    )
+
+def quote_filter(value):
+    return urllib.parse.quote(str(value), safe=".-_")
+
+def builds_query(app_id, short_version, build_number):
+    """GET /v1/builds filtered by app, marketing version, and build number."""
+    require_resource_id(app_id, "app id")
+    return (
+        "/v1/builds"
+        f"?filter[app]={quote_filter(app_id)}"
+        f"&filter[version]={quote_filter(build_number)}"
+        f"&filter[preReleaseVersion.version]={quote_filter(short_version)}"
+        "&limit=20"
+    )
+
+def match_app(apps, bundle_id):
+    found = [
+        item for item in apps
+        if (item.get("attributes") or {}).get("bundleId") == bundle_id
+    ]
+    if len(found) != 1:
+        return None
+    return found[0]
+
+def match_uploaded_build(builds, build_number):
+    """The build whose CFBundleVersion matches, or None."""
+    found = [
+        item for item in builds
+        if (item.get("attributes") or {}).get("version") == build_number
+    ]
+    if not found:
+        return None
+    return found[0]
+
+def en_us_localization(localizations):
+    for item in localizations:
+        if (item.get("attributes") or {}).get("locale") == WHAT_TO_TEST_LOCALE:
+            return item
+    return None
+
+def localization_create_body(build_id, notes):
+    require_resource_id(build_id, "build id")
+    return {
+        "data": {
+            "type": "betaBuildLocalizations",
+            "attributes": {
+                "locale": WHAT_TO_TEST_LOCALE,
+                "whatsNew": notes,
+            },
+            "relationships": {
+                "build": {"data": {"type": "builds", "id": build_id}},
+            },
+        }
+    }
+
+def localization_update_body(loc_id, notes):
+    require_resource_id(loc_id, "localization id")
+    return {
+        "data": {
+            "type": "betaBuildLocalizations",
+            "id": loc_id,
+            "attributes": {"whatsNew": notes},
+        }
+    }
+
+def poll_for_build(
+    get, token_fn, app_id, short_version, build_number,
+    timeout=BUILD_POLL_TIMEOUT, interval=BUILD_POLL_INTERVAL,
+    sleep=None, monotonic=None,
+):
+    """Wait until GET /v1/builds returns this upload. None on timeout.
+
+    get(path, token) returns decoded JSON. token_fn() returns a JWT.
+    The token is not printed.
+    """
+    sleeper = time.sleep if sleep is None else sleep
+    clock = time.monotonic if monotonic is None else monotonic
+    deadline = clock() + timeout
+    query = builds_query(app_id, short_version, build_number)
+    while True:
+        try:
+            page = get(query, token_fn())
+            builds = page.get("data") or []
+            matched = match_uploaded_build(builds, build_number)
+            if matched is not None:
+                return matched
+        except RuntimeError:
+            matched = None
+        if clock() >= deadline:
+            return None
+        sleeper(interval)
+
+def set_beta_build_notes(get, post, patch, token, build_id, notes):
+    """Create or update the en-US betaBuildLocalization for this build.
+
+    GET /v1/builds/{id}/betaBuildLocalizations, then PATCH when locale
+    en-US is already there, otherwise POST a new localization.
+    """
+    require_resource_id(build_id, "build id")
+    localizations = asc_collect(
+        f"/v1/builds/{build_id}/betaBuildLocalizations",
+        lambda path: get(path, token),
+    )
+    existing = en_us_localization(localizations)
+    if existing is not None:
+        loc_id = require_resource_id(existing.get("id"), "localization id")
+        patch(
+            f"/v1/betaBuildLocalizations/{loc_id}",
+            token,
+            localization_update_body(loc_id, notes),
+        )
+        return "updated"
+    post(
+        "/v1/betaBuildLocalizations",
+        token,
+        localization_create_body(build_id, notes),
+    )
+    return "created"
+
+def publish_what_to_test(
+    notes, short_version, build_number, env, notes_path=None,
+    get=None, post=None, patch=None, sign=None,
+    sleep=None, monotonic=None, now=None,
+    timeout=BUILD_POLL_TIMEOUT, interval=BUILD_POLL_INTERVAL,
+):
+    """Set TestFlight What to Test after a successful upload.
+
+    Missing API credentials, a build that never appears, or an App Store
+    Connect error are non-fatal: the IPA is already uploaded. The JWT and
+    the .p8 are not printed.
+    """
+    path = WHAT_TO_TEST if notes_path is None else Path(notes_path)
+    if not has_asc_api_credentials(env):
+        print(
+            notes_fallback_message(
+                path,
+                "No App Store Connect API credentials.",
+            ),
+            flush=True,
+        )
+        print(notes, flush=True)
+        return False
+    key_id = env.get("ASC_API_KEY_ID", "")
+    issuer = env.get("ASC_API_KEY_ISSUER_ID", "")
+    if sign is None:
+        key_path = env.get("ASC_API_KEY_PATH", "")
+        sign = lambda data, key=key_path: openssl_es256_sign(key, data)
+    if get is None:
+        get = lambda url, token: asc_json("GET", url, token)
+    if post is None:
+        post = lambda url, token, body: asc_json("POST", url, token, body)
+    if patch is None:
+        patch = lambda url, token, body: asc_json("PATCH", url, token, body)
+    issued_token = None
+    issued_at = 0
+
+    def token():
+        nonlocal issued_token, issued_at
+        stamp = int(time.time()) if now is None else int(now() if callable(now) else now)
+        if issued_token is None or stamp - issued_at >= _ASC_TOKEN_REFRESH:
+            issued_token = asc_token(key_id, issuer, sign, stamp)
+            issued_at = stamp
+        return issued_token
+
+    try:
+        apps = asc_collect(
+            f"/v1/apps?filter[bundleId]={quote_filter(BUNDLE)}&limit=10",
+            lambda url: get(url, token()),
+        )
+        app = match_app(apps, BUNDLE)
+        if app is None:
+            print(
+                notes_fallback_message(
+                    path,
+                    f"App Store Connect has no app for bundle id {BUNDLE}.",
+                ),
+                flush=True,
+            )
+            print(notes, flush=True)
+            return False
+        app_id = require_resource_id(app.get("id"), "app id")
+        print(
+            f"Waiting for App Store Connect to list build {build_number} "
+            f"({short_version})",
+            flush=True,
+        )
+        build = poll_for_build(
+            get, token, app_id, short_version, build_number,
+            timeout=timeout, interval=interval, sleep=sleep, monotonic=monotonic,
+        )
+        if build is None:
+            print(
+                notes_fallback_message(
+                    path,
+                    "The uploaded build did not appear in App Store Connect "
+                    "before the wait ended.",
+                ),
+                flush=True,
+            )
+            print(notes, flush=True)
+            return False
+        build_id = require_resource_id(build.get("id"), "build id")
+        action = set_beta_build_notes(get, post, patch, token(), build_id, notes)
+        print(f"What to Test notes {action} for {WHAT_TO_TEST_LOCALE}.", flush=True)
+        return True
+    except (RuntimeError, ValueError) as exc:
+        detail = str(exc).replace("\n", " ").strip()
+        print(
+            notes_fallback_message(
+                path,
+                f"Could not set What to Test notes ({detail}).",
+            ),
+            flush=True,
+        )
+        print(notes, flush=True)
+        return False
+
 def export_command(archive, options, export_path, auth, allow_provisioning_updates=True):
     command = [
         "xcodebuild", "-exportArchive", "-archivePath", archive,
@@ -1139,11 +1434,17 @@ def main():
     try:
         auth = asc_auth_args(os.environ)
         identity = code_sign_identity(os.environ)
+        notes = read_what_to_test()
+        short_version = ios_short_version()
     except ValueError as exc:
         parser.error(str(exc))
     run("xcodebuild", "-version")
     print(f"{APP}: {BUNDLE}; team {team}; build {args.build_number}", flush=True)
     print(f"Signing identity: {identity}", flush=True)
+    print(
+        f"What to Test: {WHAT_TO_TEST.relative_to(ROOT)} ({len(notes)} characters)",
+        flush=True,
+    )
     if auth:
         print("App Store Connect API key: set", flush=True)
     if args.check:
@@ -1160,6 +1461,7 @@ def main():
     run(cargo, "build", "--release", "-p", CRATE, "--target", "aarch64-apple-ios", env=ios_release_env(env))
     stage = ROOT / "build" / "testflight" / args.build_number
     stage.mkdir(parents=True, exist_ok=False)
+    copy_what_to_test(stage, notes)
     project = stage / "project"
     project.mkdir()
     run("bash", "tools/godot_headless.sh", "--frame-delay", "800", "--import")
@@ -1233,6 +1535,13 @@ def main():
                 stage / "altool",
             )
         print("Uploaded. Wait for Apple processing, then assign the build to a TestFlight group.")
+        publish_what_to_test(
+            notes,
+            short_version,
+            args.build_number,
+            os.environ,
+            notes_path=stage / WHAT_TO_TEST.name,
+        )
 
 if __name__ == "__main__":
     main()
