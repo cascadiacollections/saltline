@@ -1,0 +1,12 @@
+ARG RUST_VERSION
+FROM docker.io/library/rust:${RUST_VERSION}-slim-bookworm
+ARG RUST_VERSION
+# No extra rustup components are needed for simulation tests.
+ENV RUSTUP_TOOLCHAIN=${RUST_VERSION}
+WORKDIR /src
+COPY Cargo.toml Cargo.lock NOTES.md ./
+COPY crates/ ./crates/
+RUN --mount=type=cache,id=saltline-headless-registry,target=/usr/local/cargo/registry,sharing=locked \
+    cargo fetch --locked
+RUN --network=none --mount=type=cache,id=saltline-headless-registry,target=/usr/local/cargo/registry,sharing=locked \
+    cargo test --locked --offline -p salt-line-sim && rm -rf target
