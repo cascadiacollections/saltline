@@ -4,6 +4,10 @@ default:
 test:
     cargo test
 
+# Build and test the Rust simulation in local rootless Podman (see tools/podman-headless.md).
+podman-headless:
+    bash tools/podman-headless.sh
+
 build:
     cargo build -p salt-line-godot
 
