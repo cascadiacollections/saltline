@@ -37,7 +37,7 @@ pub struct Detector {
     primed: bool,
     time: f32,
     cooldown: f32,
-    last_sign: i8,
+    last_peak: [f32; 3],
     /// Times of reversals still inside the window.
     reversals: [f32; 8],
     reversal_len: usize,
@@ -50,7 +50,7 @@ impl Default for Detector {
             primed: false,
             time: 0.0,
             cooldown: 0.0,
-            last_sign: 0,
+            last_peak: [0.0; 3],
             reversals: [0.0; 8],
             reversal_len: 0,
         }
@@ -92,19 +92,18 @@ impl Detector {
             return false;
         }
 
-        let sign = dominant_sign(linear);
-        if sign != 0 && self.last_sign != 0 && sign != self.last_sign {
+        // Compare peak directions so switching dominant axes cannot fake a reversal.
+        let [x, y, z] = self.last_peak;
+        if x * linear[0] + y * linear[1] + z * linear[2] < 0.0 {
             self.push_reversal(self.time);
         }
-        if sign != 0 {
-            self.last_sign = sign;
-        }
+        self.last_peak = linear;
         self.drop_old();
 
         if self.cooldown <= 0.0 && self.reversal_len as u32 >= MIN_REVERSALS {
             self.cooldown = COOLDOWN;
             self.reversal_len = 0;
-            self.last_sign = 0;
+            self.last_peak = [0.0; 3];
             return true;
         }
         false
@@ -135,25 +134,6 @@ impl Detector {
 
 fn magnitude(v: [f32; 3]) -> f32 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
-/// Sign of the axis with the largest absolute linear acceleration.
-fn dominant_sign(v: [f32; 3]) -> i8 {
-    let mut axis = 0;
-    let mut best = v[0].abs();
-    for (i, component) in v.iter().enumerate().skip(1) {
-        if component.abs() > best {
-            best = component.abs();
-            axis = i;
-        }
-    }
-    if v[axis] > 0.0 {
-        1
-    } else if v[axis] < 0.0 {
-        -1
-    } else {
-        0
-    }
 }
 
 #[cfg(test)]
@@ -209,6 +189,15 @@ mod tests {
         // One spike, then rest: not enough reversals.
         assert!(!d.feed(DT, [20.0, -9.81, 0.0]));
         assert_eq!(feed_n(&mut d, 60, REST), 0);
+    }
+
+    #[test]
+    fn changing_dominant_axis_without_reversing_does_not_trigger() {
+        let mut d = Detector::default();
+        feed_n(&mut d, 30, REST);
+        for (x, z) in [(16.0, -15.0), (15.0, -16.0)].into_iter().cycle().take(4) {
+            assert!(!d.feed(DT, [x, -9.81, z]));
+        }
     }
 
     /// Alternate hard +X / -X peaks on top of gravity, faster than the
