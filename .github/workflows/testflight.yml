@@ -23,7 +23,10 @@ name: testflight
 # in ExportOptions.plist) and sends it with xcrun altool. The archive and
 # export commands stay in tools/testflight.py. APP_STORE_CONNECT_API_KEY_P8
 # may be raw PEM or base64 of that PEM. prepare-ios --require runs inside
-# the script and uses the pinned ios.sha256.
+# the script and uses the pinned ios.sha256. After a successful upload the
+# script sets TestFlight What to Test from ios/WhatToTest.en-US.txt through
+# the App Store Connect API. The notes file is also saved as the
+# what-to-test artifact.
 
 on:
   push:
@@ -300,6 +303,20 @@ jobs:
             fi
           fi
           python3 tools/testflight.py "${args[@]}"
+
+      # Backup of the tester notes even when the App Store Connect notes
+      # upload has to be pasted by hand. The script also copies the file
+      # next to the archive under build/testflight/<build>/.
+      - name: save What to Test notes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: what-to-test
+          path: |
+            ios/WhatToTest.en-US.txt
+            build/testflight/*/WhatToTest.en-US.txt
+          if-no-files-found: error
+          retention-days: 14
 
       - name: remove the signing keychain
         if: always()

@@ -12,6 +12,12 @@ second. See RELEASING.md for the release steps.
 
 ### Added
 
+- For developers: TestFlight What to Test notes live in
+  `ios/WhatToTest.en-US.txt`. After a successful upload with the App Store
+  Connect API key, `tools/testflight.py` waits for the build and sets the
+  `en-US` tester notes. The `testflight` workflow also saves the file as a
+  `what-to-test` artifact.
+
 - Shake the phone to report a problem. A confirmation asks first, so a
   mid-run shake does not throw the run away. The report stays on the
   device: COPY REPORT, or OPEN GITHUB ISSUE, and a screenshot at

@@ -594,6 +594,12 @@ class ActionsWorkflowTests(unittest.TestCase):
         self.assertIn("destination=export", script)
         self.assertIn(".appstoreconnect", script)
         self.assertIn("private_keys", script)
+        self.assertIn("ios/WhatToTest.en-US.txt", docs)
+        self.assertIn("ios/WhatToTest.en-US.txt", releasing)
+        self.assertIn("betaBuildLocalizations", script)
+        self.assertIn("what-to-test", workflow)
+        self.assertIn("ios/WhatToTest.en-US.txt", workflow)
+        self.assertIn("cf430e030ddbb5b0abf93d22962f4752f3646cd9", workflow)
         pin = "chickensoft-games/setup-godot@"
         self.assertEqual(
             workflow[workflow.index(pin):workflow.index(pin) + len(pin) + 40],
@@ -644,6 +650,7 @@ class ActionsWorkflowTests(unittest.TestCase):
             "rust-toolchain.toml",
             "salt_line.gdextension",
             "addons/device_power/plugin.gd",
+            "ios/WhatToTest.en-US.txt",
         )
         for path in ignored:
             self.assertTrue(_path_ignored(patterns, path), path)
@@ -1147,6 +1154,322 @@ class DistributionProfileTests(unittest.TestCase):
             testflight.asc_collect("/v1/certificates", get)
         self.assertIn("unexpected next link", str(raised.exception))
         self.assertNotIn("evil", str(raised.exception))
+
+
+_APP_ID = "6826944922"
+_BUILD_ID = "BUILD123"
+_LOC_ID = "LOC456"
+_NOTES = "Play a daily run and report anything that feels wrong."
+
+
+class _Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.t += seconds
+
+
+class WhatToTestNotesTests(unittest.TestCase):
+    def test_the_committed_notes_file_is_valid(self):
+        notes = testflight.read_what_to_test()
+        self.assertTrue(notes)
+        self.assertLessEqual(len(notes), testflight.WHAT_TO_TEST_MAX)
+        self.assertEqual(testflight.WHAT_TO_TEST, testflight.ROOT / "ios" / "WhatToTest.en-US.txt")
+        self.assertTrue((testflight.ROOT / "ios" / ".gdignore").is_file())
+        self.assertEqual(testflight.ios_short_version(), "0.2.0")
+
+    def test_missing_empty_and_overlong_notes_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = root / "WhatToTest.en-US.txt"
+            with self.assertRaises(ValueError) as raised:
+                testflight.read_what_to_test(missing)
+            self.assertIn("Missing", str(raised.exception))
+            missing.write_text("   \n\t\n", encoding="utf-8")
+            with self.assertRaises(ValueError) as raised:
+                testflight.read_what_to_test(missing)
+            self.assertIn("empty", str(raised.exception))
+            missing.write_text("x" * (testflight.WHAT_TO_TEST_MAX + 1), encoding="utf-8")
+            with self.assertRaises(ValueError) as raised:
+                testflight.read_what_to_test(missing)
+            self.assertIn("4000", str(raised.exception))
+            missing.write_text("  Play a daily run.  \n", encoding="utf-8")
+            self.assertEqual(testflight.read_what_to_test(missing), "Play a daily run.")
+            exact = root / "exact.txt"
+            exact.write_text("y" * testflight.WHAT_TO_TEST_MAX, encoding="utf-8")
+            self.assertEqual(len(testflight.read_what_to_test(exact)), testflight.WHAT_TO_TEST_MAX)
+
+    def test_notes_are_copied_beside_the_build_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = testflight.copy_what_to_test(Path(tmp), _NOTES)
+            self.assertEqual(dest.name, "WhatToTest.en-US.txt")
+            self.assertEqual(dest.read_text(encoding="utf-8"), _NOTES + "\n")
+
+
+class WhatToTestUploadTests(unittest.TestCase):
+    def _env(self):
+        return {
+            "ASC_API_KEY_PATH": "/tmp/AuthKey.p8",
+            "ASC_API_KEY_ID": _KEY_ID,
+            "ASC_API_KEY_ISSUER_ID": _ISSUER,
+        }
+
+    def _sign(self, _data):
+        return b"\x22" * 64
+
+    def test_poll_waits_until_the_uploaded_build_appears(self):
+        clock = _Clock()
+        calls = {"n": 0}
+
+        def get(path, token):
+            self.assertEqual(token.count("."), 2)
+            self.assertNotIn("BEGIN", token)
+            self.assertIn("/v1/builds?", path)
+            self.assertIn("filter[app]=6826944922", path)
+            self.assertIn("filter[version]=2554.20.4", path)
+            self.assertIn("filter[preReleaseVersion.version]=0.2.0", path)
+            calls["n"] += 1
+            if calls["n"] < 3:
+                return {"data": []}
+            return {"data": [{
+                "id": _BUILD_ID,
+                "attributes": {"version": "2554.20.4"},
+            }]}
+
+        build = testflight.poll_for_build(
+            get,
+            lambda: "aaa.bbb.ccc",
+            _APP_ID,
+            "0.2.0",
+            "2554.20.4",
+            timeout=60,
+            interval=20,
+            sleep=clock.sleep,
+            monotonic=clock.monotonic,
+        )
+        self.assertEqual(build["id"], _BUILD_ID)
+        self.assertEqual(calls["n"], 3)
+        self.assertEqual(clock.t, 40)
+
+    def test_poll_timeout_returns_none(self):
+        clock = _Clock()
+
+        def get(path, token):
+            self.assertNotIn("BEGIN", token)
+            return {"data": []}
+
+        build = testflight.poll_for_build(
+            get,
+            lambda: "aaa.bbb.ccc",
+            _APP_ID,
+            "0.2.0",
+            "2554.20.4",
+            timeout=40,
+            interval=20,
+            sleep=clock.sleep,
+            monotonic=clock.monotonic,
+        )
+        self.assertIsNone(build)
+        self.assertGreaterEqual(clock.t, 40)
+
+    def test_missing_en_us_localization_is_created(self):
+        posts = []
+        patches = []
+
+        def get(path, token):
+            self.assertEqual(path, f"/v1/builds/{_BUILD_ID}/betaBuildLocalizations")
+            self.assertNotIn("BEGIN", token)
+            return {"data": [{
+                "id": "OTHER",
+                "attributes": {"locale": "fr-FR", "whatsNew": "bonjour"},
+            }]}
+
+        def post(path, token, body):
+            posts.append((path, body))
+            self.assertNotIn("BEGIN", token)
+            return {"data": {"id": _LOC_ID}}
+
+        def patch(path, token, body):
+            patches.append((path, body))
+            raise AssertionError(path)
+
+        action = testflight.set_beta_build_notes(
+            get, post, patch, "aaa.bbb.ccc", _BUILD_ID, _NOTES,
+        )
+        self.assertEqual(action, "created")
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0][0], "/v1/betaBuildLocalizations")
+        data = posts[0][1]["data"]
+        self.assertEqual(data["type"], "betaBuildLocalizations")
+        self.assertEqual(data["attributes"]["locale"], "en-US")
+        self.assertEqual(data["attributes"]["whatsNew"], _NOTES)
+        self.assertEqual(data["relationships"]["build"]["data"]["id"], _BUILD_ID)
+        self.assertEqual(patches, [])
+
+    def test_existing_en_us_localization_is_patched(self):
+        posts = []
+        patches = []
+
+        def get(path, token):
+            self.assertEqual(path, f"/v1/builds/{_BUILD_ID}/betaBuildLocalizations")
+            return {"data": [{
+                "id": _LOC_ID,
+                "attributes": {"locale": "en-US", "whatsNew": "old"},
+            }]}
+
+        def post(path, token, body):
+            posts.append(path)
+            raise AssertionError(path)
+
+        def patch(path, token, body):
+            patches.append((path, body))
+            self.assertNotIn("BEGIN", token)
+            return {"data": {"id": _LOC_ID}}
+
+        action = testflight.set_beta_build_notes(
+            get, post, patch, "aaa.bbb.ccc", _BUILD_ID, _NOTES,
+        )
+        self.assertEqual(action, "updated")
+        self.assertEqual(posts, [])
+        self.assertEqual(len(patches), 1)
+        self.assertEqual(patches[0][0], f"/v1/betaBuildLocalizations/{_LOC_ID}")
+        data = patches[0][1]["data"]
+        self.assertEqual(data["id"], _LOC_ID)
+        self.assertEqual(data["attributes"]["whatsNew"], _NOTES)
+        self.assertNotIn("locale", data["attributes"])
+
+    def test_timeout_after_upload_is_non_fatal_and_points_at_the_notes(self):
+        clock = _Clock()
+        captured = io.StringIO()
+
+        def get(path, token):
+            self.assertEqual(token.count("."), 2)
+            self.assertNotIn("BEGIN", token)
+            if path.startswith("/v1/apps?"):
+                return {"data": [{
+                    "id": _APP_ID,
+                    "attributes": {"bundleId": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/builds?"):
+                return {"data": []}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            raise AssertionError(path)
+
+        def patch(path, token, body):
+            raise AssertionError(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            notes_path = Path(tmp) / "WhatToTest.en-US.txt"
+            notes_path.write_text(_NOTES + "\n", encoding="utf-8")
+            with contextlib.redirect_stdout(captured):
+                ok = testflight.publish_what_to_test(
+                    _NOTES,
+                    "0.2.0",
+                    "2554.20.4",
+                    self._env(),
+                    notes_path=notes_path,
+                    get=get,
+                    post=post,
+                    patch=patch,
+                    sign=self._sign,
+                    sleep=clock.sleep,
+                    monotonic=clock.monotonic,
+                    now=1_700_000_000,
+                    timeout=40,
+                    interval=20,
+                )
+        self.assertFalse(ok)
+        text = captured.getvalue()
+        self.assertIn("IPA upload succeeded", text)
+        self.assertIn(str(notes_path), text)
+        self.assertIn(_NOTES, text)
+        self.assertNotIn("BEGIN", text)
+        self.assertNotIn(_KEY_ID, text)
+        self.assertNotIn(_ISSUER, text)
+
+    def test_no_api_key_is_non_fatal_and_prints_the_notes(self):
+        captured = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            notes_path = Path(tmp) / "WhatToTest.en-US.txt"
+            notes_path.write_text(_NOTES + "\n", encoding="utf-8")
+            with contextlib.redirect_stdout(captured):
+                ok = testflight.publish_what_to_test(
+                    _NOTES,
+                    "0.2.0",
+                    "2554.20.4",
+                    {},
+                    notes_path=notes_path,
+                )
+        self.assertFalse(ok)
+        text = captured.getvalue()
+        self.assertIn("No App Store Connect API credentials", text)
+        self.assertIn("IPA upload succeeded", text)
+        self.assertIn(str(notes_path), text)
+        self.assertIn(_NOTES, text)
+
+    def test_publish_creates_notes_when_the_build_appears(self):
+        clock = _Clock()
+        seen = {"builds": 0, "posts": 0}
+
+        def get(path, token):
+            self.assertEqual(token.count("."), 2)
+            self.assertNotIn("BEGIN PRIVATE KEY", token)
+            if path.startswith("/v1/apps?"):
+                self.assertIn("filter[bundleId]=", path)
+                return {"data": [{
+                    "id": _APP_ID,
+                    "attributes": {"bundleId": "com.cascadiacollections.saltline"},
+                }]}
+            if path.startswith("/v1/builds?"):
+                seen["builds"] += 1
+                if seen["builds"] == 1:
+                    return {"data": []}
+                return {"data": [{
+                    "id": _BUILD_ID,
+                    "attributes": {"version": "2554.20.4"},
+                }]}
+            if path == f"/v1/builds/{_BUILD_ID}/betaBuildLocalizations":
+                return {"data": []}
+            raise AssertionError(path)
+
+        def post(path, token, body):
+            seen["posts"] += 1
+            self.assertEqual(path, "/v1/betaBuildLocalizations")
+            self.assertEqual(body["data"]["attributes"]["whatsNew"], _NOTES)
+            self.assertNotIn("BEGIN", token)
+            return {"data": {"id": _LOC_ID}}
+
+        def patch(path, token, body):
+            raise AssertionError(path)
+
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            ok = testflight.publish_what_to_test(
+                _NOTES,
+                "0.2.0",
+                "2554.20.4",
+                self._env(),
+                get=get,
+                post=post,
+                patch=patch,
+                sign=self._sign,
+                sleep=clock.sleep,
+                monotonic=clock.monotonic,
+                now=1_700_000_000,
+                timeout=60,
+                interval=20,
+            )
+        self.assertTrue(ok)
+        self.assertEqual(seen["posts"], 1)
+        text = captured.getvalue()
+        self.assertIn("created", text)
+        self.assertNotIn("BEGIN", text)
 
 
 if __name__ == "__main__":
