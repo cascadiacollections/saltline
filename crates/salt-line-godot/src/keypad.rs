@@ -119,11 +119,12 @@ impl Focus {
         ROWS[self.row][self.col_in_row()]
     }
 
-    /// Move by whole cells. Left and right wrap within a row; up and down stop
+    /// Move by whole cells. Left and right wrap within a row, but don't
+    /// change the remembered column on single-cell rows. Up and down stop
     /// at the top and bottom.
     pub fn step(&mut self, dx: i32, dy: i32) {
-        if dx != 0 {
-            let len = ROWS[self.row].len() as i32;
+        let len = ROWS[self.row].len() as i32;
+        if dx != 0 && len > 1 {
             self.col = (self.col_in_row() as i32 + dx).rem_euclid(len) as usize;
         }
         if dy != 0 {
@@ -176,6 +177,21 @@ mod tests {
         assert_eq!(f.action(), Action::Type('M'));
         f.step(0, -1);
         assert_eq!(f.action(), Action::Type('M'));
+    }
+
+    #[test]
+    fn sideways_on_one_cell_rows_keeps_the_remembered_column() {
+        let mut f = Focus::default();
+        f.step(9, 2);
+        assert_eq!(f.action(), Action::Type('9'));
+        f.step(0, 1);
+        f.step(-1, 0);
+        assert_eq!(f.action(), Action::Confirm);
+        f.step(0, 1);
+        f.step(1, 0);
+        assert_eq!(f.action(), Action::Back);
+        f.step(0, -2);
+        assert_eq!(f.action(), Action::Type('9'));
     }
 
     #[test]
