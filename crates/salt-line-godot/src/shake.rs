@@ -37,7 +37,8 @@ pub struct Detector {
     primed: bool,
     time: f32,
     cooldown: f32,
-    last_peak: [f32; 3],
+    /// Time and direction of the most recent peak, if any.
+    last_peak: Option<(f32, [f32; 3])>,
     /// Times of reversals still inside the window.
     reversals: [f32; 8],
     reversal_len: usize,
@@ -50,7 +51,7 @@ impl Default for Detector {
             primed: false,
             time: 0.0,
             cooldown: 0.0,
-            last_peak: [0.0; 3],
+            last_peak: None,
             reversals: [0.0; 8],
             reversal_len: 0,
         }
@@ -92,18 +93,20 @@ impl Detector {
             return false;
         }
 
-        // Compare peak directions so switching dominant axes cannot fake a reversal.
-        let [x, y, z] = self.last_peak;
-        if x * linear[0] + y * linear[1] + z * linear[2] < 0.0 {
+        // Compare directions within the gesture window: a change of dominant
+        // axis or an old, isolated jolt should not count as a reversal.
+        if self.last_peak.is_some_and(|(t, [x, y, z])| {
+            t >= self.time - WINDOW && x * linear[0] + y * linear[1] + z * linear[2] < 0.0
+        }) {
             self.push_reversal(self.time);
         }
-        self.last_peak = linear;
+        self.last_peak = Some((self.time, linear));
         self.drop_old();
 
         if self.cooldown <= 0.0 && self.reversal_len as u32 >= MIN_REVERSALS {
             self.cooldown = COOLDOWN;
             self.reversal_len = 0;
-            self.last_peak = [0.0; 3];
+            self.last_peak = None;
             return true;
         }
         false
@@ -211,6 +214,20 @@ mod tests {
             }
         }
         fired
+    }
+
+    #[test]
+    fn an_expired_peak_does_not_count_toward_a_new_shake() {
+        let mut d = Detector::default();
+        feed_n(&mut d, 30, REST);
+        assert!(!d.feed(DT, [22.0, -9.81, 0.0]));
+        assert_eq!(feed_n(&mut d, (WINDOW / DT) as usize + 2, REST), 0);
+
+        // Three fresh peaks give only two reversals; the isolated jolt is too old.
+        for x in [-22.0, 22.0, -22.0] {
+            assert!(!d.feed(DT, [x, -9.81, 0.0]));
+        }
+        assert!(d.feed(DT, [22.0, -9.81, 0.0]));
     }
 
     #[test]
