@@ -193,11 +193,15 @@ impl TouchPad {
         }
     }
 
-    /// Lift every finger, e.g. when the app loses focus mid-touch. A drag in
-    /// progress is abandoned, not dropped.
+    /// Reset touch input, e.g. when the app loses focus. Forget presses
+    /// and repeat timers; abandon any drag without reporting a drop.
     pub fn release_all(&mut self) {
         self.fingers.clear();
         self.spent.clear();
+        self.went_down.clear();
+        self.pressed.clear();
+        self.repeats.clear();
+        self.repeat_state.clear();
         self.cancel_drag();
     }
 
@@ -467,6 +471,39 @@ mod tests {
         assert!(!pad.held(Action::Left));
         pad.update(DELAY + RATE, DELAY, RATE);
         assert_eq!(pad.repeated(Action::Left), 0);
+    }
+
+    #[test]
+    fn release_all_discards_published_and_pending_presses() {
+        let mut pad = TouchPad::default();
+        let b = buttons();
+        pad.finger_down(0, 5.0, 5.0, &b);
+        pad.update(0.016, DELAY, RATE);
+        pad.finger_down(1, 35.0, 5.0, &b);
+        pad.finger_up(1);
+
+        pad.release_all();
+        assert!(!pad.pressed(Action::Left));
+        assert_eq!(pad.repeated(Action::Left), 0);
+        assert!(!pad.active());
+        pad.update(0.016, DELAY, RATE);
+        assert!(!pad.pressed(Action::Fire));
+        assert_eq!(pad.repeated(Action::Fire), 0);
+    }
+
+    #[test]
+    fn a_new_touch_after_release_all_restarts_repeat() {
+        let mut pad = TouchPad::default();
+        let b = buttons();
+        pad.finger_down(0, 5.0, 5.0, &b);
+        pad.update(0.016, DELAY, RATE);
+        pad.release_all();
+
+        // Focus can return and a new finger land before the next update.
+        pad.finger_down(0, 5.0, 5.0, &b);
+        pad.update(0.016, DELAY, RATE);
+        assert!(pad.pressed(Action::Left));
+        assert_eq!(pad.repeated(Action::Left), 1);
     }
 
     #[test]
