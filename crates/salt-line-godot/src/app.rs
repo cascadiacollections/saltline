@@ -1393,7 +1393,7 @@ impl Game {
         self.input.back_requested = false;
         if self.in_demo() {
             self.demo_step(delta);
-        } else if self.dev.auto {
+        } else if self.dev.auto && !self.bug_overlay_open() {
             if matches!(self.mode, Mode::Versus | Mode::VersusSetup) {
                 self.versus_autopilot(delta);
             } else {
@@ -1534,7 +1534,7 @@ impl Game {
                 (v.anim.is_some() || v.easing() || (v.ai_turn() && v.stage == VersusStage::Aiming))
                     && !v.paused
             })
-            || self.editor.testing_in_flight()
+            || (self.editor.testing_in_flight() && !self.bug_overlay_open())
             || self.status_time > 0.0
             || self.quit_armed.is_some()
             || self.dev.auto
