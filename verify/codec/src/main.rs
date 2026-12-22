@@ -71,6 +71,10 @@ fn check_production_matches_dialect() {
         production::best_exp_golomb_k(&[40, 50, 60, 70]),
         share::best_exp_golomb_k(&[40, 50, 60, 70])
     );
+    assert_eq!(
+        production::best_exp_golomb_k(&[0, 0, 0, u32::MAX]),
+        share::best_exp_golomb_k(&[0, 0, 0, u32::MAX])
+    );
     for len in 0..12 {
         let bytes: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
         assert_eq!(

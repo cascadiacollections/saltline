@@ -324,7 +324,16 @@ pub fn get_exp_golomb(r: &mut BitReader, k: u32) -> Option<u32> {
 pub fn best_exp_golomb_k(values: &[u32]) -> (u32, u32) {
     let mut best_k = 0;
     let mut best_bits = u32::MAX;
-    let mut k = 0;
+    // Gamma adds one to the quotient, so u32::MAX needs at least one low bit.
+    let mut has_max = false;
+    let mut idx = 0;
+    while idx < values.len() {
+        if values[idx] == u32::MAX {
+            has_max = true;
+        }
+        idx += 1;
+    }
+    let mut k = if has_max { 1 } else { 0 };
     while k < 16 {
         let mut bits = 0u32;
         let mut i = 0;
