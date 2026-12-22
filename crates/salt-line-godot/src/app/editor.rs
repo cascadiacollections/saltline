@@ -545,23 +545,32 @@ impl Game {
         self.fx.push(Effect::Redraw);
     }
 
-    /// Ask for the slot file to become `slots`, for `why`.
-    fn write_slots(&mut self, slots: &Slots, why: SlotWrite) {
+    /// Ask for the slot file to become `slots`, for `why`. Returns whether a
+    /// write was queued; refuses if the file is unreadable/newer or would
+    /// exceed [`crate::layouts_file::MAX_FILE_CHARS`].
+    pub(super) fn write_slots(&mut self, slots: &Slots, why: SlotWrite) -> bool {
         if self.spectating() {
-            return;
+            return false;
         }
         if self.layouts.slots.from_the_future {
             self.note("MAPS FILE IS FROM A NEWER VERSION".into());
-            return;
+            return false;
         }
         if self.layouts.slots.damaged {
             self.note("MAPS FILE IS DAMAGED - NOT WRITTEN".into());
-            return;
+            return false;
         }
-        self.fx.push(Effect::Store(Store::Layouts {
-            text: slots.serialize(),
-            why,
-        }));
+        let text = slots.serialize();
+        if text.len() > crate::layouts_file::MAX_FILE_CHARS {
+            self.note(match why {
+                SlotWrite::Save { .. } => "MAP NOT SAVED - MAPS FILE FULL".into(),
+                SlotWrite::SaveCustom { .. } => "CHALLENGE MAP NOT SAVED - MAPS FILE FULL".into(),
+                SlotWrite::Delete { .. } | SlotWrite::Undo => "MAPS FILE FULL - NOT WRITTEN".into(),
+            });
+            return false;
+        }
+        self.fx.push(Effect::Store(Store::Layouts { text, why }));
+        true
     }
 
     /// Text from the clipboard, for PASTE CODE: read and checked, then
@@ -1465,7 +1474,7 @@ impl Game {
         });
         let replaced = old.is_some_and(|o| o.code != code);
         let rev = ed.rev;
-        self.write_slots(
+        if self.write_slots(
             &slots,
             SlotWrite::Save {
                 slot,
@@ -1473,10 +1482,11 @@ impl Game {
                 before,
                 rev,
             },
-        );
-        // Not written as a draft meanwhile: the save clears it, or, if the
-        // save fails, `layouts_stored` asks for the draft again.
-        self.editor.written = Some(rev);
+        ) {
+            // Not written as a draft meanwhile: the save clears it, or, if the
+            // save fails, `layouts_stored` asks for the draft again.
+            self.editor.written = Some(rev);
+        }
         self.goto(Page::Edit);
     }
 
