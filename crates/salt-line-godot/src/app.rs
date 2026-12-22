@@ -1602,15 +1602,17 @@ impl Game {
                     if let Some(key) = key {
                         self.input.controls.queue(key);
                     }
-                    if let (Some(typed), Mode::SeedEntry) = (typed, self.mode) {
-                        self.typed(typed);
-                        if let Some(key) = key {
-                            self.input.controls.swallow(key);
-                        }
-                    } else if let Some(typed) = typed.filter(|_| self.editor_typing()) {
-                        self.editor_typed(typed);
-                        if let Some(key) = key {
-                            self.input.controls.swallow(key);
+                    if !self.bug_overlay_open() {
+                        if let (Some(typed), Mode::SeedEntry) = (typed, self.mode) {
+                            self.typed(typed);
+                            if let Some(key) = key {
+                                self.input.controls.swallow(key);
+                            }
+                        } else if let Some(typed) = typed.filter(|_| self.editor_typing()) {
+                            self.editor_typed(typed);
+                            if let Some(key) = key {
+                                self.input.controls.swallow(key);
+                            }
                         }
                     }
                 }
@@ -1721,7 +1723,10 @@ impl Game {
         let demo = self.in_demo();
         let watch = self.watching();
         self.begin_input_frame(0.0, &intents);
-        if demo {
+        if self.bug_overlay_open() {
+            self.handle_global_input();
+            self.handle_bug_input();
+        } else if demo {
             if self.demo_interrupted(&intents) {
                 self.stop_demo();
             }
