@@ -1986,3 +1986,45 @@ fn queued_versus_shot_on_app_paused_and_focus_lost_is_persisted() {
         );
     }
 }
+
+/// Queued run and versus shots in the event batch handed to `closing` must be
+/// taken and persisted before exit, just like `focus_lost` and `app_paused`.
+#[test]
+fn queued_run_and_versus_shots_on_closing_are_persisted() {
+    let mut disk = FakeDisk::default();
+    let mut g = disk.launch();
+    tick(&mut g, &mut disk, keys(&[Key::Enter]));
+    assert_eq!(g.play.run.as_ref().unwrap().log.len(), 0);
+    g.play.angle_ticks = 1400;
+    g.play.power_ticks = 0;
+    let fx = g.closing(&[Event::key(Key::Space)]);
+    disk.apply(&mut g, fx);
+    let expected_run_log = g.play.run.as_ref().unwrap().log.clone();
+    assert_eq!(expected_run_log.len(), 1, "run shot fired in closing batch");
+    let relaunched = disk.launch();
+    assert_eq!(
+        relaunched.run_file.resumable.as_ref().map(|s| s.log.clone()),
+        Some(expected_run_log),
+        "run shot must survive window close"
+    );
+
+    let mut disk = FakeDisk::default();
+    let mut g = start_match(&mut disk);
+    press(&mut g, &mut disk, Key::Enter);
+    assert_eq!(vs(&g).stage, super::versus::Stage::Aiming);
+    assert!(vs(&g).log.is_empty());
+    let fx = g.closing(&[Event::key(Key::Space)]);
+    disk.apply(&mut g, fx);
+    let expected_match_log = vs(&g).log.clone();
+    assert_eq!(
+        expected_match_log.len(),
+        1,
+        "match shot fired in closing batch"
+    );
+    let relaunched = disk.launch();
+    assert_eq!(
+        relaunched.saved_match.as_ref().map(|s| s.log.clone()),
+        Some(expected_match_log),
+        "match shot must survive window close"
+    );
+}

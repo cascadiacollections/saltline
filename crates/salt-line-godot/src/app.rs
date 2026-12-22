@@ -1755,6 +1755,14 @@ impl Game {
     /// The window is closing or the node leaving the tree: a close is final.
     pub fn closing(&mut self, pending: &[Event]) -> Vec<Effect> {
         self.events(pending);
+        if !self.crash.broken {
+            self.take_queued_input(pending);
+            if matches!(self.mode, Mode::Playing | Mode::Paused) {
+                self.settle_decided_clear(true);
+            }
+            self.persist_run();
+            self.persist_match();
+        }
         self.flush_settings_final();
         self.flush_history_final();
         self.flush_draft();
