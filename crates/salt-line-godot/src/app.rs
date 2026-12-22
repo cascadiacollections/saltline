@@ -1685,6 +1685,8 @@ impl Game {
         self.demo_unwatched();
         self.input.touch.release_all();
         self.auto_pause();
+        self.persist_run();
+        self.persist_match();
         self.flush_settings();
         self.flush_draft();
         self.fx.push(Effect::Redraw);
@@ -1709,6 +1711,8 @@ impl Game {
             self.settle_decided_clear(true);
         }
         self.auto_pause();
+        self.persist_run();
+        self.persist_match();
         self.flush_settings_final();
         self.flush_history_final();
         self.flush_draft();
