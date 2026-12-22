@@ -1372,12 +1372,15 @@ impl Game {
         let demo_before = self.in_demo();
         let watch_before = self.watching();
         self.begin_input_frame(delta, intents);
+        let bug_before = self.bug_overlay_open();
         self.poll_shake(delta);
         let versus_before = self.versus_screen();
         let editor_before = self.editor_screen();
         if self.bug_overlay_open() {
             self.handle_global_input();
-            self.handle_bug_input();
+            if bug_before {
+                self.handle_bug_input();
+            }
         } else if demo_before {
             // The demo reads no action: any input ends it, and is spent.
             if self.demo_interrupted(intents) {

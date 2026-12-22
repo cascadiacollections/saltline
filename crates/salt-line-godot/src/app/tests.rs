@@ -3649,3 +3649,126 @@ fn bug_overlay_freezes_editor_test_fire_flight() {
     assert_eq!(anim.t, t_before);
     assert_eq!(anim.settled, settled_before);
 }
+
+/// Drive the shake detector up to the exact frame that triggers the overlay,
+/// returning the accelerometer sample that fires on the next `tick`.
+fn shake_to_trigger_frame(g: &mut Game) -> [f32; 3] {
+    prime_shake(g);
+    for i in 0..30 {
+        let sample = [if i % 2 == 0 { 22.0 } else { -22.0 }, -9.81, 0.0];
+        let mut probe = g.bug.detector.clone();
+        if probe.feed(1.0 / 60.0, sample) {
+            return sample;
+        }
+        g.set_accel(sample);
+        tick(g, idle());
+        assert!(
+            !g.bug_overlay_open(),
+            "probe missed the shake trigger frame"
+        );
+    }
+    panic!("shake detector never reached trigger frame");
+}
+
+#[test]
+fn bug_overlay_ignores_confirm_and_back_on_shake_opening_frame() {
+    // Enter on the exact shake-opening frame must neither fire a shell nor
+    // skip the Confirm prompt straight to Report.
+    let mut g = playing(1);
+    let shells = g.play.run.as_ref().unwrap().shells;
+    let trigger = shake_to_trigger_frame(&mut g);
+    g.set_accel(trigger);
+    tick(&mut g, keys(&[Key::Enter]));
+    assert!(g.bug_overlay_open());
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm),
+        "Enter on the shake opening frame must not skip the confirmation prompt"
+    );
+    assert_eq!(
+        g.play.run.as_ref().unwrap().shells,
+        shells,
+        "Enter on the shake opening frame must not fire a shell"
+    );
+    assert!(g.play.anim.is_none());
+
+    // The next frame's Enter works normally.
+    g.set_accel([0.0, -9.81, 0.0]);
+    tick(&mut g, keys(&[Key::Enter]));
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+
+    // Escape on the exact shake-opening frame must neither pause the run nor
+    // immediately cancel the overlay before the player sees it.
+    let mut g = playing(2);
+    let trigger = shake_to_trigger_frame(&mut g);
+    g.set_accel(trigger);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert!(
+        g.bug_overlay_open(),
+        "Escape on the shake opening frame must not cancel the overlay immediately"
+    );
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+    assert_eq!(
+        g.mode,
+        Mode::Playing,
+        "Escape on the shake opening frame must not pause Playing underneath"
+    );
+
+    // The next frame's Escape closes the overlay cleanly.
+    g.set_accel([0.0, -9.81, 0.0]);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert!(!g.bug_overlay_open());
+    assert_eq!(g.mode, Mode::Playing);
+}
+
+#[test]
+fn focus_loss_under_bug_overlay_keeps_playing_mode_for_report_and_resume() {
+    let mut g = playing(1);
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+
+    // Focus loss while Confirm is up (e.g. notification shade) must not flip
+    // Playing to Paused underneath the already-frozen bug overlay.
+    g.focus_lost(&[]);
+    assert_eq!(
+        g.mode,
+        Mode::Playing,
+        "auto_pause must not switch Playing to Paused behind the bug overlay"
+    );
+    g.focus_gained();
+
+    // Accepting the report afterwards still records mode: Playing.
+    g.set_accel([0.0, -9.81, 0.0]);
+    tick(&mut g, keys(&[Key::Enter]));
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+    let text = g.bug.ui.as_ref().unwrap().text.clone();
+    assert!(
+        text.contains("mode: Playing\n"),
+        "bug report after focus loss should still report mode: Playing:\n{text}"
+    );
+
+    // Switching to the browser for OPEN GITHUB ISSUE (focus_lost + app_paused)
+    // and returning to dismiss the overlay resumes Playing.
+    g.focus_lost(&[]);
+    g.app_paused(&[]);
+    assert_eq!(g.mode, Mode::Playing);
+    g.focus_gained();
+    tick(&mut g, keys(&[Key::Escape]));
+    assert!(!g.bug_overlay_open());
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(g.live_play());
+}

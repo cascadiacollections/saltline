@@ -281,7 +281,7 @@ impl Game {
         if matches!(self.mode, Mode::Playing | Mode::Paused) {
             self.settle_decided_clear(false);
         }
-        if self.mode != Mode::Playing {
+        if self.mode != Mode::Playing || self.bug_overlay_open() {
             return;
         }
         if self.play.run.as_ref().map(|r| r.phase) == Some(Phase::Drafting) {
