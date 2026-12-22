@@ -3800,3 +3800,79 @@ fn focus_loss_under_bug_overlay_keeps_playing_mode_for_report_and_resume() {
     assert_eq!(g.mode, Mode::Playing);
     assert!(g.live_play());
 }
+
+#[test]
+fn protected_save_does_not_record_trial_best_or_claim_new_best() {
+    for (label, unreadable) in [("future", false), ("unreadable", true)] {
+        let mut g = game();
+        if unreadable {
+            g.save.unreadable = true;
+        } else {
+            g.save.from_the_future = true;
+        }
+        g.take_effects();
+
+        let line = g.trial_result_line(100);
+        assert_eq!(
+            line, "",
+            "{label} save must not report NEW BEST for an unrecorded trial"
+        );
+        assert_eq!(
+            g.save.trial_best, 0,
+            "{label} save must not mutate trial_best in memory"
+        );
+        let fx = g.take_effects();
+        assert!(
+            !fx.iter().any(is_settings),
+            "{label} save must not emit Store::Settings from trial_result_line: {fx:?}"
+        );
+    }
+}
+
+#[test]
+fn protected_save_does_not_record_challenge_or_custom_challenge_clears() {
+    let layout = salt_line_sim::challenge::layout(salt_line_sim::challenge::get(0).unwrap());
+    let digest = layout.digest();
+
+    for (label, unreadable) in [("future", false), ("unreadable", true)] {
+        let mut g = game();
+        if unreadable {
+            g.save.unreadable = true;
+        } else {
+            g.save.from_the_future = true;
+        }
+        g.start_challenge(0);
+        g.play.run.as_mut().unwrap().shells = 2;
+        g.take_effects();
+
+        g.record_challenge_clear();
+        assert_eq!(
+            g.save.challenge_best(0),
+            None,
+            "{label} save must not mutate bundled challenge best"
+        );
+        g.flush_settings();
+        let fx = g.take_effects();
+        assert!(
+            !fx.iter().any(is_settings),
+            "{label} save must not schedule Store::Settings for bundled challenge: {fx:?}"
+        );
+
+        g.start_custom_challenge(layout.clone());
+        g.play.run.as_mut().unwrap().shells = 2;
+        g.take_effects();
+
+        g.record_challenge_clear();
+        assert_eq!(
+            g.save.custom_challenge_best(digest),
+            None,
+            "{label} save must not mutate custom challenge best"
+        );
+        g.flush_settings();
+        let fx = g.take_effects();
+        assert!(
+            !fx.iter().any(is_settings),
+            "{label} save must not schedule Store::Settings for custom challenge: {fx:?}"
+        );
+    }
+}

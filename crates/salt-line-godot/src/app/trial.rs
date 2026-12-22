@@ -108,6 +108,9 @@ impl Game {
     /// What the result screen says, and the best it keeps. A zero round
     /// does not become a best. Beating the mark writes the save.
     pub(super) fn trial_result_line(&mut self, score: u32) -> String {
+        if self.save.from_the_future || self.save.unreadable {
+            return String::new();
+        }
         let best = self.save.trial_best;
         if score > best {
             self.save.trial_best = score;
