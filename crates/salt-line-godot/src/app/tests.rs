@@ -3474,3 +3474,106 @@ fn shake_does_nothing_when_the_setting_is_off() {
     }
     assert!(!g.bug_overlay_open());
 }
+
+#[test]
+fn bug_overlay_blocks_typed_keys_on_seed_and_editor_keypads() {
+    // Seed entry: Enter, C and Escape while the bug overlay is up must drive
+    // the overlay rather than typing into the seed or starting/leaving it.
+    let mut g = game();
+    g.open_seed_entry();
+    g.seed_text = "SALT".into();
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+
+    let typed_event = |key, typed| Intents {
+        events: vec![Event::Key {
+            key: Some(key),
+            typed: Some(typed),
+        }],
+        ..idle()
+    };
+
+    tick(&mut g, typed_event(Key::Enter, Typed::Enter));
+    assert_eq!(
+        g.mode,
+        Mode::SeedEntry,
+        "Enter on bug confirmation must not start a seeded run"
+    );
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+
+    let fx = tick(&mut g, typed_event(Key::C, Typed::Char('c')));
+    assert_eq!(g.seed_text, "SALT", "C must not type into seed_text");
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Clipboard(_))),
+        "C must copy the bug report"
+    );
+
+    tick(&mut g, typed_event(Key::Escape, Typed::Escape));
+    assert!(!g.bug_overlay_open(), "Escape must close the bug overlay");
+    assert_eq!(
+        g.mode,
+        Mode::SeedEntry,
+        "Escape on bug overlay must not leave seed entry"
+    );
+
+    // Editor name keypad: Escape must close the overlay, not leave naming.
+    let mut g = game();
+    g.open_editor();
+    g.start_draft(crate::editor::Draft::blank());
+    g.editor.page = EditorPage::Name;
+    g.editor.text = "DUNE".into();
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    tick(&mut g, typed_event(Key::Escape, Typed::Escape));
+    assert!(!g.bug_overlay_open());
+    assert_eq!(g.mode, Mode::Editor);
+    assert_eq!(g.editor.page, EditorPage::Name);
+    assert_eq!(g.editor.text, "DUNE");
+}
+
+#[test]
+fn bug_overlay_blocks_queued_input_on_focus_loss_and_app_pause() {
+    let mut g = playing(1);
+    let shells = g.play.run.as_ref().unwrap().shells;
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+
+    g.focus_lost(&[Event::key(Key::Space)]);
+    assert_eq!(
+        g.play.run.as_ref().unwrap().shells,
+        shells,
+        "queued Space on focus_lost must not fire a shell under the bug overlay"
+    );
+    assert!(g.play.anim.is_none());
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+
+    let mut g = playing(2);
+    let shells = g.play.run.as_ref().unwrap().shells;
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    g.app_paused(&[Event::key(Key::Enter)]);
+    assert_eq!(
+        g.play.run.as_ref().unwrap().shells,
+        shells,
+        "queued Enter on app_paused must not fire a shell under the bug overlay"
+    );
+    assert!(g.play.anim.is_none());
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+}
