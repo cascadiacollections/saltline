@@ -95,6 +95,10 @@ fn what_this_build_cannot_read_is_kept() {
     assert_eq!(bare.entries.len(), 1);
     assert!(!sound(&format!("layout 5 {}\n", code(4))));
     assert!(!sound("layouts 1\0\n"));
+    let oversized = format!("layouts 1\n{}\n", "x".repeat(MAX_FILE_CHARS));
+    assert!(oversized.len() > MAX_FILE_CHARS);
+    assert!(Slots::parse(&oversized).damaged);
+    assert!(!sound(&oversized), "oversized file must not count as sound");
     assert!(Slots::parse("\0").damaged, "never written over");
     assert!(Slots::parse("\0").entries.is_empty());
 }
