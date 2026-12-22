@@ -704,7 +704,7 @@ impl Game {
     /// when the players leave that plate (`drop_live_match`). Checked every
     /// frame, written only on a change, never during the demo.
     pub(super) fn persist_match(&mut self) {
-        if self.spectating() {
+        if self.spectating() || self.crash.broken {
             return;
         }
         let help = self.versus.help;
