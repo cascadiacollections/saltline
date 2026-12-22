@@ -141,7 +141,10 @@ impl Game {
     }
 
     fn freeze_for_bug(&mut self) {
-        self.input.touch.cancel_drag();
+        self.settle_touch();
+        if let Some(ed) = self.editor.ed.as_mut() {
+            ed.end_stroke();
+        }
     }
 
     fn build_bug_report(&self) -> String {
