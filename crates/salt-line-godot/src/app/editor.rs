@@ -1794,7 +1794,7 @@ impl Game {
 
     /// The test shot's playback.
     pub(super) fn step_editor(&mut self, delta: f64) {
-        if self.mode != Mode::Editor {
+        if self.mode != Mode::Editor || self.bug_overlay_open() {
             return;
         }
         let mut sounds = Vec::new();

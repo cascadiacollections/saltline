@@ -3577,3 +3577,75 @@ fn bug_overlay_blocks_queued_input_on_focus_loss_and_app_pause() {
         Some(crate::app::bug::BugPhase::Report)
     );
 }
+
+#[test]
+fn bug_overlay_prevents_idle_demo_from_starting_on_title() {
+    let mut g = game();
+    assert_eq!(g.mode, Mode::Title);
+    assert!(g.idle_demo_on());
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert!(g.bug_overlay_open());
+    // Sit past IDLE_DEMO_AFTER with no input while reading the confirmation.
+    g.set_accel([0.0, -9.81, 0.0]);
+    for _ in 0..400 {
+        g.tick(0.1, &idle());
+    }
+    assert!(
+        !g.in_demo(),
+        "idle demo must not start behind the bug overlay"
+    );
+    assert_eq!(g.mode, Mode::Title);
+    assert_eq!(g.title_idle, 0.0);
+    tick(&mut g, keys(&[Key::Enter]));
+    let text = &g.bug.ui.as_ref().unwrap().text;
+    assert!(text.contains("mode: Title\n"), "{text}");
+    assert!(text.contains("run: none\n"), "{text}");
+}
+
+#[test]
+fn bug_overlay_freezes_editor_test_fire_flight() {
+    let mut g = game();
+    g.open_editor();
+    g.start_draft(crate::editor::Draft::blank());
+    tick(&mut g, keys(&[Key::T]));
+    assert_eq!(g.editor.page, EditorPage::Test);
+    // Prime gravity before firing so the shake opens while the shell is still aloft.
+    prime_shake(&mut g);
+    g.play.angle_ticks = 900;
+    g.play.power_ticks = 900;
+    tick(&mut g, keys(&[Key::Space]));
+    assert!(g.editor.testing_in_flight());
+    shake_until_overlay(&mut g);
+    assert!(g.bug_overlay_open());
+    let (t_before, settled_before) = {
+        let anim = g
+            .editor
+            .test
+            .as_ref()
+            .and_then(|t| t.anim.as_ref())
+            .expect("test shot should still be in flight when overlay opens");
+        (anim.t, anim.settled)
+    };
+    assert!(
+        !g.busy(),
+        "editor test flight must not mark the game busy while frozen by the bug overlay"
+    );
+    g.set_accel([0.0, -9.81, 0.0]);
+    for _ in 0..50 {
+        let fx = g.tick(0.1, &idle());
+        assert!(
+            !fx.iter()
+                .any(|e| matches!(e, Effect::Play(Sound::Terrain | Sound::Hit))),
+            "frozen test shot must not land or play impact sounds under the bug overlay: {fx:?}"
+        );
+    }
+    let anim = g
+        .editor
+        .test
+        .as_ref()
+        .and_then(|t| t.anim.as_ref())
+        .expect("test shot must remain frozen while bug overlay is open");
+    assert_eq!(anim.t, t_before);
+    assert_eq!(anim.settled, settled_before);
+}
