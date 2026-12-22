@@ -42,6 +42,7 @@ pub struct DevArgs {
     /// `--salt-shot-at <seconds>`: when to grab the screenshot, in seconds
     /// since the node came up. Counted in capped frame time
     /// (`resume::frame_delta`), so a slow frame does not skip past it.
+    /// Non-finite values use the default.
     pub shot_at: f64,
     /// `--salt-auto`: play with the solver. See `Game::autopilot`.
     pub auto: bool,
@@ -123,7 +124,8 @@ impl DevArgs {
             seasonal_gallery: value(args, "--salt-season-gallery"),
             shot: value(args, "--salt-shot"),
             shot_at: value(args, "--salt-shot-at")
-                .and_then(|v| v.parse().ok())
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|s| s.is_finite())
                 .unwrap_or(DEFAULT_SHOT_AT),
             auto: flag(args, "--salt-auto"),
             miss: flag(args, "--salt-miss"),
@@ -296,6 +298,15 @@ mod tests {
         assert_eq!(a.screen, None);
         assert_eq!(a.shot_at, DEFAULT_SHOT_AT);
         assert_eq!(a.shot, None);
+    }
+
+    #[test]
+    fn a_non_finite_screenshot_time_uses_the_default() {
+        for time in ["inf", "-inf", "NaN", "1e999"] {
+            let a = DevArgs::parse(&args(&format!("--salt-shot-at {time}")));
+            assert_eq!(a.shot_at, DEFAULT_SHOT_AT, "{time}");
+        }
+        assert_eq!(DevArgs::parse(&args("--salt-shot-at 0")).shot_at, 0.0);
     }
 
     #[test]
