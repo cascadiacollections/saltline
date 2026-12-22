@@ -67,7 +67,7 @@ impl Game {
         // and never reached Fire. Confirm is only the resume / restart key
         // while the round is not being played.
         if paused || finished {
-            if self.action_pressed(Action::Confirm) {
+            if self.action_pressed(Action::Confirm) || self.pressed(Key::KpEnter) {
                 if finished {
                     let seed = self.trial.as_ref().unwrap().seed;
                     self.start_trial(seed);
