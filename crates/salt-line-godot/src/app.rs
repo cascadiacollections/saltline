@@ -498,8 +498,12 @@ pub enum SlotWrite {
     SaveCustom { slot: u8 },
     /// `slot` emptied; `before` is the file as it was, for UNDO.
     Delete { slot: u8, before: String },
-    /// An UNDO putting the file back.
-    Undo,
+    /// An UNDO putting the file back, along with the draft's revision and
+    /// previous `(slot, was_saved)` to restore once the write succeeds.
+    Undo {
+        rev: Option<u64>,
+        restore: Option<(Option<u8>, bool)>,
+    },
 }
 
 impl Store {
