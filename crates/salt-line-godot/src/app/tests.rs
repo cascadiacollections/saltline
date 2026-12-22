@@ -96,6 +96,32 @@ fn a_controller_fires_a_live_trial_and_a_resumes_it_from_pause() {
     assert_eq!(trial.simulation.ammo(), paused_ammo, "A resumes from pause");
 }
 
+#[test]
+fn keypad_enter_resumes_and_restarts_the_trial_without_firing() {
+    let mut g = game();
+    g.start_trial(7);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert!(g.trial.as_ref().unwrap().paused);
+
+    tick(&mut g, keys(&[Key::KpEnter]));
+    let trial = g.trial.as_ref().unwrap();
+    assert!(!trial.paused, "keypad Enter resumes the paused trial");
+    assert!(trial.commands.is_empty(), "resuming does not fire");
+
+    for _ in 0..20 {
+        g.step_trial(2.0);
+    }
+    assert!(g.trial.as_ref().unwrap().simulation.finished());
+    tick(&mut g, keys(&[Key::KpEnter]));
+    let trial = g.trial.as_ref().unwrap();
+    assert!(
+        !trial.simulation.finished(),
+        "keypad Enter restarts the trial"
+    );
+    assert_eq!(trial.seed, 7);
+    assert!(trial.commands.is_empty(), "restarting does not fire");
+}
+
 /// One second of frames at `hz`, in one of three paces: `Even`, every
 /// frame `1/hz`; `Uneven`, frames 30% long and short by turns; `Micros`,
 /// whole microseconds as the engine's clock counts them (6944 and 6945 at
