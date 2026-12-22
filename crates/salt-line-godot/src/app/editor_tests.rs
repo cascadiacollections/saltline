@@ -1271,3 +1271,120 @@ fn a_discarded_map_stays_discarded_when_a_pasted_challenge_leaves_the_editor() {
     node.apply(&mut g, fx);
     assert_eq!(node.draft, None, "the discarded map is still on disk");
 }
+
+/// Deleting the slot that holds the current draft must detach `draft.slot`
+/// and mark the draft unsaved again so `draft.txt` is written and leaving
+/// the editor does not silently drop the player's map.
+#[test]
+fn deleting_the_drafts_own_slot_keeps_the_map_as_an_unsaved_draft() {
+    let (mut g, mut node) = blank();
+    node.drag(
+        &mut g,
+        (150.0, above_ground(0.0)),
+        &[(150.0, above_ground(20.0))],
+    );
+    let made = layout(&g).clone();
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    node.ed(&mut g, Ed::Row(0));
+    assert_eq!(g.status, "SAVED TO SLOT 1");
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, Some(1));
+    assert!(!g.editor.unsaved());
+    assert_eq!(node.draft, None);
+
+    // Go to OPEN A MAP and delete slot 1 while it is still the active draft.
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::NewMap);
+    node.row(&mut g, RowAct::Open);
+    let rows = g.slot_rows(Purpose::Open);
+    let slot_row = rows
+        .iter()
+        .position(|r| *r == super::editor::SlotRow::Slot(1))
+        .unwrap();
+    node.ed(&mut g, Ed::Row(slot_row as u8));
+    node.ed(&mut g, Ed::Delete);
+    assert!(g.layouts.slots.get(1).is_none());
+    assert_eq!(
+        g.editor.ed.as_ref().unwrap().draft.slot,
+        None,
+        "deleted slot must no longer be attached to the active draft"
+    );
+    assert!(
+        g.editor.unsaved(),
+        "draft is no longer held by any slot and must be unsaved"
+    );
+    node.frames(&mut g, 1);
+    assert!(
+        node.draft.is_some(),
+        "unsaved draft must be persisted back to disk"
+    );
+    assert_eq!(
+        crate::layouts_file::SavedDraft::parse(node.draft.as_deref().unwrap())
+            .unwrap()
+            .draft
+            .slot,
+        None,
+        "persisted draft must not reference the deleted slot"
+    );
+
+    // Leaving the editor keeps the unsaved draft instead of dropping it.
+    node.ed(&mut g, Ed::Back);
+    node.row(&mut g, RowAct::Leave);
+    assert_eq!(g.mode, Mode::VersusSetup);
+    assert!(g.editor.ed.is_some(), "unsaved draft must survive leaving");
+    assert_eq!(layout(&g), &made);
+    assert!(node.draft.is_some());
+}
+
+/// Deleting the slot of an already-modified draft must clear `draft.slot`
+/// and rewrite `draft.txt` without the stale slot reference.
+#[test]
+fn deleting_the_slot_of_a_modified_draft_rewrites_draft_without_stale_slot() {
+    let (mut g, mut node) = blank();
+    node.drag(
+        &mut g,
+        (150.0, above_ground(0.0)),
+        &[(150.0, above_ground(20.0))],
+    );
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    node.ed(&mut g, Ed::Row(0));
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, Some(1));
+
+    // Modify the draft so it is already written to disk with `slot 1`.
+    node.drag(
+        &mut g,
+        (80.0, above_ground(0.0)),
+        &[(80.0, above_ground(15.0))],
+    );
+    assert_eq!(
+        crate::layouts_file::SavedDraft::parse(node.draft.as_deref().unwrap())
+            .unwrap()
+            .draft
+            .slot,
+        Some(1)
+    );
+
+    // Delete slot 1 from the slot list.
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::NewMap);
+    node.row(&mut g, RowAct::Open);
+    let rows = g.slot_rows(Purpose::Open);
+    let slot_row = rows
+        .iter()
+        .position(|r| *r == super::editor::SlotRow::Slot(1))
+        .unwrap();
+    node.ed(&mut g, Ed::Row(slot_row as u8));
+    node.ed(&mut g, Ed::Delete);
+    node.frames(&mut g, 1);
+
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, None);
+    assert_eq!(
+        crate::layouts_file::SavedDraft::parse(node.draft.as_deref().unwrap())
+            .unwrap()
+            .draft
+            .slot,
+        None,
+        "draft on disk must be rewritten without the deleted slot"
+    );
+}
