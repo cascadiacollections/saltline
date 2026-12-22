@@ -24,7 +24,7 @@ Supported toolchain, pinned and checked in:
 |---|---|
 | Rust | `1.100.1` — `rust-toolchain.toml` |
 | Godot | `4.8` — `project.godot` `config/features`, `GODOT_VERSION` in `.github/workflows/ci.yml` (every export job, and the SBOM), and `tools/godot_template.py`. The `godot` crate stays on the `api-4-7` feature, which 4.8 loads (gdext has no `api-4-8` yet) |
-| Python | 3.12+ (development pin 3.15.0) with Pillow, managed by `uv` 0.13.13, to regenerate `art/` and the site; `tools/release_version.py` needs only a stock Python 3.9+ |
+| Python | 3.12+ (development pin 3.15.0) with Pillow, managed by `uv` 0.14.0, to regenerate `art/` and the site; `tools/release_version.py` needs only a stock Python 3.9+ |
 
 ## Build it
 
