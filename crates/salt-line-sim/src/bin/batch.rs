@@ -71,6 +71,8 @@
 //! runs dry on is left out, so late bands read slightly high) and `diff` the
 //! mean target difficulty.
 
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+
 use salt_line_sim::ballistics::Shot;
 use salt_line_sim::modifiers::{draft_offers, Loadout, Modifier, MODIFIER_COUNT};
 use salt_line_sim::rng::{screen_seed, Pcg32};
@@ -238,6 +240,13 @@ fn parse_range(s: &str) -> Option<(f64, f64)> {
     (lo.is_finite() && hi.is_finite() && lo <= hi).then_some((lo, hi))
 }
 
+fn parse_positive<T: std::str::FromStr>(flag: &str, value: &str) -> T {
+    value.parse().unwrap_or_else(|_| {
+        eprintln!("{flag} requires a positive integer, got {value:?}");
+        std::process::exit(2)
+    })
+}
+
 fn parse_args() -> Args {
     let mut a = Args::default();
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -249,9 +258,9 @@ fn parse_args() -> Args {
             argv.get(i).cloned().unwrap_or_default()
         };
         match flag {
-            "--seeds" => a.seeds = value().parse().unwrap_or(a.seeds),
-            "--screens" => a.screens = value().parse().unwrap_or(a.screens),
-            "--width" => a.width = value().parse().unwrap_or(a.width),
+            "--seeds" => a.seeds = parse_positive::<NonZeroU64>(flag, &value()).get(),
+            "--screens" => a.screens = parse_positive::<NonZeroU32>(flag, &value()).get(),
+            "--width" => a.width = parse_positive::<NonZeroUsize>(flag, &value()).get(),
             "--build" => {
                 let v = value();
                 a.build = Build::parse(&v).unwrap_or_else(|| {
