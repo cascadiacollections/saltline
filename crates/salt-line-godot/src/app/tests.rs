@@ -1504,6 +1504,34 @@ fn a_cup_paused_by_the_platform_on_its_last_clear_is_saved() {
 }
 
 #[test]
+fn closing_on_a_decided_cup_or_challenge_saves_the_result() {
+    for (when, mut g) in [
+        ("flight", cup_decided_in_flight()),
+        ("hold", cup_decided_in_hold()),
+    ] {
+        let fx = g.closing(&[]);
+        assert_eq!(g.mode, Mode::GameOver, "{when}: the cup ends on close");
+        assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().screens, 4, "{when}");
+        assert!(
+            fx.iter().any(|e| matches!(e, Effect::Store(Store::Settings))),
+            "{when}: cup best must be flushed on close: {fx:?}"
+        );
+    }
+
+    let mut g = game();
+    g.start_challenge(0);
+    fire_solver(&mut g);
+    assert_eq!(g.play.run.as_ref().unwrap().phase, Phase::Cleared);
+    assert_eq!(g.save.challenge_best(0), None);
+    let fx = g.closing(&[]);
+    assert!(g.save.challenge_best(0).is_some(), "challenge clear kept on close");
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Store(Store::Settings))),
+        "challenge best must be flushed on close: {fx:?}"
+    );
+}
+
+#[test]
 fn leaving_a_challenge_as_its_clearing_shell_flies_keeps_the_clear() {
     // The course's best was kept when the clear's flight ended, so a QUIT
     // or a kill while the shell was in the air lost a clear already made.
