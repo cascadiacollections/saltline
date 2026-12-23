@@ -221,7 +221,9 @@ pub fn get_exp_golomb(r: &mut BitReader, k: u32) -> Option<u32> {
 /// The exp-Golomb parameter (0 to 15) that spends fewest bits on `values`,
 /// and the bits.
 pub fn best_exp_golomb_k(values: &[u32]) -> (u32, u32) {
-    (0..16)
+    // Gamma adds one to the quotient, so u32::MAX needs at least one low bit.
+    let min_k = u32::from(values.contains(&u32::MAX));
+    (min_k..16)
         .map(|k| (k, values.iter().map(|&z| exp_golomb_len(z, k)).sum::<u32>()))
         .min_by_key(|&(_, bits)| bits)
         .unwrap_or((0, 0))
@@ -526,6 +528,18 @@ mod tests {
         assert_eq!(get_wide(&mut BitReader::new(&b.finish())), None);
         // Thirty-two zeros and no one is never a number.
         assert_eq!(get_gamma(&mut BitReader::new(&[0; 8])), None);
+    }
+
+    #[test]
+    fn selected_exp_golomb_parameter_preserves_max_value() {
+        let (k, _) = best_exp_golomb_k(&[0, 0, 0, u32::MAX]);
+        let mut b = BitWriter::default();
+        put_exp_golomb(&mut b, u32::MAX, k);
+        let bytes = b.finish();
+        assert_eq!(
+            get_exp_golomb(&mut BitReader::new(&bytes), k),
+            Some(u32::MAX)
+        );
     }
 
     #[test]
