@@ -521,6 +521,16 @@ impl Game {
                 self.note(format!("SAVED TO SLOT {slot}"));
             }
             SlotWrite::Delete { slot, before } => {
+                if let Some(ed) = self
+                    .editor
+                    .ed
+                    .as_mut()
+                    .filter(|e| e.draft.slot == Some(slot))
+                {
+                    ed.draft.slot = None;
+                    self.editor.saved = None;
+                    self.editor.written = None;
+                }
                 self.editor.toast = Some(Toast {
                     text: format!("SLOT {slot} DELETED"),
                     undo: ToastUndo::Slots(before),
