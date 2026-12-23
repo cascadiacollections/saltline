@@ -104,6 +104,15 @@ impl Replay {
                 if state.phase != Phase::Drafting {
                     return Err(ReplayError::UnexpectedDraft { at: i });
                 }
+                // A pick names its screen as a shot does: a log that names
+                // another is not this run's.
+                if state.screen_index != entry.screen_index {
+                    return Err(ReplayError::ScreenMismatch {
+                        at: i,
+                        expected: state.screen_index,
+                        found: entry.screen_index,
+                    });
+                }
                 state
                     .take_offer(entry.power_ticks as usize)
                     .ok_or(ReplayError::NoSuchOffer { at: i })?;
@@ -166,8 +175,8 @@ pub enum ReplayError {
     /// check, since the run leaves `Firing` as soon as the shells run out;
     /// kept so a refusal is an error rather than a panic.
     ShotRefused { at: usize },
-    /// A shot logged against a different screen than the one the run is on:
-    /// the log and the reconstruction have diverged.
+    /// A shot or draft pick logged against a different screen than the one
+    /// the run is on: the log and the reconstruction have diverged.
     ScreenMismatch {
         at: usize,
         expected: u32,
@@ -821,6 +830,30 @@ mod tests {
                 Some(ReplayError::MalformedDraft { at: d })
             );
         }
+    }
+
+    #[test]
+    fn a_draft_entry_on_the_wrong_screen_is_an_error() {
+        // A shot on the wrong screen is refused; a draft pick must be too, or
+        // two log texts replay to one run and the rebuilt log differs from
+        // the one read.
+        let played = with_enfilade_and_airburst();
+        let d = played
+            .log
+            .iter()
+            .position(|e| e.angle_ticks == DRAFT_MARK)
+            .unwrap();
+        let expected = played.log[d].screen_index;
+        let mut replay = Replay::of(&played);
+        replay.log[d].screen_index = 9999;
+        assert_eq!(
+            replay.reconstruct().err(),
+            Some(ReplayError::ScreenMismatch {
+                at: d,
+                expected,
+                found: 9999,
+            })
+        );
     }
 
     #[test]
