@@ -39,7 +39,7 @@ pub struct Detector {
     cooldown: f32,
     /// Time and direction of the most recent peak, if any.
     last_peak: Option<(f32, [f32; 3])>,
-    /// Times of reversals still inside the window.
+    /// Start times of reversals, so both peaks must remain inside the window.
     reversals: [f32; 8],
     reversal_len: usize,
 }
@@ -95,10 +95,10 @@ impl Detector {
 
         // Compare directions within the gesture window: a change of dominant
         // axis or an old, isolated jolt should not count as a reversal.
-        if self.last_peak.is_some_and(|(t, [x, y, z])| {
-            t >= self.time - WINDOW && x * linear[0] + y * linear[1] + z * linear[2] < 0.0
-        }) {
-            self.push_reversal(self.time);
+        if let Some((t, [x, y, z])) = self.last_peak {
+            if t >= self.time - WINDOW && x * linear[0] + y * linear[1] + z * linear[2] < 0.0 {
+                self.push_reversal(t);
+            }
         }
         self.last_peak = Some((self.time, linear));
         self.drop_old();
@@ -226,6 +226,17 @@ mod tests {
         // Three fresh peaks give only two reversals; the isolated jolt is too old.
         for x in [-22.0, 22.0, -22.0] {
             assert!(!d.feed(DT, [x, -9.81, 0.0]));
+        }
+        assert!(d.feed(DT, [22.0, -9.81, 0.0]));
+    }
+
+    #[test]
+    fn a_reversal_expires_when_its_first_peak_leaves_the_window() {
+        let mut d = Detector::default();
+        d.feed(DT, REST);
+        // Four peaks span 0.6 seconds. Only the last three are in the window.
+        for x in [22.0, -22.0, 22.0, -22.0] {
+            assert!(!d.feed(0.2, [x, -9.81, 0.0]));
         }
         assert!(d.feed(DT, [22.0, -9.81, 0.0]));
     }
