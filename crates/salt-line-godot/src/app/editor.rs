@@ -66,7 +66,7 @@ use crate::input::Ed;
 use crate::layouts_file::{fingerprint, SavedDraft, SlotEntry, Slots};
 use crate::versus;
 use crate::versus::Side;
-use salt_line_sim::layout::{wind_units, Layout, LAYOUT_WIDTH};
+use salt_line_sim::layout::{wind_units, CodeError, Layout, LAYOUT_FORMAT, LAYOUT_WIDTH};
 
 /// What the title and the editor say while a newer build's draft holds
 /// the draft file: nothing made here is kept as a draft until saved.
@@ -585,6 +585,9 @@ impl Game {
             Err(_) if crate::history::code::holds_a_replay_code(text) => {
                 self.note("THAT IS A REPLAY CODE - PASTE IT IN REPLAYS".into());
             }
+            Err(CodeError::Format(f)) if f > LAYOUT_FORMAT => {
+                self.note("THIS MAP IS FROM A NEWER VERSION".into());
+            }
             Err(_) => self.note("NOT A MAP CODE".into()),
             Ok(l) if !l.is_duel() => self.challenge_from_editor(l),
             Ok(l) if l.width() != LAYOUT_WIDTH => self.note("MAP IS NOT 320 WIDE".into()),
@@ -608,21 +611,27 @@ impl Game {
 /// The map in text pasted from anywhere: the text as a code, or else the
 /// first `SL…` code in it that reads, with words, a chat app's line breaks
 /// or zero-width spaces round it (`codec::candidates`, as a replay code is
-/// found: `Record::from_clipboard`).
-fn map_in(text: &str) -> Result<Layout, salt_line_sim::layout::CodeError> {
-    let first = Layout::from_code(text);
-    if first.is_ok() {
-        return first;
-    }
+/// found: `Record::from_clipboard`). When none reads, a code in a newer
+/// format is named as one, so the player is told to update.
+fn map_in(text: &str) -> Result<Layout, CodeError> {
+    let first = match Layout::from_code(text) {
+        Ok(layout) => return Ok(layout),
+        Err(e) => e,
+    };
     let found = salt_line_sim::codec::candidates(
         text,
         salt_line_sim::layout::CODE_PREFIX,
         salt_line_sim::layout::MAX_CODE_CHARS,
     );
-    found
-        .iter()
-        .find_map(|c| Layout::from_code(c).ok())
-        .map_or(first, Ok)
+    let mut newer = None;
+    for c in &found {
+        match Layout::from_code(c) {
+            Ok(layout) => return Ok(layout),
+            Err(e @ CodeError::Format(f)) if f > LAYOUT_FORMAT => newer = newer.or(Some(e)),
+            Err(_) => {}
+        }
+    }
+    Err(newer.unwrap_or(first))
 }
 
 // --------------------------------------------------------- in and out

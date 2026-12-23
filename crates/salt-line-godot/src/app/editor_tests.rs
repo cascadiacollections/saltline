@@ -965,6 +965,30 @@ fn copy_and_paste_a_code() {
     assert_eq!(layout(&g), &made);
 }
 
+/// A map code a newer build wrote is a map code: the note says to update,
+/// as a newer slot or replay does, not that it is no map at all. Pasted bare
+/// or in a chat message.
+#[test]
+fn a_newer_versions_map_code_says_so() {
+    use salt_line_sim::layout::{CodeError, CODE_PREFIX, LAYOUT_FORMAT};
+    let (mut g, mut node) = blank();
+    let made = layout(&g).clone();
+    let mut bytes = made.to_bytes().unwrap();
+    bytes[0] = LAYOUT_FORMAT + 1;
+    let newer = salt_line_sim::codec::frame(CODE_PREFIX, bytes);
+    assert_eq!(
+        Layout::from_code(&newer),
+        Err(CodeError::Format(LAYOUT_FORMAT + 1))
+    );
+    node.ed(&mut g, Ed::Menu);
+    for text in [newer.clone(), format!("try my map:\n{newer} enjoy")] {
+        node.clipboard = text;
+        node.row(&mut g, RowAct::Paste);
+        assert_eq!(g.status, "THIS MAP IS FROM A NEWER VERSION");
+        assert_eq!(layout(&g), &made);
+    }
+}
+
 /// A code that reads but does not pass is loaded with its problems shown,
 /// to be fixed, and UNDO puts the draft before it back.
 #[test]
