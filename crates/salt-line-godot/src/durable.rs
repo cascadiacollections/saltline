@@ -254,8 +254,9 @@ pub fn pick_by(main: Option<&str>, temp: Option<&str>, sound: impl Fn(&str) -> b
 pub enum Guard {
     /// Read this copy. [`Pick::Empty`] is a first launch, so writing is safe.
     Use(Pick),
-    /// A file is present and could not be read, and neither copy yielded
-    /// text. Do not replace it. `read` reports an I/O error and a byte that
+    /// A file is present and could not be read, and the other copy is
+    /// missing or yields nothing (empty, NULs, whitespace: a torn write).
+    /// Do not replace it. `read` reports an I/O error and a byte that
     /// is not UTF-8 the same way it reports a missing file; treating that as
     /// missing lets the next settings change or score overwrite the board.
     Keep,
@@ -265,11 +266,7 @@ pub enum Guard {
 /// read. `there` is [`crate::save::exists`]: true when the path can be
 /// stated, whether or not [`crate::save::read`] returned text.
 pub fn guard(main: Option<&str>, main_there: bool, temp: Option<&str>, temp_there: bool) -> Guard {
-    if main.is_none() && temp.is_none() && (main_there || temp_there) {
-        Guard::Keep
-    } else {
-        Guard::Use(pick(main, temp))
-    }
+    keep_unreadable(pick(main, temp), main, main_there, temp, temp_there)
 }
 
 /// [`guard`] with another file's test of soundness, as [`pick_by`].
@@ -280,10 +277,29 @@ pub fn guard_by(
     temp_there: bool,
     sound: impl Fn(&str) -> bool,
 ) -> Guard {
-    if main.is_none() && temp.is_none() && (main_there || temp_there) {
+    keep_unreadable(
+        pick_by(main, temp, sound),
+        main,
+        main_there,
+        temp,
+        temp_there,
+    )
+}
+
+/// [`Guard::Keep`] when the pick is an empty board but a file that is there
+/// could not be read: the board is only empty because it was not read.
+fn keep_unreadable(
+    pick: Pick,
+    main: Option<&str>,
+    main_there: bool,
+    temp: Option<&str>,
+    temp_there: bool,
+) -> Guard {
+    let unreadable = (main.is_none() && main_there) || (temp.is_none() && temp_there);
+    if pick == Pick::Empty && unreadable {
         Guard::Keep
     } else {
-        Guard::Use(pick_by(main, temp, sound))
+        Guard::Use(pick)
     }
 }
 
@@ -378,6 +394,25 @@ mod tests {
             guard(Some("version 2\n"), true, None, true),
             Guard::Use(Pick::Main)
         );
+    }
+
+    #[test]
+    fn an_unreadable_main_beside_a_torn_temp_is_not_replaced() {
+        // A crash during the temp write leaves it empty or zero-filled. With
+        // main unreadable that copy yields nothing either, and an empty
+        // board would let the next write replace main.
+        for torn in ["", "\0\0\0\0", "  \n"] {
+            assert_eq!(guard(None, true, Some(torn), true), Guard::Keep, "{torn:?}");
+            assert_eq!(
+                guard_by(None, true, Some(torn), true, |t| t.starts_with("run ")),
+                Guard::Keep,
+                "{torn:?}"
+            );
+            // And the other way round: an unreadable temp beside a torn main.
+            assert_eq!(guard(Some(torn), true, None, true), Guard::Keep, "{torn:?}");
+        }
+        // Nothing unreadable: a torn copy alone is still an empty board.
+        assert_eq!(guard(Some(""), true, None, false), Guard::Use(Pick::Empty));
     }
 
     #[test]
