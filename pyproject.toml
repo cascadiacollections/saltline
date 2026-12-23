@@ -15,7 +15,7 @@ allowed-unresolved-imports = ["bpy", "mathutils"]
 # A range, not an exact pin: Dependabot runs its own uv (0.13.5 when this was
 # written) and refuses to update anything when required-version excludes it.
 # mise.toml and CI still pin the exact version.
-required-version = ">=0.13.5,<0.14"
+required-version = ">=0.13.5,<0.15"
 package = false
 
 # Not "dev": uv installs that group by default, and the Pages deploy, the
