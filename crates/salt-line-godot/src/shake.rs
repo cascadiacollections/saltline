@@ -35,12 +35,12 @@ const SENSOR_FLOOR: f32 = 1.0;
 pub struct Detector {
     gravity: [f32; 3],
     primed: bool,
-    time: f32,
+    time: f64,
     cooldown: f32,
     /// Time and direction of the most recent peak, if any.
-    last_peak: Option<(f32, [f32; 3])>,
+    last_peak: Option<(f64, [f32; 3])>,
     /// Start times of reversals, so both peaks must remain inside the window.
-    reversals: [f32; 8],
+    reversals: [f64; 8],
     reversal_len: usize,
 }
 
@@ -63,7 +63,7 @@ impl Detector {
     /// m/s². Returns true once, on the sample that completes a shake.
     pub fn feed(&mut self, dt: f32, sample: [f32; 3]) -> bool {
         let dt = dt.max(0.0);
-        self.time += dt;
+        self.time += f64::from(dt);
         self.cooldown = (self.cooldown - dt).max(0.0);
 
         let mag = magnitude(sample);
@@ -96,7 +96,9 @@ impl Detector {
         // Compare directions within the gesture window: a change of dominant
         // axis or an old, isolated jolt should not count as a reversal.
         if let Some((t, [x, y, z])) = self.last_peak {
-            if t >= self.time - WINDOW && x * linear[0] + y * linear[1] + z * linear[2] < 0.0 {
+            if t >= self.time - f64::from(WINDOW)
+                && x * linear[0] + y * linear[1] + z * linear[2] < 0.0
+            {
                 self.push_reversal(t);
             }
         }
@@ -112,7 +114,7 @@ impl Detector {
         false
     }
 
-    fn push_reversal(&mut self, t: f32) {
+    fn push_reversal(&mut self, t: f64) {
         if self.reversal_len < self.reversals.len() {
             self.reversals[self.reversal_len] = t;
             self.reversal_len += 1;
@@ -123,7 +125,7 @@ impl Detector {
     }
 
     fn drop_old(&mut self) {
-        let cutoff = self.time - WINDOW;
+        let cutoff = self.time - f64::from(WINDOW);
         let mut keep = 0;
         for i in 0..self.reversal_len {
             if self.reversals[i] >= cutoff {
@@ -239,6 +241,16 @@ mod tests {
             assert!(!d.feed(0.2, [x, -9.81, 0.0]));
         }
         assert!(d.feed(DT, [22.0, -9.81, 0.0]));
+    }
+
+    #[test]
+    fn a_long_session_does_not_extend_the_shake_window() {
+        let mut d = Detector::default();
+        d.feed(4096.0, REST);
+        // Three intervals span 0.5001 seconds, just outside the window.
+        for x in [22.0, -22.0, 22.0, -22.0] {
+            assert!(!d.feed(0.1667, [x, -9.81, 0.0]));
+        }
     }
 
     #[test]
