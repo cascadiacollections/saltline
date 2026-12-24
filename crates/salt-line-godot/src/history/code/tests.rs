@@ -638,6 +638,45 @@ fn too_long_to_share_says_so() {
     assert_eq!(r.to_code(), Err(ShareError::Unencodable));
 }
 
+#[test]
+fn out_of_range_wind_bias_is_unencodable() {
+    for bad_bias in [-128i8, -3, 3, 6, 127] {
+        let r = Record::new(
+            DAY,
+            Kind::Run(RunRecord {
+                epoch: SIM_EPOCH,
+                seed: 1,
+                width: 320,
+                daily: true,
+                wind_bias: bad_bias,
+                score: (0, 0, 0),
+                log: "v2".into(),
+            }),
+        );
+        assert_eq!(
+            r.to_code(),
+            Err(ShareError::Unencodable),
+            "wind_bias {bad_bias} must not encode or overflow"
+        );
+    }
+    for valid_bias in [-2i8, -1, 0, 1, 2] {
+        let r = Record::new(
+            DAY,
+            Kind::Run(RunRecord {
+                epoch: SIM_EPOCH,
+                seed: 1,
+                width: 320,
+                daily: valid_bias != 0,
+                wind_bias: valid_bias,
+                score: (0, 0, 0),
+                log: "v2".into(),
+            }),
+        );
+        let code = r.to_code().unwrap();
+        assert_eq!(Record::from_code(&code), Ok(r));
+    }
+}
+
 /// What a family's games come to, measured: printed with `--nocapture`, and
 /// held under budgets with room to spare, so a change to the format that
 /// makes typical codes much longer is noticed. Budgets: a 60-shot run
