@@ -261,9 +261,11 @@ fn canonical<T: std::str::FromStr + ToString>(tok: &str) -> Option<T> {
 }
 
 /// Whether the slot file's text is a whole copy, for choosing between it
-/// and its temporary file: a `layouts` header and no NUL.
+/// and its temporary file: within [`MAX_FILE_CHARS`], a `layouts` header
+/// and no NUL.
 pub fn sound(text: &str) -> bool {
-    !text.contains('\0')
+    text.len() <= MAX_FILE_CHARS
+        && !text.contains('\0')
         && text
             .lines()
             .find(|l| !l.trim().is_empty())

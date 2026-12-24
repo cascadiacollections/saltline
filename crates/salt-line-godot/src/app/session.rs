@@ -281,7 +281,7 @@ impl Game {
         if matches!(self.mode, Mode::Playing | Mode::Paused) {
             self.settle_decided_clear(false);
         }
-        if self.mode != Mode::Playing {
+        if self.mode != Mode::Playing || self.bug_overlay_open() {
             return;
         }
         if self.play.run.as_ref().map(|r| r.phase) == Some(Phase::Drafting) {
@@ -372,7 +372,7 @@ impl Game {
     /// Never during the attract demo: `run_persist` may still be set for the
     /// suspended run, and the run on screen is the demo's.
     pub(super) fn persist_run(&mut self) {
-        if !self.run_file.run_persist || self.spectating() {
+        if !self.run_file.run_persist || self.spectating() || self.crash.broken {
             return;
         }
         let Some(run) = self.play.run.as_ref() else {

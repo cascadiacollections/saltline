@@ -305,6 +305,7 @@ impl Game {
         let quiet = self.mode == Mode::Title
             && !self.in_demo()
             && !self.crash.broken
+            && !self.bug_overlay_open()
             && !input
             && !self.unfocused
             && !self.idle_demo_spent;

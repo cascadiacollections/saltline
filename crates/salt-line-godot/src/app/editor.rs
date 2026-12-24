@@ -150,8 +150,12 @@ pub struct Toast {
 /// What a toast's UNDO puts back.
 #[derive(Clone, Debug)]
 pub enum ToastUndo {
-    /// The slot file's text as it was.
-    Slots(String),
+    /// The slot file's text as it was, plus `(prev_slot, was_saved)` when the
+    /// active draft's slot or saved state was updated by the operation.
+    Slots {
+        before: String,
+        restore: Option<(Option<u8>, bool)>,
+    },
     /// The discarded draft, its undo history and all.
     Draft(Box<Editor>),
 }
@@ -482,7 +486,7 @@ impl Game {
             self.note(match why {
                 SlotWrite::Save { .. } => "MAP NOT SAVED - DRAFT KEPT".into(),
                 SlotWrite::SaveCustom { .. } => "CHALLENGE MAP NOT SAVED".into(),
-                SlotWrite::Delete { .. } | SlotWrite::Undo => "MAPS NOT SAVED".into(),
+                SlotWrite::Delete { .. } | SlotWrite::Undo { .. } => "MAPS NOT SAVED".into(),
             });
             return;
         }
@@ -497,8 +501,12 @@ impl Game {
             } => {
                 // Only the revision that was saved is done with: an edit
                 // made since stays a draft.
+                let mut restore = None;
                 if rev_now == Some(rev) {
                     if let Some(ed) = self.editor.ed.as_mut() {
+                        let prev_slot = ed.draft.slot;
+                        let was_saved = self.editor.saved == Some(rev);
+                        restore = Some((prev_slot, was_saved));
                         ed.saved_to(slot);
                         self.editor.saved = Some(ed.rev);
                     }
@@ -509,7 +517,7 @@ impl Game {
                 if replaced {
                     self.editor.toast = Some(Toast {
                         text: format!("SLOT {slot} REPLACED"),
-                        undo: ToastUndo::Slots(before),
+                        undo: ToastUndo::Slots { before, restore },
                         rev,
                     });
                 } else {
@@ -521,23 +529,38 @@ impl Game {
                 self.note(format!("SAVED TO SLOT {slot}"));
             }
             SlotWrite::Delete { slot, before } => {
+                let mut restore = None;
                 if let Some(ed) = self
                     .editor
                     .ed
                     .as_mut()
                     .filter(|e| e.draft.slot == Some(slot))
                 {
+                    let was_saved = self.editor.saved == Some(ed.rev);
+                    restore = Some((Some(slot), was_saved));
                     ed.draft.slot = None;
                     self.editor.saved = None;
                     self.editor.written = None;
                 }
                 self.editor.toast = Some(Toast {
                     text: format!("SLOT {slot} DELETED"),
-                    undo: ToastUndo::Slots(before),
+                    undo: ToastUndo::Slots { before, restore },
                     rev: rev_now,
                 });
             }
-            SlotWrite::Undo => {
+            SlotWrite::Undo { rev, restore } => {
+                if rev_now == rev {
+                    if let (Some((prev_slot, was_saved)), Some(ed)) =
+                        (restore, self.editor.ed.as_mut())
+                    {
+                        ed.draft.slot = prev_slot;
+                        self.editor.saved = was_saved.then_some(ed.rev);
+                        self.editor.written = None;
+                        if was_saved {
+                            self.clear_draft_file();
+                        }
+                    }
+                }
                 self.editor.toast = None;
                 self.note("UNDONE".into());
             }
@@ -545,23 +568,34 @@ impl Game {
         self.fx.push(Effect::Redraw);
     }
 
-    /// Ask for the slot file to become `slots`, for `why`.
-    fn write_slots(&mut self, slots: &Slots, why: SlotWrite) {
+    /// Ask for the slot file to become `slots`, for `why`. Returns whether a
+    /// write was queued; refuses if the file is unreadable/newer or would
+    /// exceed [`crate::layouts_file::MAX_FILE_CHARS`].
+    pub(super) fn write_slots(&mut self, slots: &Slots, why: SlotWrite) -> bool {
         if self.spectating() {
-            return;
+            return false;
         }
         if self.layouts.slots.from_the_future {
             self.note("MAPS FILE IS FROM A NEWER VERSION".into());
-            return;
+            return false;
         }
         if self.layouts.slots.damaged {
             self.note("MAPS FILE IS DAMAGED - NOT WRITTEN".into());
-            return;
+            return false;
         }
-        self.fx.push(Effect::Store(Store::Layouts {
-            text: slots.serialize(),
-            why,
-        }));
+        let text = slots.serialize();
+        if text.len() > crate::layouts_file::MAX_FILE_CHARS {
+            self.note(match why {
+                SlotWrite::Save { .. } => "MAP NOT SAVED - MAPS FILE FULL".into(),
+                SlotWrite::SaveCustom { .. } => "CHALLENGE MAP NOT SAVED - MAPS FILE FULL".into(),
+                SlotWrite::Delete { .. } | SlotWrite::Undo { .. } => {
+                    "MAPS FILE FULL - NOT WRITTEN".into()
+                }
+            });
+            return false;
+        }
+        self.fx.push(Effect::Store(Store::Layouts { text, why }));
+        true
     }
 
     /// Text from the clipboard, for PASTE CODE: read and checked, then
@@ -1155,15 +1189,15 @@ impl Game {
         };
         self.play(Sound::Ui);
         match toast.undo {
-            ToastUndo::Slots(before) => {
-                // The draft a replaced slot was saved over is a draft again.
-                if let Some(ed) = self.editor.ed.as_ref() {
-                    if self.editor.saved == Some(ed.rev) {
-                        self.editor.saved = None;
-                    }
-                }
+            ToastUndo::Slots { before, restore } => {
                 let slots = Slots::parse(&before);
-                self.write_slots(&slots, SlotWrite::Undo);
+                self.write_slots(
+                    &slots,
+                    SlotWrite::Undo {
+                        rev: toast.rev,
+                        restore,
+                    },
+                );
             }
             ToastUndo::Draft(ed) => {
                 // Its file was never cleared: it holds what it held.
@@ -1465,7 +1499,7 @@ impl Game {
         });
         let replaced = old.is_some_and(|o| o.code != code);
         let rev = ed.rev;
-        self.write_slots(
+        if self.write_slots(
             &slots,
             SlotWrite::Save {
                 slot,
@@ -1473,10 +1507,11 @@ impl Game {
                 before,
                 rev,
             },
-        );
-        // Not written as a draft meanwhile: the save clears it, or, if the
-        // save fails, `layouts_stored` asks for the draft again.
-        self.editor.written = Some(rev);
+        ) {
+            // Not written as a draft meanwhile: the save clears it, or, if the
+            // save fails, `layouts_stored` asks for the draft again.
+            self.editor.written = Some(rev);
+        }
         self.goto(Page::Edit);
     }
 
@@ -1759,7 +1794,7 @@ impl Game {
 
     /// The test shot's playback.
     pub(super) fn step_editor(&mut self, delta: f64) {
-        if self.mode != Mode::Editor {
+        if self.mode != Mode::Editor || self.bug_overlay_open() {
             return;
         }
         let mut sounds = Vec::new();

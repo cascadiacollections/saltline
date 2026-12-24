@@ -539,15 +539,15 @@ impl Game {
             origin: None,
             tail: None,
         });
-        self.fx.push(Effect::Store(Store::Layouts {
-            text: slots.serialize(),
-            why: SlotWrite::SaveCustom { slot },
-        }));
+        self.write_slots(&slots, SlotWrite::SaveCustom { slot });
     }
 
     /// Keep the shells left over from a cleared challenge if they beat the
     /// last time.
     pub(super) fn record_challenge_clear(&mut self) {
+        if self.save.from_the_future || self.save.unreadable {
+            return;
+        }
         if let (Some(layout), Some(run)) =
             (self.play.custom_challenge.as_ref(), self.play.run.as_ref())
         {

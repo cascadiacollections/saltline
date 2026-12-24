@@ -1504,6 +1504,39 @@ fn a_cup_paused_by_the_platform_on_its_last_clear_is_saved() {
 }
 
 #[test]
+fn closing_on_a_decided_cup_or_challenge_saves_the_result() {
+    for (when, mut g) in [
+        ("flight", cup_decided_in_flight()),
+        ("hold", cup_decided_in_hold()),
+    ] {
+        let fx = g.closing(&[]);
+        assert_eq!(g.mode, Mode::GameOver, "{when}: the cup ends on close");
+        assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().screens, 4, "{when}");
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::Store(Store::Settings))),
+            "{when}: cup best must be flushed on close: {fx:?}"
+        );
+    }
+
+    let mut g = game();
+    g.start_challenge(0);
+    fire_solver(&mut g);
+    assert_eq!(g.play.run.as_ref().unwrap().phase, Phase::Cleared);
+    assert_eq!(g.save.challenge_best(0), None);
+    let fx = g.closing(&[]);
+    assert!(
+        g.save.challenge_best(0).is_some(),
+        "challenge clear kept on close"
+    );
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Store(Store::Settings))),
+        "challenge best must be flushed on close: {fx:?}"
+    );
+}
+
+#[test]
 fn leaving_a_challenge_as_its_clearing_shell_flies_keeps_the_clear() {
     // The course's best was kept when the clear's flight ended, so a QUIT
     // or a kill while the shell was in the air lost a clear already made.
@@ -3473,4 +3506,378 @@ fn shake_does_nothing_when_the_setting_is_off() {
         tick(&mut g, idle());
     }
     assert!(!g.bug_overlay_open());
+}
+
+#[test]
+fn bug_overlay_blocks_typed_keys_on_seed_and_editor_keypads() {
+    // Seed entry: Enter, C and Escape while the bug overlay is up must drive
+    // the overlay rather than typing into the seed or starting/leaving it.
+    let mut g = game();
+    g.open_seed_entry();
+    g.seed_text = "SALT".into();
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+
+    let typed_event = |key, typed| Intents {
+        events: vec![Event::Key {
+            key: Some(key),
+            typed: Some(typed),
+        }],
+        ..idle()
+    };
+
+    tick(&mut g, typed_event(Key::Enter, Typed::Enter));
+    assert_eq!(
+        g.mode,
+        Mode::SeedEntry,
+        "Enter on bug confirmation must not start a seeded run"
+    );
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+
+    let fx = tick(&mut g, typed_event(Key::C, Typed::Char('c')));
+    assert_eq!(g.seed_text, "SALT", "C must not type into seed_text");
+    assert!(
+        fx.iter().any(|e| matches!(e, Effect::Clipboard(_))),
+        "C must copy the bug report"
+    );
+
+    tick(&mut g, typed_event(Key::Escape, Typed::Escape));
+    assert!(!g.bug_overlay_open(), "Escape must close the bug overlay");
+    assert_eq!(
+        g.mode,
+        Mode::SeedEntry,
+        "Escape on bug overlay must not leave seed entry"
+    );
+
+    // Editor name keypad: Escape must close the overlay, not leave naming.
+    let mut g = game();
+    g.open_editor();
+    g.start_draft(crate::editor::Draft::blank());
+    g.editor.page = EditorPage::Name;
+    g.editor.text = "DUNE".into();
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    tick(&mut g, typed_event(Key::Escape, Typed::Escape));
+    assert!(!g.bug_overlay_open());
+    assert_eq!(g.mode, Mode::Editor);
+    assert_eq!(g.editor.page, EditorPage::Name);
+    assert_eq!(g.editor.text, "DUNE");
+}
+
+#[test]
+fn bug_overlay_blocks_queued_input_on_focus_loss_and_app_pause() {
+    let mut g = playing(1);
+    let shells = g.play.run.as_ref().unwrap().shells;
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+
+    g.focus_lost(&[Event::key(Key::Space)]);
+    assert_eq!(
+        g.play.run.as_ref().unwrap().shells,
+        shells,
+        "queued Space on focus_lost must not fire a shell under the bug overlay"
+    );
+    assert!(g.play.anim.is_none());
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+
+    let mut g = playing(2);
+    let shells = g.play.run.as_ref().unwrap().shells;
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    g.app_paused(&[Event::key(Key::Enter)]);
+    assert_eq!(
+        g.play.run.as_ref().unwrap().shells,
+        shells,
+        "queued Enter on app_paused must not fire a shell under the bug overlay"
+    );
+    assert!(g.play.anim.is_none());
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+}
+
+#[test]
+fn bug_overlay_prevents_idle_demo_from_starting_on_title() {
+    let mut g = game();
+    assert_eq!(g.mode, Mode::Title);
+    assert!(g.idle_demo_on());
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert!(g.bug_overlay_open());
+    // Sit past IDLE_DEMO_AFTER with no input while reading the confirmation.
+    g.set_accel([0.0, -9.81, 0.0]);
+    for _ in 0..400 {
+        g.tick(0.1, &idle());
+    }
+    assert!(
+        !g.in_demo(),
+        "idle demo must not start behind the bug overlay"
+    );
+    assert_eq!(g.mode, Mode::Title);
+    assert_eq!(g.title_idle, 0.0);
+    tick(&mut g, keys(&[Key::Enter]));
+    let text = &g.bug.ui.as_ref().unwrap().text;
+    assert!(text.contains("mode: Title\n"), "{text}");
+    assert!(text.contains("run: none\n"), "{text}");
+}
+
+#[test]
+fn bug_overlay_freezes_editor_test_fire_flight() {
+    let mut g = game();
+    g.open_editor();
+    g.start_draft(crate::editor::Draft::blank());
+    tick(&mut g, keys(&[Key::T]));
+    assert_eq!(g.editor.page, EditorPage::Test);
+    // Prime gravity before firing so the shake opens while the shell is still aloft.
+    prime_shake(&mut g);
+    g.play.angle_ticks = 900;
+    g.play.power_ticks = 900;
+    tick(&mut g, keys(&[Key::Space]));
+    assert!(g.editor.testing_in_flight());
+    shake_until_overlay(&mut g);
+    assert!(g.bug_overlay_open());
+    let (t_before, settled_before) = {
+        let anim = g
+            .editor
+            .test
+            .as_ref()
+            .and_then(|t| t.anim.as_ref())
+            .expect("test shot should still be in flight when overlay opens");
+        (anim.t, anim.settled)
+    };
+    assert!(
+        !g.busy(),
+        "editor test flight must not mark the game busy while frozen by the bug overlay"
+    );
+    g.set_accel([0.0, -9.81, 0.0]);
+    for _ in 0..50 {
+        let fx = g.tick(0.1, &idle());
+        assert!(
+            !fx.iter()
+                .any(|e| matches!(e, Effect::Play(Sound::Terrain | Sound::Hit))),
+            "frozen test shot must not land or play impact sounds under the bug overlay: {fx:?}"
+        );
+    }
+    let anim = g
+        .editor
+        .test
+        .as_ref()
+        .and_then(|t| t.anim.as_ref())
+        .expect("test shot must remain frozen while bug overlay is open");
+    assert_eq!(anim.t, t_before);
+    assert_eq!(anim.settled, settled_before);
+}
+
+/// Drive the shake detector up to the exact frame that triggers the overlay,
+/// returning the accelerometer sample that fires on the next `tick`.
+fn shake_to_trigger_frame(g: &mut Game) -> [f32; 3] {
+    prime_shake(g);
+    for i in 0..30 {
+        let sample = [if i % 2 == 0 { 22.0 } else { -22.0 }, -9.81, 0.0];
+        let mut probe = g.bug.detector.clone();
+        if probe.feed(1.0 / 60.0, sample) {
+            return sample;
+        }
+        g.set_accel(sample);
+        tick(g, idle());
+        assert!(
+            !g.bug_overlay_open(),
+            "probe missed the shake trigger frame"
+        );
+    }
+    panic!("shake detector never reached trigger frame");
+}
+
+#[test]
+fn bug_overlay_ignores_confirm_and_back_on_shake_opening_frame() {
+    // Enter on the exact shake-opening frame must neither fire a shell nor
+    // skip the Confirm prompt straight to Report.
+    let mut g = playing(1);
+    let shells = g.play.run.as_ref().unwrap().shells;
+    let trigger = shake_to_trigger_frame(&mut g);
+    g.set_accel(trigger);
+    tick(&mut g, keys(&[Key::Enter]));
+    assert!(g.bug_overlay_open());
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm),
+        "Enter on the shake opening frame must not skip the confirmation prompt"
+    );
+    assert_eq!(
+        g.play.run.as_ref().unwrap().shells,
+        shells,
+        "Enter on the shake opening frame must not fire a shell"
+    );
+    assert!(g.play.anim.is_none());
+
+    // The next frame's Enter works normally.
+    g.set_accel([0.0, -9.81, 0.0]);
+    tick(&mut g, keys(&[Key::Enter]));
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+
+    // Escape on the exact shake-opening frame must neither pause the run nor
+    // immediately cancel the overlay before the player sees it.
+    let mut g = playing(2);
+    let trigger = shake_to_trigger_frame(&mut g);
+    g.set_accel(trigger);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert!(
+        g.bug_overlay_open(),
+        "Escape on the shake opening frame must not cancel the overlay immediately"
+    );
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+    assert_eq!(
+        g.mode,
+        Mode::Playing,
+        "Escape on the shake opening frame must not pause Playing underneath"
+    );
+
+    // The next frame's Escape closes the overlay cleanly.
+    g.set_accel([0.0, -9.81, 0.0]);
+    tick(&mut g, keys(&[Key::Escape]));
+    assert!(!g.bug_overlay_open());
+    assert_eq!(g.mode, Mode::Playing);
+}
+
+#[test]
+fn focus_loss_under_bug_overlay_keeps_playing_mode_for_report_and_resume() {
+    let mut g = playing(1);
+    prime_shake(&mut g);
+    shake_until_overlay(&mut g);
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Confirm)
+    );
+
+    // Focus loss while Confirm is up (e.g. notification shade) must not flip
+    // Playing to Paused underneath the already-frozen bug overlay.
+    g.focus_lost(&[]);
+    assert_eq!(
+        g.mode,
+        Mode::Playing,
+        "auto_pause must not switch Playing to Paused behind the bug overlay"
+    );
+    g.focus_gained();
+
+    // Accepting the report afterwards still records mode: Playing.
+    g.set_accel([0.0, -9.81, 0.0]);
+    tick(&mut g, keys(&[Key::Enter]));
+    assert_eq!(
+        g.bug.ui.as_ref().map(|u| u.phase),
+        Some(crate::app::bug::BugPhase::Report)
+    );
+    let text = g.bug.ui.as_ref().unwrap().text.clone();
+    assert!(
+        text.contains("mode: Playing\n"),
+        "bug report after focus loss should still report mode: Playing:\n{text}"
+    );
+
+    // Switching to the browser for OPEN GITHUB ISSUE (focus_lost + app_paused)
+    // and returning to dismiss the overlay resumes Playing.
+    g.focus_lost(&[]);
+    g.app_paused(&[]);
+    assert_eq!(g.mode, Mode::Playing);
+    g.focus_gained();
+    tick(&mut g, keys(&[Key::Escape]));
+    assert!(!g.bug_overlay_open());
+    assert_eq!(g.mode, Mode::Playing);
+    assert!(g.live_play());
+}
+
+#[test]
+fn protected_save_does_not_record_trial_best_or_claim_new_best() {
+    for (label, unreadable) in [("future", false), ("unreadable", true)] {
+        let mut g = game();
+        if unreadable {
+            g.save.unreadable = true;
+        } else {
+            g.save.from_the_future = true;
+        }
+        g.take_effects();
+
+        let line = g.trial_result_line(100);
+        assert_eq!(
+            line, "",
+            "{label} save must not report NEW BEST for an unrecorded trial"
+        );
+        assert_eq!(
+            g.save.trial_best, 0,
+            "{label} save must not mutate trial_best in memory"
+        );
+        let fx = g.take_effects();
+        assert!(
+            !fx.iter().any(is_settings),
+            "{label} save must not emit Store::Settings from trial_result_line: {fx:?}"
+        );
+    }
+}
+
+#[test]
+fn protected_save_does_not_record_challenge_or_custom_challenge_clears() {
+    let layout = salt_line_sim::challenge::layout(salt_line_sim::challenge::get(0).unwrap());
+    let digest = layout.digest();
+
+    for (label, unreadable) in [("future", false), ("unreadable", true)] {
+        let mut g = game();
+        if unreadable {
+            g.save.unreadable = true;
+        } else {
+            g.save.from_the_future = true;
+        }
+        g.start_challenge(0);
+        g.play.run.as_mut().unwrap().shells = 2;
+        g.take_effects();
+
+        g.record_challenge_clear();
+        assert_eq!(
+            g.save.challenge_best(0),
+            None,
+            "{label} save must not mutate bundled challenge best"
+        );
+        g.flush_settings();
+        let fx = g.take_effects();
+        assert!(
+            !fx.iter().any(is_settings),
+            "{label} save must not schedule Store::Settings for bundled challenge: {fx:?}"
+        );
+
+        g.start_custom_challenge(layout.clone());
+        g.play.run.as_mut().unwrap().shells = 2;
+        g.take_effects();
+
+        g.record_challenge_clear();
+        assert_eq!(
+            g.save.custom_challenge_best(digest),
+            None,
+            "{label} save must not mutate custom challenge best"
+        );
+        g.flush_settings();
+        let fx = g.take_effects();
+        assert!(
+            !fx.iter().any(is_settings),
+            "{label} save must not schedule Store::Settings for custom challenge: {fx:?}"
+        );
+    }
 }

@@ -498,8 +498,12 @@ pub enum SlotWrite {
     SaveCustom { slot: u8 },
     /// `slot` emptied; `before` is the file as it was, for UNDO.
     Delete { slot: u8, before: String },
-    /// An UNDO putting the file back.
-    Undo,
+    /// An UNDO putting the file back, along with the draft's revision and
+    /// previous `(slot, was_saved)` to restore once the write succeeds.
+    Undo {
+        rev: Option<u64>,
+        restore: Option<(Option<u8>, bool)>,
+    },
 }
 
 impl Store {
@@ -1368,12 +1372,15 @@ impl Game {
         let demo_before = self.in_demo();
         let watch_before = self.watching();
         self.begin_input_frame(delta, intents);
+        let bug_before = self.bug_overlay_open();
         self.poll_shake(delta);
         let versus_before = self.versus_screen();
         let editor_before = self.editor_screen();
         if self.bug_overlay_open() {
             self.handle_global_input();
-            self.handle_bug_input();
+            if bug_before {
+                self.handle_bug_input();
+            }
         } else if demo_before {
             // The demo reads no action: any input ends it, and is spent.
             if self.demo_interrupted(intents) {
@@ -1389,7 +1396,7 @@ impl Game {
         self.input.back_requested = false;
         if self.in_demo() {
             self.demo_step(delta);
-        } else if self.dev.auto {
+        } else if self.dev.auto && !self.bug_overlay_open() {
             if matches!(self.mode, Mode::Versus | Mode::VersusSetup) {
                 self.versus_autopilot(delta);
             } else {
@@ -1530,7 +1537,7 @@ impl Game {
                 (v.anim.is_some() || v.easing() || (v.ai_turn() && v.stage == VersusStage::Aiming))
                     && !v.paused
             })
-            || self.editor.testing_in_flight()
+            || (self.editor.testing_in_flight() && !self.bug_overlay_open())
             || self.status_time > 0.0
             || self.quit_armed.is_some()
             || self.dev.auto
@@ -1598,15 +1605,17 @@ impl Game {
                     if let Some(key) = key {
                         self.input.controls.queue(key);
                     }
-                    if let (Some(typed), Mode::SeedEntry) = (typed, self.mode) {
-                        self.typed(typed);
-                        if let Some(key) = key {
-                            self.input.controls.swallow(key);
-                        }
-                    } else if let Some(typed) = typed.filter(|_| self.editor_typing()) {
-                        self.editor_typed(typed);
-                        if let Some(key) = key {
-                            self.input.controls.swallow(key);
+                    if !self.bug_overlay_open() {
+                        if let (Some(typed), Mode::SeedEntry) = (typed, self.mode) {
+                            self.typed(typed);
+                            if let Some(key) = key {
+                                self.input.controls.swallow(key);
+                            }
+                        } else if let Some(typed) = typed.filter(|_| self.editor_typing()) {
+                            self.editor_typed(typed);
+                            if let Some(key) = key {
+                                self.input.controls.swallow(key);
+                            }
                         }
                     }
                 }
@@ -1676,6 +1685,8 @@ impl Game {
         self.demo_unwatched();
         self.input.touch.release_all();
         self.auto_pause();
+        self.persist_run();
+        self.persist_match();
         self.flush_settings();
         self.flush_draft();
         self.fx.push(Effect::Redraw);
@@ -1700,6 +1711,8 @@ impl Game {
             self.settle_decided_clear(true);
         }
         self.auto_pause();
+        self.persist_run();
+        self.persist_match();
         self.flush_settings_final();
         self.flush_history_final();
         self.flush_draft();
@@ -1717,7 +1730,10 @@ impl Game {
         let demo = self.in_demo();
         let watch = self.watching();
         self.begin_input_frame(0.0, &intents);
-        if demo {
+        if self.bug_overlay_open() {
+            self.handle_global_input();
+            self.handle_bug_input();
+        } else if demo {
             if self.demo_interrupted(&intents) {
                 self.stop_demo();
             }
@@ -1739,6 +1755,14 @@ impl Game {
     /// The window is closing or the node leaving the tree: a close is final.
     pub fn closing(&mut self, pending: &[Event]) -> Vec<Effect> {
         self.events(pending);
+        if !self.crash.broken {
+            self.take_queued_input(pending);
+            if matches!(self.mode, Mode::Playing | Mode::Paused) {
+                self.settle_decided_clear(true);
+            }
+            self.persist_run();
+            self.persist_match();
+        }
         self.flush_settings_final();
         self.flush_history_final();
         self.flush_draft();

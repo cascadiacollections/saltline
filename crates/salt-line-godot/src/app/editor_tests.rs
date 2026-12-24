@@ -1412,3 +1412,229 @@ fn deleting_the_slot_of_a_modified_draft_rewrites_draft_without_stale_slot() {
         "draft on disk must be rewritten without the deleted slot"
     );
 }
+
+/// Saving a map when preserved lines put `layouts.txt` near `MAX_FILE_CHARS`
+/// must refuse the write instead of writing an unreadable file that drops
+/// every slot and locks the slot file as damaged.
+#[test]
+fn saving_past_the_layouts_file_size_limit_refuses_without_damaging_slots() {
+    use crate::layouts_file::MAX_FILE_CHARS;
+
+    let (mut g, mut node) = blank();
+    node.drag(
+        &mut g,
+        (150.0, above_ground(0.0)),
+        &[(150.0, above_ground(20.0))],
+    );
+    let small = crate::custom::fork_duel(1, 0);
+    let small_code = small.to_code().unwrap();
+    let header_and_slot = format!("layouts 1\nlayout 1 {small_code}\n");
+    // Leave just enough room that the existing file is valid, while adding a
+    // second slot would exceed `MAX_FILE_CHARS`.
+    let pad_len = MAX_FILE_CHARS - header_and_slot.len() - 1;
+    let initial = format!("{header_and_slot}{}\n", "k".repeat(pad_len));
+    assert_eq!(initial.len(), MAX_FILE_CHARS);
+    g.set_layouts(Some(&initial));
+    node.layouts = Some(initial.clone());
+    assert!(!g.layouts.slots.damaged);
+    assert_eq!(g.layouts.slots.entries.len(), 1);
+
+    // Attempt to save the current draft into slot 2: must be refused cleanly.
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    let rows = g.slot_rows(Purpose::Save);
+    let new_row = rows
+        .iter()
+        .position(|r| *r == super::editor::SlotRow::New(2))
+        .unwrap();
+    node.ed(&mut g, Ed::Row(new_row as u8));
+    assert!(
+        !g.layouts.slots.damaged,
+        "refused save must not damage the slot file"
+    );
+    assert_eq!(
+        g.layouts.slots.get(1).map(|e| e.code.as_str()),
+        Some(small_code.as_str()),
+        "existing slot must remain intact"
+    );
+    assert!(g.layouts.slots.get(2).is_none());
+    assert_eq!(
+        node.layouts.as_deref(),
+        Some(initial.as_str()),
+        "on-disk layouts.txt must remain unchanged and within MAX_FILE_CHARS"
+    );
+    assert!(
+        g.editor.unsaved(),
+        "draft must remain unsaved when the save is refused"
+    );
+    node.frames(&mut g, 1);
+    assert!(
+        node.draft.is_some(),
+        "draft must stay persisted on disk after a refused save"
+    );
+
+    // Custom challenge save must also respect MAX_FILE_CHARS.
+    let challenge = salt_line_sim::challenge::layout(salt_line_sim::challenge::ALL[0]);
+    g.play.custom_challenge = Some(challenge);
+    g.save_custom_challenge_layout();
+    let fx = g.take_effects();
+    node.apply(&mut g, fx);
+    assert!(!g.layouts.slots.damaged);
+    assert_eq!(node.layouts.as_deref(), Some(initial.as_str()));
+    assert!(g.layouts.slots.get(2).is_none());
+}
+
+/// Undoing a slot overwrite via the toast must restore the draft's previous
+/// slot (`None` for a new draft, or its original slot) instead of leaving
+/// `draft.slot` pointing at the slot whose overwrite was undone.
+#[test]
+fn undoing_a_slot_overwrite_restores_the_drafts_previous_slot() {
+    let (mut g, mut node) = blank();
+    // Save map A into slot 1.
+    node.drag(
+        &mut g,
+        (150.0, above_ground(0.0)),
+        &[(150.0, above_ground(20.0))],
+    );
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    node.ed(&mut g, Ed::Row(0));
+    let slot1_before = g.layouts.slots.get(1).unwrap().code.clone();
+
+    // Start a brand-new map B (no slot yet) and save it over slot 1.
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::NewMap);
+    node.row(&mut g, RowAct::Blank);
+    node.drag(
+        &mut g,
+        (90.0, above_ground(0.0)),
+        &[(90.0, above_ground(22.0))],
+    );
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, None);
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    let rows = g.slot_rows(Purpose::Save);
+    let slot1_row = rows
+        .iter()
+        .position(|r| *r == super::editor::SlotRow::Slot(1))
+        .unwrap();
+    node.ed(&mut g, Ed::Row(slot1_row as u8));
+    assert_eq!(g.editor.toast.as_ref().unwrap().text, "SLOT 1 REPLACED");
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, Some(1));
+
+    // Undo the overwrite: slot 1 holds map A again, and map B must detach from slot 1.
+    node.ed(&mut g, Ed::ToastUndo);
+    node.frames(&mut g, 1);
+    assert_eq!(g.layouts.slots.get(1).unwrap().code, slot1_before);
+    assert_eq!(
+        g.editor.ed.as_ref().unwrap().draft.slot,
+        None,
+        "draft must not stay attached to the slot whose overwrite was undone"
+    );
+    assert!(g.editor.unsaved());
+    assert_eq!(
+        crate::layouts_file::SavedDraft::parse(node.draft.as_deref().unwrap())
+            .unwrap()
+            .draft
+            .slot,
+        None,
+        "persisted draft must not reference the restored slot 1"
+    );
+    // Opening SAVE again offers a new slot rather than slot 1.
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    let rows = g.slot_rows(Purpose::Save);
+    assert_eq!(
+        rows[g.editor.list_sel],
+        super::editor::SlotRow::New(2),
+        "SAVE must default to a new slot, not the restored slot 1: {rows:?}"
+    );
+}
+
+/// If writing the restored slot file fails during a toast UNDO, the draft's
+/// saved state must stay aligned with what is still on disk.
+#[test]
+fn a_failed_toast_undo_does_not_mark_the_saved_draft_unsaved() {
+    let (mut g, mut node) = blank();
+    node.drag(
+        &mut g,
+        (150.0, above_ground(0.0)),
+        &[(150.0, above_ground(20.0))],
+    );
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    node.ed(&mut g, Ed::Row(0));
+
+    // Overwrite slot 1 with a new map B.
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::NewMap);
+    node.row(&mut g, RowAct::Blank);
+    node.drag(
+        &mut g,
+        (90.0, above_ground(0.0)),
+        &[(90.0, above_ground(22.0))],
+    );
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    let rows = g.slot_rows(Purpose::Save);
+    let slot1_row = rows
+        .iter()
+        .position(|r| *r == super::editor::SlotRow::Slot(1))
+        .unwrap();
+    node.ed(&mut g, Ed::Row(slot1_row as u8));
+    assert_eq!(g.editor.toast.as_ref().unwrap().text, "SLOT 1 REPLACED");
+    assert!(!g.editor.unsaved());
+    assert_eq!(node.draft, None);
+
+    // Disk fails during UNDO: slot 1 on disk still holds map B.
+    node.full = true;
+    node.ed(&mut g, Ed::ToastUndo);
+    node.frames(&mut g, 2);
+    assert_eq!(g.status, "MAPS NOT SAVED");
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, Some(1));
+    assert!(
+        !g.editor.unsaved(),
+        "failed undo must not mark a draft unsaved when its slot still holds it"
+    );
+    assert_eq!(node.draft, None);
+}
+
+/// Undoing a delete of the active draft's own slot must reattach `draft.slot`
+/// and restore its saved state once the slot file write succeeds.
+#[test]
+fn undoing_a_deleted_draft_slot_reattaches_the_slot_and_clears_draft() {
+    let (mut g, mut node) = blank();
+    node.drag(
+        &mut g,
+        (150.0, above_ground(0.0)),
+        &[(150.0, above_ground(20.0))],
+    );
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::Save);
+    node.ed(&mut g, Ed::Row(0));
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, Some(1));
+    assert!(!g.editor.unsaved());
+
+    node.ed(&mut g, Ed::Menu);
+    node.row(&mut g, RowAct::NewMap);
+    node.row(&mut g, RowAct::Open);
+    let rows = g.slot_rows(Purpose::Open);
+    let slot_row = rows
+        .iter()
+        .position(|r| *r == super::editor::SlotRow::Slot(1))
+        .unwrap();
+    node.ed(&mut g, Ed::Row(slot_row as u8));
+    node.ed(&mut g, Ed::Delete);
+    node.frames(&mut g, 1);
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, None);
+    assert!(g.editor.unsaved());
+    assert!(node.draft.is_some());
+
+    // Undo the delete: slot 1 is back on disk holding the draft's exact map.
+    node.ed(&mut g, Ed::ToastUndo);
+    node.frames(&mut g, 1);
+    assert!(g.layouts.slots.get(1).is_some());
+    assert_eq!(g.editor.ed.as_ref().unwrap().draft.slot, Some(1));
+    assert!(!g.editor.unsaved());
+    assert_eq!(node.draft, None);
+}
