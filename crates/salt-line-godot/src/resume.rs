@@ -395,7 +395,7 @@ pub fn take_aside(
     paths: Paths,
     sound: impl Fn(&str) -> bool,
 ) -> Option<SavedRun> {
-    if files.read(paths.loading).is_some() {
+    if files.exists(paths.loading) {
         return Some(SavedRun::Interrupted);
     }
     let main = files.read(paths.main);
@@ -771,6 +771,25 @@ mod tests {
         // Left set aside by a launch that died: never replayed.
         let mut m = files(Some(&good), None);
         m.0.insert(RUN_LOADING_PATH.into(), good.clone());
+        assert_eq!(found(&mut m).as_deref(), Some("interrupted"));
+    }
+
+    #[test]
+    fn unreadable_loading_file_still_triggers_interrupted_guard() {
+        let good = Saved::of(&played(7, 320, 2), false).to_line();
+        // A set-aside loading file that is present on disk but unreadable
+        // (e.g. invalid UTF-8 or I/O error) must still be treated as
+        // Interrupted rather than bypassed to replay a leftover temp/main copy.
+        let mut m = files(None, Some(&good));
+        m.0.insert(RUN_LOADING_PATH.into(), good.clone());
+        m.2.insert(RUN_LOADING_PATH);
+        assert_eq!(found(&mut m).as_deref(), Some("interrupted"));
+        assert_eq!(m.read(RUN_TEMP_PATH).as_deref(), Some(good.as_str()));
+
+        // Same when only the unreadable loading file is present.
+        let mut m = files(None, None);
+        m.0.insert(RUN_LOADING_PATH.into(), good);
+        m.2.insert(RUN_LOADING_PATH);
         assert_eq!(found(&mut m).as_deref(), Some("interrupted"));
     }
 
