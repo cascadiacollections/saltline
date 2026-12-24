@@ -250,9 +250,10 @@ recreates on each push to `main`, so check that flow still works first.
 
 ## Bumping Godot
 
-A preview (beta or RC) is not a bump. The 4.8 previews were tried on an
-opt-in track first (`docs/godot-4.8-trial.md`, kept for its results; the
-trial tooling was removed when 4.8-stable was pinned).
+A preview (beta, RC, or dev snapshot) is not a bump. The 4.8 previews were
+tried on an opt-in track first (`docs/godot-4.8-trial.md`, kept for its
+results; the trial tooling was removed when 4.8-stable was pinned). The
+4.9-dev1 Linux trial is `docs/godot-4.9-trial.md`.
 
 1. Change `GODOT_VERSION` in `.github/workflows/ci.yml` and in
    `tools/godot_template.py`, and set `GODOT_COMMIT` to the commit the new
