@@ -181,6 +181,12 @@ android: android-apk
     "{{ adb }}" shell am force-stop com.cascadiacollections.saltline
     "{{ adb }}" shell monkey -p com.cascadiacollections.saltline -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 
+# Opt-in Godot 4.9-dev1 trial (docs/godot-4.9-trial.md). Does not change the 4.8 pin.
+# Downloads the official Linux editor and export templates, exports Linux, and writes
+# build/godot-4.9-trial/report.md. Does not rebuild stripped templates.
+godot-49-trial:
+    python3 tools/godot_4_9_trial.py run
+
 # Build Salt Line's stripped Godot engine from source (docs/godot-templates.md) into
 # build/godot-templates: `android` (arm64) or `linux` (x86_64). Needs uv (it runs the pinned
 # SCons) and, for Android, the SDK. 3 minutes on 16 cores; tens on a small machine.
