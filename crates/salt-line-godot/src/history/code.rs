@@ -408,6 +408,7 @@ fn put_shot(b: &mut BitWriter, change: (u32, u32), k: (u32, u32)) {
 fn encode_run(day: u64, r: &RunRecord) -> Option<Vec<u8>> {
     let log = decode_log(&r.log).ok()?;
     if !(SCREEN_W_MIN..=SCREEN_W_MAX).contains(&r.width)
+        || !(-2..=2).contains(&r.wind_bias)
         || log.len() > MAX_RUN_ENTRIES
         || day > MAX_DAY
     {
