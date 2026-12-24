@@ -1513,7 +1513,8 @@ fn closing_on_a_decided_cup_or_challenge_saves_the_result() {
         assert_eq!(g.mode, Mode::GameOver, "{when}: the cup ends on close");
         assert_eq!(g.save.cup_best(0xC0FFEE).unwrap().screens, 4, "{when}");
         assert!(
-            fx.iter().any(|e| matches!(e, Effect::Store(Store::Settings))),
+            fx.iter()
+                .any(|e| matches!(e, Effect::Store(Store::Settings))),
             "{when}: cup best must be flushed on close: {fx:?}"
         );
     }
@@ -1524,9 +1525,13 @@ fn closing_on_a_decided_cup_or_challenge_saves_the_result() {
     assert_eq!(g.play.run.as_ref().unwrap().phase, Phase::Cleared);
     assert_eq!(g.save.challenge_best(0), None);
     let fx = g.closing(&[]);
-    assert!(g.save.challenge_best(0).is_some(), "challenge clear kept on close");
     assert!(
-        fx.iter().any(|e| matches!(e, Effect::Store(Store::Settings))),
+        g.save.challenge_best(0).is_some(),
+        "challenge clear kept on close"
+    );
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Store(Store::Settings))),
         "challenge best must be flushed on close: {fx:?}"
     );
 }

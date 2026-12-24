@@ -2003,7 +2003,11 @@ fn queued_run_and_versus_shots_on_closing_are_persisted() {
     assert_eq!(expected_run_log.len(), 1, "run shot fired in closing batch");
     let relaunched = disk.launch();
     assert_eq!(
-        relaunched.run_file.resumable.as_ref().map(|s| s.log.clone()),
+        relaunched
+            .run_file
+            .resumable
+            .as_ref()
+            .map(|s| s.log.clone()),
         Some(expected_run_log),
         "run shot must survive window close"
     );
