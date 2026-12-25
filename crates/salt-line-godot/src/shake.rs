@@ -67,9 +67,9 @@ impl Detector {
         self.cooldown = (self.cooldown - dt).max(0.0);
 
         let mag = magnitude(sample);
-        if mag < SENSOR_FLOOR {
-            // No sensor, or a desktop reporting zeros: do not treat the
-            // origin as gravity, and do not count reversals.
+        if !mag.is_finite() || mag < SENSOR_FLOOR {
+            // Keep invalid readings and desktop zeros out of the gravity
+            // estimate and reversal history.
             return false;
         }
 
@@ -239,6 +239,14 @@ mod tests {
             assert!(!d.feed(0.2, [x, -9.81, 0.0]));
         }
         assert!(d.feed(DT, [22.0, -9.81, 0.0]));
+    }
+
+    #[test]
+    fn invalid_sample_does_not_disable_future_shakes() {
+        let mut d = Detector::default();
+        d.feed(DT, REST);
+        assert!(!d.feed(DT, [f32::NAN, -9.81, 0.0]));
+        assert!(shake_burst(&mut d));
     }
 
     #[test]
