@@ -1,0 +1,62 @@
+name: godot-4.9-trial
+
+# Opt-in preview. workflow_dispatch only, so pull requests and release tags
+# never wait on it and it is not one of the 4.8 required checks.
+# Do not set GODOT_VERSION here. tools/godot_template.py key() fails if that
+# variable disagrees with the 4.8 pin. The trial uses GODOT_TEMPLATE_VERSION
+# inside its own export step.
+# Linux only: no macOS runner, no Android export, no stripped-template rebuild.
+
+on:
+  workflow_dispatch:
+    inputs:
+      godot_version:
+        description: "godot-builds tag to trial. Must match tools/godot_4_9_trial.lock.json."
+        required: false
+        type: string
+        default: "4.9-dev1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  trial:
+    name: official 4.9-dev1 vs 4.8-stable (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: editor libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libx11-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libxi-dev libxrandr-dev libasound2-dev libpulse-dev libudev-dev
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: trial unit tests
+        run: python3 -m unittest discover -s tools -p test_godot_4_9_trial.py -v
+      - name: host GDExtension
+        run: |
+          cargo build --release -p salt-line-godot
+          mkdir -p target/debug
+          cp target/release/libsalt_line_godot.so target/debug/
+      - name: import, test, and export official Linux templates
+        env:
+          GODOT_TRIAL_VERSION: ${{ inputs.godot_version }}
+        run: python3 tools/godot_4_9_trial.py run --version "$GODOT_TRIAL_VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: godot-4.9-trial-report
+          path: build/godot-4.9-trial/
+          if-no-files-found: warn
