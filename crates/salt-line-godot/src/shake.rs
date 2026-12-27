@@ -36,7 +36,7 @@ pub struct Detector {
     gravity: [f32; 3],
     primed: bool,
     time: f64,
-    cooldown: f32,
+    cooldown: f64,
     /// Time and direction of the most recent peak, if any.
     last_peak: Option<(f64, [f32; 3])>,
     /// Start times of reversals, so both peaks must remain inside the window.
@@ -64,7 +64,7 @@ impl Detector {
     pub fn feed(&mut self, dt: f32, sample: [f32; 3]) -> bool {
         let dt = dt.max(0.0);
         self.time += f64::from(dt);
-        self.cooldown = (self.cooldown - dt).max(0.0);
+        self.cooldown = (self.cooldown - f64::from(dt)).max(0.0);
 
         let mag = magnitude(sample);
         if mag < SENSOR_FLOOR {
@@ -106,7 +106,7 @@ impl Detector {
         self.drop_old();
 
         if self.cooldown <= 0.0 && self.reversal_len as u32 >= MIN_REVERSALS {
-            self.cooldown = COOLDOWN;
+            self.cooldown = f64::from(COOLDOWN);
             self.reversal_len = 0;
             self.last_peak = None;
             return true;
@@ -270,5 +270,21 @@ mod tests {
         // After the cooldown, a new burst can fire again.
         feed_n(&mut d, (COOLDOWN / DT) as usize + 2, REST);
         assert!(shake_burst(&mut d));
+    }
+
+    #[test]
+    fn cooldown_expires_after_180_frames_at_60_hz() {
+        let mut d = Detector::default();
+        d.feed(DT, REST);
+        let burst = |d: &mut Detector| {
+            for x in [22.0, -22.0, 22.0] {
+                assert!(!d.feed(DT, [x, -9.81, 0.0]));
+            }
+            assert!(d.feed(DT, [-22.0, -9.81, 0.0]));
+        };
+        burst(&mut d);
+        // The next four peaks complete the 180-frame cooldown.
+        assert_eq!(feed_n(&mut d, 176, REST), 0);
+        burst(&mut d);
     }
 }
