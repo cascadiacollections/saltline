@@ -248,21 +248,17 @@ impl TouchPad {
     pub fn update(&mut self, delta: f64, delay: f64, rate: f64) {
         self.pressed = std::mem::take(&mut self.went_down);
         self.dropped = self.dropping.take();
-        let mut held: Vec<Action> = self.fingers.iter().filter_map(|(_, a)| *a).collect();
-        // A tap that already lifted still counts as held for this one frame,
-        // so its repeat timer sees the edge and reports one activation.
-        held.extend(self.pressed.iter().copied());
-        held.sort_unstable();
-        held.dedup();
-
-        for &a in &held {
+        for &a in &self.pressed {
             if !self.repeat_state.iter().any(|(s, _)| *s == a) {
                 self.repeat_state.push((a, RepeatState::default()));
             }
         }
         self.repeats.clear();
+        // A tap can press and lift between frames. Feed the press edge
+        // separately so consecutive taps don't look like one long hold.
         for (a, state) in &mut self.repeat_state {
-            let n = state.tick(held.contains(a), delta, delay, rate);
+            let held = self.fingers.iter().any(|(_, action)| *action == Some(*a));
+            let n = state.tick_pressed(self.pressed.contains(a), held, delta, delay, rate);
             if n > 0 {
                 self.repeats.push((*a, n));
             }
@@ -344,6 +340,19 @@ mod tests {
         pad.update(0.016, DELAY, RATE);
         assert!(!pad.pressed(Action::Fire));
         assert_eq!(pad.repeated(Action::Fire), 0);
+    }
+
+    #[test]
+    fn consecutive_taps_each_activate_a_repeatable_button() {
+        let mut pad = TouchPad::default();
+        let b = buttons();
+        for _ in 0..2 {
+            pad.finger_down(0, 5.0, 5.0, &b);
+            pad.finger_up(0);
+            pad.update(0.016, DELAY, RATE);
+            assert!(pad.pressed(Action::Left));
+            assert_eq!(pad.repeated(Action::Left), 1);
+        }
     }
 
     #[test]
