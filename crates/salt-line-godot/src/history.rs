@@ -666,6 +666,12 @@ fn number<T: core::str::FromStr + ToString>(tok: Option<&str>) -> Option<T> {
     (v.to_string() == tok).then_some(v)
 }
 
+// A newer format may extend the header; its version still makes it read-only.
+fn header_version(mut fields: std::str::Split<'_, char>) -> Option<u32> {
+    let version = number::<u32>(fields.next())?;
+    (version > FORMAT_WIND || fields.next().is_none()).then_some(version)
+}
+
 fn flag(tok: Option<&str>) -> Option<bool> {
     match tok? {
         "0" => Some(false),
@@ -708,10 +714,9 @@ impl History {
         if let Some(first) = lines.peek() {
             let mut f = first.split(' ');
             if f.next() == Some(HEADER) {
-                match (number::<u32>(f.next()), f.next()) {
-                    (Some(v), _) if v > FORMAT_WIND => out.from_the_future = true,
-                    (Some(_), None) => {}
-                    _ => out.damaged += 1,
+                match header_version(f) {
+                    Some(v) => out.from_the_future = v > FORMAT_WIND,
+                    None => out.damaged += 1,
                 }
                 lines.next();
             }
@@ -913,13 +918,17 @@ impl History {
 
 /// Whether the file's text is a whole copy, for choosing between the file
 /// and its temporary file at launch (`durable::pick_by`): no NULs, and a
-/// header line, of this build or another.
+/// valid header line, of this build or another.
 pub fn sound(text: &str) -> bool {
     !text.contains('\0')
         && text
-            .lines()
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r'))
             .find(|l| !l.trim().is_empty())
-            .is_some_and(|l| l.split(' ').next() == Some(HEADER))
+            .is_some_and(|l| {
+                let mut fields = l.split(' ');
+                fields.next() == Some(HEADER) && header_version(fields).is_some()
+            })
 }
 
 pub mod code;
