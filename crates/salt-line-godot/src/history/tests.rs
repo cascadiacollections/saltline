@@ -505,10 +505,24 @@ fn a_whole_copy_has_its_header_and_no_nuls() {
         h.push(run_record(7)).unwrap()
     };
     assert!(sound(&text));
-    assert!(sound(&format!("\n{HEADER} 9\n")));
+    assert!(sound(&format!("\n{HEADER} 9 extra-fields\r\n")));
     assert!(!sound(&text.replacen('h', "\0", 1)));
     assert!(!sound(&run_record(7).to_line()));
     assert!(!sound(""));
+}
+
+#[test]
+fn a_sound_temporary_history_beats_a_malformed_main_header() {
+    use crate::durable::{pick_by, Pick};
+
+    let temp = format!("{HEADER} {FORMAT_PLAIN}\n{}", run_record(7).to_line());
+    for main in ["history", "history one\n", "history 1 junk\n"] {
+        assert_eq!(
+            pick_by(Some(main), Some(&temp), sound),
+            Pick::Temp,
+            "{main:?}"
+        );
+    }
 }
 
 proptest! {
