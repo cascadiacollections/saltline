@@ -34,9 +34,9 @@ jobs:
       - name: generated Rattle sources match the rustc dialect
         run: python3 tools/gen_rattle_codec.py --check
 
-      # v1 / v1.0.0 is commit 223ce5595babcc962ee82311b2f341d0f110c9a8.
+      # v1 / v1.0.2 is commit 8456c59021f6dc8d04299fbff9bc0c269921905f.
       # Pin the commit, as the other workflows pin theirs.
-      - uses: KevinTCoughlin/rattle-action@223ce5595babcc962ee82311b2f341d0f110c9a8 # v1.0.0
+      - uses: KevinTCoughlin/rattle-action@8456c59021f6dc8d04299fbff9bc0c269921905f # v1.0.2
         with:
           crate: verify/codec/rattle
           rustc-crate: verify/codec
