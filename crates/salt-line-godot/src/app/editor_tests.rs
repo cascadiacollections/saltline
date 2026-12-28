@@ -1840,3 +1840,154 @@ fn undo_or_tool_change_on_drag_release_does_not_restart_stroke() {
     );
     assert_eq!(g.input.touch.dropped(), None);
 }
+
+/// Switching sides in TEST FIRE while a drag aim is active (or released on
+/// the same frame) must preserve the previous gun's pre-drag aim and cancel
+/// the drag instead of aiming or firing the other gun.
+#[test]
+fn side_switch_during_drag_cancels_drag_and_restores_aim() {
+    let (mut g, mut node) = blank();
+    g.save.touch_aim = Some(crate::save_format::TouchAim::Drag);
+    node.ed(&mut g, Ed::Test);
+    assert_eq!(g.editor.page, Page::Test);
+
+    let left_aim = (600, 500);
+    let right_aim = (1100, 750);
+    {
+        let t = g.editor.test.as_mut().unwrap();
+        t.aims = [left_aim, right_aim];
+    }
+    (g.play.angle_ticks, g.play.power_ticks) = left_aim;
+
+    node.frames(&mut g, 20);
+    let buttons = node.draw(&mut g);
+    let side_btn = buttons
+        .iter()
+        .find(|b| b.action == Action::Edit(Ed::TestSide))
+        .expect("test side button")
+        .rect;
+
+    // Case 1: Start dragging Left gun, then switch sides with a second finger.
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::FingerDown {
+                index: 0,
+                x: 160.0,
+                y: 100.0,
+            }],
+            ..node.idle()
+        },
+    );
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::FingerMoved {
+                index: 0,
+                x: 120.0,
+                y: 130.0,
+            }],
+            ..node.idle()
+        },
+    );
+    assert_ne!(
+        (g.play.angle_ticks, g.play.power_ticks),
+        left_aim,
+        "drag should move Left gun's live aim"
+    );
+
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![
+                Event::FingerDown {
+                    index: 1,
+                    x: side_btn.x as f32 + 2.0,
+                    y: side_btn.y as f32 + 2.0,
+                },
+                Event::FingerUp { index: 1 },
+            ],
+            ..node.idle()
+        },
+    );
+    let t = g.editor.test.as_ref().unwrap();
+    assert_eq!(t.side, crate::versus::Side::Right);
+    assert_eq!(
+        t.aims[0], left_aim,
+        "switching sides mid-drag must save Left gun's pre-drag aim"
+    );
+    assert_eq!(
+        (g.play.angle_ticks, g.play.power_ticks),
+        right_aim,
+        "canceled drag must not overwrite Right gun's aim"
+    );
+    assert_eq!(g.input.touch.drag(), None);
+    assert_eq!(g.input.drag_from, None);
+
+    // Releasing the original finger must not fire Right gun or alter its aim.
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::FingerUp { index: 0 }],
+            ..node.idle()
+        },
+    );
+    assert_eq!(g.editor.test.as_ref().unwrap().shots, 0);
+    assert_eq!((g.play.angle_ticks, g.play.power_ticks), right_aim);
+
+    // Case 2: Releasing a drag on the same frame as a side switch must not fire
+    // or re-aim the newly selected gun.
+    node.frames(&mut g, 20);
+    let buttons = node.draw(&mut g);
+    let side_btn = buttons
+        .iter()
+        .find(|b| b.action == Action::Edit(Ed::TestSide))
+        .expect("test side button")
+        .rect;
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![
+                Event::FingerDown {
+                    index: 0,
+                    x: 160.0,
+                    y: 100.0,
+                },
+                Event::FingerMoved {
+                    index: 0,
+                    x: 200.0,
+                    y: 130.0,
+                },
+            ],
+            ..node.idle()
+        },
+    );
+    assert_ne!((g.play.angle_ticks, g.play.power_ticks), right_aim);
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![
+                Event::FingerUp { index: 0 },
+                Event::FingerDown {
+                    index: 1,
+                    x: side_btn.x as f32 + 2.0,
+                    y: side_btn.y as f32 + 2.0,
+                },
+                Event::FingerUp { index: 1 },
+            ],
+            ..node.idle()
+        },
+    );
+    let t = g.editor.test.as_ref().unwrap();
+    assert_eq!(t.side, crate::versus::Side::Left);
+    assert_eq!(
+        t.shots, 0,
+        "releasing a drag on the frame sides switch must not fire the other gun"
+    );
+    assert_eq!(
+        t.aims[1], right_aim,
+        "switching sides on drag release must preserve Right gun's pre-drag aim"
+    );
+    assert_eq!((g.play.angle_ticks, g.play.power_ticks), left_aim);
+    assert_eq!(g.input.touch.dropped(), None);
+}
