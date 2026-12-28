@@ -49,7 +49,7 @@ pub fn pull_to_aim(start: (f32, f32), now: (f32, f32), angle_quantum: i32) -> Op
     let dx = (start.0 - now.0) as f64;
     let dy_up = (now.1 - start.1) as f64;
     let len = dx.hypot(dy_up);
-    if len < DEAD_ZONE {
+    if !len.is_finite() || len < DEAD_ZONE {
         return None;
     }
     let q = angle_quantum.max(1);
@@ -99,6 +99,22 @@ mod tests {
     #[test]
     fn a_short_pull_is_a_cancel() {
         assert_eq!(pull_to_aim((50.0, 50.0), (47.0, 52.0), 10), None);
+    }
+
+    #[test]
+    fn non_finite_coordinates_cancel_the_pull() {
+        let valid = (100.0, 50.0);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(pull_to_aim((bad, 50.0), valid, 10), None, "start.x={bad}");
+            assert_eq!(pull_to_aim((100.0, bad), valid, 10), None, "start.y={bad}");
+            assert_eq!(pull_to_aim(valid, (bad, 50.0), 10), None, "now.x={bad}");
+            assert_eq!(pull_to_aim(valid, (100.0, bad), 10), None, "now.y={bad}");
+            assert_eq!(
+                pull_to_aim((bad, 50.0), (bad, 50.0), 10),
+                None,
+                "both.x={bad}"
+            );
+        }
     }
 
     #[test]
