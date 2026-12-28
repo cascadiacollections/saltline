@@ -20,7 +20,8 @@
 //! trips it. The golden runs already catch *that* the sim changed; this
 //! catches *how far* the economy moved.
 //!
-//! Flags: `--seeds N`, `--screens N` (per seed), `--width W`, `--build
+//! Flags: `--seeds N`, `--screens N` (per seed), `--width W` (from
+//! [`SCREEN_W_MIN`] to [`SCREEN_W_MAX`]), `--build
 //! base|evolving|drift|demo|precision|risk` (default evolving), `--skill
 //! perfect|steady|rough` (default perfect), `--hit N` (a custom 10-100% hit
 //! chance in place of a named skill), `--aim flat|scaled` (default flat; see
@@ -71,7 +72,7 @@
 //! runs dry on is left out, so late bands read slightly high) and `diff` the
 //! mean target difficulty.
 
-use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64};
 
 use salt_line_sim::ballistics::Shot;
 use salt_line_sim::modifiers::{draft_offers, Loadout, Modifier, MODIFIER_COUNT};
@@ -80,8 +81,8 @@ use salt_line_sim::run::{generate_screen, refund, Rung, Screen, StructState};
 use salt_line_sim::solver;
 use salt_line_sim::terrain::Template;
 use salt_line_sim::{
-    band_of, ANGLE_QUANTUM_TICKS, BAND_LEN, EMPLACEMENT_X, FAR_EDGE_X, MIN_SOLUTIONS, SCREEN_W_REF,
-    SOLVER_TIME_SAMPLES, START_SHELLS,
+    band_of, ANGLE_QUANTUM_TICKS, BAND_LEN, EMPLACEMENT_X, FAR_EDGE_X, MIN_SOLUTIONS, SCREEN_W_MAX,
+    SCREEN_W_MIN, SCREEN_W_REF, SOLVER_TIME_SAMPLES, START_SHELLS,
 };
 
 /// Which loadout the screens are validated against. Solvability is a property
@@ -260,7 +261,19 @@ fn parse_args() -> Args {
         match flag {
             "--seeds" => a.seeds = parse_positive::<NonZeroU64>(flag, &value()).get(),
             "--screens" => a.screens = parse_positive::<NonZeroU32>(flag, &value()).get(),
-            "--width" => a.width = parse_positive::<NonZeroUsize>(flag, &value()).get(),
+            "--width" => {
+                let v = value();
+                a.width = v
+                    .parse()
+                    .ok()
+                    .filter(|width| (SCREEN_W_MIN..=SCREEN_W_MAX).contains(width))
+                    .unwrap_or_else(|| {
+                        eprintln!(
+                            "--width requires an integer from {SCREEN_W_MIN} to {SCREEN_W_MAX}, got {v:?}"
+                        );
+                        std::process::exit(2)
+                    });
+            }
             "--build" => {
                 let v = value();
                 a.build = Build::parse(&v).unwrap_or_else(|| {
@@ -315,7 +328,7 @@ fn parse_args() -> Args {
             }
             "--help" | "-h" => {
                 println!(
-                    "batch [--seeds N] [--screens N] [--width W] [--build BUILD] [--skill perfect|steady|rough | --hit N] [--aim flat|scaled] [--fast] [-v] [--max-exhausted N] [--ending MIN..MAX]"
+                    "batch [--seeds N] [--screens N] [--width W] [--build BUILD] [--skill perfect|steady|rough | --hit N] [--aim flat|scaled] [--fast] [-v] [--max-exhausted N] [--ending MIN..MAX]\n  --width W    screen width ({SCREEN_W_MIN} to {SCREEN_W_MAX})"
                 );
                 std::process::exit(0);
             }
