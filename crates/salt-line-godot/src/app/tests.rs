@@ -122,6 +122,45 @@ fn keypad_enter_resumes_and_restarts_the_trial_without_firing() {
     assert!(trial.commands.is_empty(), "restarting does not fire");
 }
 
+#[test]
+fn rejected_trial_shots_are_not_recorded_in_replay_commands() {
+    let mut g = game();
+    g.start_trial(7);
+
+    // First shot fires cleanly.
+    tick(&mut g, keys(&[Key::Space]));
+    assert_eq!(g.trial.as_ref().unwrap().commands.len(), 1);
+
+    // Pressing fire while reloading must not append a no-op command.
+    tick(&mut g, keys(&[Key::Space]));
+    assert_eq!(g.status, "RELOADING");
+    assert_eq!(
+        g.trial.as_ref().unwrap().commands.len(),
+        1,
+        "reloading shot must not be recorded in replay"
+    );
+
+    // Drain remaining ammo across reload intervals, then fire while empty.
+    for _ in 1..salt_line_sim::trial::START_AMMO {
+        g.step_trial(salt_line_sim::trial::RELOAD_TICKS as f64 * DT + DT);
+        tick(&mut g, keys(&[Key::Space]));
+    }
+    assert_eq!(g.trial.as_ref().unwrap().simulation.ammo(), 0);
+    assert_eq!(
+        g.trial.as_ref().unwrap().commands.len(),
+        salt_line_sim::trial::START_AMMO as usize
+    );
+
+    g.step_trial(salt_line_sim::trial::RELOAD_TICKS as f64 * DT + DT);
+    tick(&mut g, keys(&[Key::Space]));
+    assert_eq!(g.status, "OUT OF SHELLS");
+    assert_eq!(
+        g.trial.as_ref().unwrap().commands.len(),
+        salt_line_sim::trial::START_AMMO as usize,
+        "empty shot must not be recorded in replay"
+    );
+}
+
 /// One second of frames at `hz`, in one of three paces: `Even`, every
 /// frame `1/hz`; `Uneven`, frames 30% long and short by turns; `Micros`,
 /// whole microseconds as the engine's clock counts them (6944 and 6945 at
