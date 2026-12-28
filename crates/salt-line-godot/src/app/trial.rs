@@ -93,12 +93,14 @@ impl Game {
     fn fire_trial(&mut self) {
         let trial = self.trial.as_mut().unwrap();
         let shot = Shot::new(trial.angle_ticks, trial.power_ticks);
-        trial.commands.push(salt_line_sim::trial::FireCommand {
-            tick: trial.simulation.tick(),
-            shot,
-        });
+        let tick = trial.simulation.tick();
         match trial.simulation.fire(shot) {
-            salt_line_sim::trial::FireResult::Fired => self.play(Sound::Fire),
+            salt_line_sim::trial::FireResult::Fired => {
+                trial
+                    .commands
+                    .push(salt_line_sim::trial::FireCommand { tick, shot });
+                self.play(Sound::Fire);
+            }
             salt_line_sim::trial::FireResult::Reloading => self.note("RELOADING".into()),
             salt_line_sim::trial::FireResult::Empty => self.note("OUT OF SHELLS".into()),
             salt_line_sim::trial::FireResult::Finished => {}
