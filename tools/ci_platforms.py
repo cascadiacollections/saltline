@@ -36,8 +36,9 @@ def plan(apple):
 if __name__ == "__main__":
     apple = True
     if os.environ["EVENT"] == "pull_request":
+        # Count both paths in a move; the old path may have required Apple coverage.
         changed = subprocess.check_output([
-            "git", "diff", "--name-only", "-z",
+            "git", "diff", "--no-renames", "--name-only", "-z",
             os.environ["BASE_SHA"] + "..." + os.environ["HEAD_SHA"],
         ]).decode().split("\0")
         apple = needs_apple(changed)
