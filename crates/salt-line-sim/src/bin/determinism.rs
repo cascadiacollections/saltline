@@ -78,8 +78,7 @@ fn main() {
             "--expect" => {
                 i += 1;
                 let v = argv.get(i).cloned().unwrap_or_default();
-                let t = v.trim_start_matches("0x");
-                expect = u64::from_str_radix(t, 16).ok();
+                expect = parse_expect(&v);
                 if expect.is_none() {
                     eprintln!("--expect wants a hex digest, got '{v}'");
                     std::process::exit(2);
@@ -150,5 +149,36 @@ fn main() {
             std::process::exit(1);
         }
         println!("digest matches the expected value");
+    }
+}
+
+fn parse_expect(v: &str) -> Option<u64> {
+    let hex = v.strip_prefix("0x").unwrap_or(v);
+    if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(hex, 16).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_expect;
+
+    #[test]
+    fn parse_expect_accepts_canonical_hex_and_rejects_malformed() {
+        assert_eq!(
+            parse_expect("0x1b3cfe1e37a5c99b"),
+            Some(0x1b3c_fe1e_37a5_c99b)
+        );
+        assert_eq!(
+            parse_expect("1b3cfe1e37a5c99b"),
+            Some(0x1b3c_fe1e_37a5_c99b)
+        );
+        assert_eq!(parse_expect("0xDEADBEEF"), Some(0xdead_beef));
+        assert_eq!(parse_expect("0"), Some(0));
+
+        for bad in ["", "0x", "0x0x1", "+1", "0x+1", "-1", "0x-1", "0X1", "zz"] {
+            assert_eq!(parse_expect(bad), None, "expected rejection for {bad:?}");
+        }
     }
 }
