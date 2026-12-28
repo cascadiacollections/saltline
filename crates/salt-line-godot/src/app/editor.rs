@@ -1702,10 +1702,10 @@ impl Game {
         let aim = (self.play.angle_ticks, self.play.power_ticks);
         if let Some(t) = self.editor.test.as_mut() {
             if side_switch {
-                t.aims[t.side.index()] = aim;
+                t.aims[t.side.index()] = self.input.drag_from.take().unwrap_or(aim);
                 t.side = t.side.other();
                 (self.play.angle_ticks, self.play.power_ticks) = t.aims[t.side.index()];
-                self.input.drag_from = None;
+                self.input.touch.cancel_drag();
             }
             if wind_step != 0 {
                 let n = t.winds.len() as i32;
