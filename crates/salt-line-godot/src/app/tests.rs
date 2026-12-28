@@ -1134,6 +1134,31 @@ fn reposition_without_enfilade_says_so() {
     assert_eq!(g.play.run.as_ref().unwrap().emplacement_offset, 0.0);
 }
 
+#[test]
+fn opposing_reposition_presses_cancel_on_the_same_frame() {
+    let mut g = playing(1);
+    let before_status = g.status.clone();
+    tick(&mut g, keys(&[Key::Comma, Key::Period]));
+    assert_eq!(g.status, before_status);
+    assert_eq!(g.play.run.as_ref().unwrap().emplacement_offset, 0.0);
+
+    g.play
+        .run
+        .as_mut()
+        .unwrap()
+        .loadout
+        .take(Modifier::Enfilade);
+    tick(&mut g, keys(&[Key::Comma, Key::Period]));
+    assert_eq!(g.status, before_status);
+    assert_eq!(g.play.run.as_ref().unwrap().emplacement_offset, 0.0);
+
+    // Individual presses still move in their respective directions.
+    tick(&mut g, keys(&[Key::Period]));
+    assert_eq!(g.play.run.as_ref().unwrap().emplacement_offset, 5.0);
+    tick(&mut g, keys(&[Key::Comma]));
+    assert_eq!(g.play.run.as_ref().unwrap().emplacement_offset, 0.0);
+}
+
 // ----------------------------------------------------------------- firing
 
 #[test]
