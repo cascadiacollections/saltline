@@ -1624,7 +1624,7 @@ impl Game {
         // Something else ended the stroke under a finger this frame (a
         // second finger on UNDO or a tool, a key): that drag is done, and
         // must not start the stroke again from where it went down.
-        if was_stroking && !ed.stroking() && drag.is_some() {
+        if was_stroking && !ed.stroking() && (drag.is_some() || dropped.is_some()) {
             self.input.touch.cancel_drag();
             return;
         }

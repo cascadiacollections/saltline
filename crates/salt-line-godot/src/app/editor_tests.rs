@@ -1734,3 +1734,109 @@ fn opposing_directions_cancel_in_editor_edit() {
         "equal up and down on Wind must not flip to Min"
     );
 }
+
+/// If a stroke is ended by UNDO or a tool change on the same frame the drag
+/// finger lifts (`dropped` is `Some` while `drag` is `None`), that dropped
+/// drag must be canceled rather than restarting a new stroke on the frame.
+#[test]
+fn undo_or_tool_change_on_drag_release_does_not_restart_stroke() {
+    // Case 1: Undo on the same frame the sculpting finger lifts.
+    let (mut g, mut node) = blank();
+    let flat = layout(&g).clone();
+    node.frames(&mut g, 20);
+    node.draw(&mut g);
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![
+                Event::FingerDown {
+                    index: 0,
+                    x: 100.0,
+                    y: above_ground(0.0),
+                },
+                Event::FingerMoved {
+                    index: 0,
+                    x: 100.0,
+                    y: above_ground(20.0),
+                },
+            ],
+            ..node.idle()
+        },
+    );
+    assert!(g.editor.ed.as_ref().unwrap().stroking());
+    assert_eq!(layout(&g).heights[100], height_steps(BLANK_HEIGHT + 20.0));
+
+    // Finger lifts and Undo arrives in the same frame.
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::FingerUp { index: 0 }, Event::key(Key::Z)],
+            keys_held: vec![Key::Z],
+            ..node.idle()
+        },
+    );
+    assert_eq!(
+        layout(&g),
+        &flat,
+        "undo on the frame a drag lifts must not re-apply the undone stroke"
+    );
+    assert_eq!(g.input.touch.dropped(), None);
+    assert!(!g.editor.ed.as_ref().unwrap().stroking());
+
+    // Case 2: Tool switch to Stamp on the same frame a Sculpt drag lifts must
+    // keep the sculpted hill without stamping a Ridge at the drag's release.
+    let (mut g, mut node) = blank();
+    node.frames(&mut g, 20);
+    node.draw(&mut g);
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![
+                Event::FingerDown {
+                    index: 0,
+                    x: 100.0,
+                    y: above_ground(0.0),
+                },
+                Event::FingerMoved {
+                    index: 0,
+                    x: 100.0,
+                    y: above_ground(15.0),
+                },
+            ],
+            ..node.idle()
+        },
+    );
+    let sculpted = layout(&g).clone();
+    assert!(g.editor.ed.as_ref().unwrap().stroking());
+    let buttons = node.draw(&mut g);
+    let stamp = buttons
+        .iter()
+        .find(|b| b.action == Action::Edit(Ed::Tool(Tool::Stamp)))
+        .expect("stamp tool button");
+    let (sx, sy) = (
+        stamp.rect.x as f32 + stamp.rect.w as f32 / 2.0,
+        stamp.rect.y as f32 + stamp.rect.h as f32 / 2.0,
+    );
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![
+                Event::FingerUp { index: 0 },
+                Event::FingerDown {
+                    index: 1,
+                    x: sx,
+                    y: sy,
+                },
+                Event::FingerUp { index: 1 },
+            ],
+            ..node.idle()
+        },
+    );
+    assert_eq!(g.editor.ed.as_ref().unwrap().tool, Tool::Stamp);
+    assert_eq!(
+        layout(&g),
+        &sculpted,
+        "switching to Stamp on the frame a Sculpt drag lifts must not drop a stamp"
+    );
+    assert_eq!(g.input.touch.dropped(), None);
+}
