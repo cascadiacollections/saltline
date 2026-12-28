@@ -841,6 +841,11 @@ impl INode2D for SaltLine {
         let Ok(touch) = event.try_cast::<InputEventScreenTouch>() else {
             return;
         };
+        let index = touch.get_index();
+        if touch.is_canceled() {
+            self.events.push(Event::FingerCanceled { index });
+            return;
+        }
         // Godot delivers viewport coordinates after window stretch and
         // letterboxing. Account for the node's canvas transform as well;
         // texture destination rectangles and core input are both logical.
@@ -851,7 +856,6 @@ impl INode2D for SaltLine {
             .try_cast::<InputEventScreenTouch>()
             .map(|t| t.get_position())
             .unwrap_or_else(|_| touch.get_position());
-        let index = touch.get_index();
         self.events.push(if touch.is_pressed() {
             Event::FingerDown {
                 index,

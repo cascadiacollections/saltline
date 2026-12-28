@@ -185,11 +185,24 @@ impl TouchPad {
     /// the next [`update`](Self::update) publishes through
     /// [`dropped`](Self::dropped).
     pub fn finger_up(&mut self, index: i32) {
+        if let Some(d) = self.end_finger(index) {
+            self.dropping = Some((d.start, d.now));
+        }
+    }
+
+    /// The platform canceled a touch. Release its binding and abandon any
+    /// drag it owns without reporting a drop that could fire a shot.
+    pub fn finger_canceled(&mut self, index: i32) {
+        self.end_finger(index);
+    }
+
+    fn end_finger(&mut self, index: i32) -> Option<Drag> {
         self.fingers.retain(|(i, _)| *i != index);
         self.spent.retain(|i| *i != index);
         if self.drag.as_ref().is_some_and(|d| d.index == index) {
-            let d = self.drag.take().unwrap();
-            self.dropping = Some((d.start, d.now));
+            self.drag.take()
+        } else {
+            None
         }
     }
 

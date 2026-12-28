@@ -1634,6 +1634,7 @@ impl Game {
                     self.input.touch_active = true;
                     self.input.touch.finger_up(index);
                 }
+                Event::FingerCanceled { index } => self.input.touch.finger_canceled(index),
                 Event::Back => self.input.back_requested = true,
                 // Only the demo and the idle count look at triggers.
                 Event::Trigger => {}

@@ -346,7 +346,9 @@ impl Game {
         intents.events.iter().any(|e| match e {
             Event::Key { .. } | Event::Back | Event::Trigger => true,
             Event::FingerDown { .. } => !settling,
-            Event::FingerMoved { .. } | Event::FingerUp { .. } => false,
+            Event::FingerMoved { .. } | Event::FingerUp { .. } | Event::FingerCanceled { .. } => {
+                false
+            }
         }) || !intents.pads.is_empty()
             || intents.stick.iter().any(|&s| s)
     }
