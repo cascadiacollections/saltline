@@ -1,3 +1,4 @@
+use salt_line_sim::{SCREEN_W_MAX, SCREEN_W_MIN};
 use std::process::{Command, Output};
 
 fn batch(args: &[&str]) -> Output {
@@ -20,6 +21,32 @@ fn invalid_numeric_flags_stop_before_running_the_batch() {
             assert!(stderr.contains(flag), "{args:?}: {stderr}");
             assert!(output.stdout.is_empty(), "{args:?} started a batch");
         }
+    }
+}
+
+#[test]
+fn out_of_range_widths_stop_before_running_the_batch() {
+    for width in [1, SCREEN_W_MIN - 1, SCREEN_W_MAX + 1] {
+        let output = batch(&["--width", &width.to_string()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "width {width}: {stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "--width requires an integer from {SCREEN_W_MIN} to {SCREEN_W_MAX}"
+            )),
+            "width {width}: {stderr}"
+        );
+        assert!(output.stdout.is_empty(), "width {width} started a batch");
+    }
+}
+
+#[test]
+fn edge_widths_run_the_requested_batch() {
+    for width in [SCREEN_W_MIN, SCREEN_W_MAX] {
+        let output = batch(&["--width", &width.to_string()]);
+        assert!(output.status.success(), "width {width}: {output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(&format!("1 seeds x 1 screens = 1 screens, width {width},")));
     }
 }
 
