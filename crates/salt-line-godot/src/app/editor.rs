@@ -1601,19 +1601,20 @@ impl Game {
         }
         let mult = if shift { 5 } else { 1 };
         if ed.tool == Tool::Wind {
-            if left + right != 0 {
+            if left != right {
                 ed.step_wind((right - left) * mult);
             }
-            if up + down != 0 {
+            if up != down {
                 ed.wind_field = next_field(ed, up - down);
             }
         } else {
-            if left + right != 0 {
+            if left != right {
                 ed.move_cursor((right - left) * mult);
             }
-            if up + down != 0 && ed.tool != Tool::Guns {
-                for _ in 0..(up + down) {
-                    ed.nudge(if up > 0 { 1 } else { -1 });
+            let net = up - down;
+            if net != 0 && ed.tool != Tool::Guns {
+                for _ in 0..net.abs() {
+                    ed.nudge(net.signum());
                 }
             }
             if apply && matches!(ed.tool, Tool::Stamp | Tool::Smooth) {
