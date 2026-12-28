@@ -420,11 +420,24 @@ pub fn candidates(text: &str, prefix: &str, limit: usize) -> Vec<String> {
             continue;
         }
         starts += 1;
-        let run: String = chars[i + p.len()..]
-            .iter()
-            .take_while(|&&c| in_code(c))
-            .take(limit + 1)
-            .collect();
+        let mut run = String::new();
+        let mut non_ws = 0usize;
+        let mut in_space = false;
+        for &c in chars[i + p.len()..].iter().take_while(|&&c| in_code(c)) {
+            if non_ws > limit {
+                break;
+            }
+            if c.is_whitespace() {
+                if !run.is_empty() && !in_space {
+                    run.push(' ');
+                    in_space = true;
+                }
+            } else {
+                non_ws += 1;
+                run.push(c);
+                in_space = false;
+            }
+        }
         let words: Vec<&str> = run.split_whitespace().collect();
         for keep in (words.len().saturating_sub(TRAILING_WORDS).max(1)..=words.len()).rev() {
             let body: String = words[..keep].concat();
@@ -576,6 +589,31 @@ mod tests {
         assert!(found(&"SR0 ".repeat(1000)).len() <= MAX_STARTS * (TRAILING_WORDS + 1));
         let long = format!("SR{}", "0".repeat(500));
         assert!(found(&long).iter().all(|c| c.len() <= 103));
+        // Whitespace inside a wrapped valid code must not consume the length budget.
+        let body: String = (0..24).map(|i| format!("A{:03}", i)).collect();
+        let wrapped = format!(
+            "SR{}",
+            body.as_bytes()
+                .chunks(4)
+                .map(|c| std::str::from_utf8(c).unwrap())
+                .collect::<Vec<_>>()
+                .join("\n ")
+        );
+        let expected = format!("SR{body}");
+        assert_eq!(expected.len(), 98);
+        assert!(wrapped.len() > 103);
+        assert!(
+            found(&wrapped).contains(&expected),
+            "wrapped valid code truncated: {:?}",
+            found(&wrapped)
+        );
+        // Leading/repeated whitespace must not truncate a valid code either.
+        let padded = format!("SR{}{}", " ".repeat(200), body);
+        assert!(
+            found(&padded).contains(&expected),
+            "padded valid code truncated: {:?}",
+            found(&padded)
+        );
     }
 
     #[test]
