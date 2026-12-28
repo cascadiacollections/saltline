@@ -62,7 +62,7 @@ impl Detector {
     /// Advance by `dt` seconds with accelerometer sample `(x, y, z)` in
     /// m/s². Returns true once, on the sample that completes a shake.
     pub fn feed(&mut self, dt: f32, sample: [f32; 3]) -> bool {
-        let dt = dt.max(0.0);
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         self.time += f64::from(dt);
         self.cooldown = (self.cooldown - f64::from(dt)).max(0.0);
 
@@ -259,6 +259,24 @@ mod tests {
         d.feed(DT, REST);
         assert!(!d.feed(DT, [f32::NAN, -9.81, 0.0]));
         assert!(shake_burst(&mut d));
+    }
+
+    #[test]
+    fn non_finite_dt_does_not_poison_window_or_clear_cooldown() {
+        let mut d = Detector::default();
+        d.feed(DT, REST);
+        d.feed(f32::INFINITY, REST);
+        // After an infinite dt, isolated peaks spaced seconds apart must still expire.
+        for x in [22.0, -22.0, 22.0, -22.0] {
+            assert!(!d.feed(2.0, [x, -9.81, 0.0]));
+        }
+
+        // An infinite dt must not clear an active cooldown either.
+        let mut cooling = Detector::default();
+        feed_n(&mut cooling, 30, REST);
+        assert!(shake_burst(&mut cooling));
+        cooling.feed(f32::INFINITY, REST);
+        assert!(!shake_burst(&mut cooling));
     }
 
     #[test]
