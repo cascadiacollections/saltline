@@ -79,15 +79,21 @@ impl Detector {
             return false;
         }
 
+        let mut next_gravity = self.gravity;
         for i in 0..3 {
-            self.gravity[i] = self.gravity[i] * (1.0 - GRAVITY_ALPHA) + sample[i] * GRAVITY_ALPHA;
+            next_gravity[i] =
+                next_gravity[i] * (1.0 - GRAVITY_ALPHA) + sample[i] * GRAVITY_ALPHA;
         }
         let linear = [
-            sample[0] - self.gravity[0],
-            sample[1] - self.gravity[1],
-            sample[2] - self.gravity[2],
+            sample[0] - next_gravity[0],
+            sample[1] - next_gravity[1],
+            sample[2] - next_gravity[2],
         ];
         let lin_mag = magnitude(linear);
+        if !next_gravity.iter().all(|v| v.is_finite()) || !lin_mag.is_finite() {
+            return false;
+        }
+        self.gravity = next_gravity;
         if lin_mag < THRESHOLD {
             self.drop_old();
             return false;
@@ -312,5 +318,16 @@ mod tests {
         // The next four peaks complete the 180-frame cooldown.
         assert_eq!(feed_n(&mut d, 176, REST), 0);
         burst(&mut d);
+    }
+
+    #[test]
+    fn overflowing_linear_acceleration_does_not_trigger() {
+        let mut d = Detector::default();
+        // 1.5e19 has finite f32 magnitude (2.25e38 < f32::MAX), while the
+        // difference between +1.5e19 and -1.5e19 overflows magnitude(linear).
+        d.feed(DT, [1.5e19, 0.0, 0.0]);
+        for x in [-1.5e19, 1.5e19, -1.5e19, 1.5e19, -1.5e19] {
+            assert!(!d.feed(DT, [x, 0.0, 0.0]));
+        }
     }
 }
