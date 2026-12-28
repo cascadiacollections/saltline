@@ -624,6 +624,10 @@ pub enum Event {
     FingerUp {
         index: i32,
     },
+    /// The platform canceled a touch rather than reporting a release.
+    FingerCanceled {
+        index: i32,
+    },
     /// The platform's back gesture (Android).
     Back,
     /// An analog trigger pulled past halfway. No action reads it; it is

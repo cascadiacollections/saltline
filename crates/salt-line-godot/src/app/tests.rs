@@ -2006,6 +2006,40 @@ fn a_drag_pulled_back_into_the_dead_zone_cancels() {
 }
 
 #[test]
+fn a_platform_canceled_drag_restores_aim_without_firing() {
+    let mut g = drag_game();
+    let before = (g.play.angle_ticks, g.play.power_ticks);
+    g.events(&[
+        Event::FingerDown {
+            index: 0,
+            x: 200.0,
+            y: 100.0,
+        },
+        Event::FingerMoved {
+            index: 0,
+            x: 150.0,
+            y: 140.0,
+        },
+    ]);
+    tick(&mut g, idle());
+    assert_ne!((g.play.angle_ticks, g.play.power_ticks), before);
+
+    g.events(&[Event::FingerCanceled { index: 0 }]);
+    let fx = tick(&mut g, idle());
+    assert!(!fx.contains(&Effect::Play(Sound::Fire)));
+    assert!(g.play.anim.is_none());
+    assert_eq!((g.play.angle_ticks, g.play.power_ticks), before);
+
+    // The platform can reuse the same finger index after cancellation.
+    g.events(&[Event::FingerDown {
+        index: 0,
+        x: 200.0,
+        y: 100.0,
+    }]);
+    assert!(g.input.touch.drag().is_some());
+}
+
+#[test]
 fn losing_focus_mid_drag_puts_the_aim_back() {
     let mut g = drag_game();
     g.events(&[Event::FingerDown {
