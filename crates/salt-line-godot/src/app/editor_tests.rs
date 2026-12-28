@@ -1638,3 +1638,99 @@ fn undoing_a_deleted_draft_slot_reattaches_the_slot_and_clears_draft() {
     assert!(!g.editor.unsaved());
     assert_eq!(node.draft, None);
 }
+
+/// Opposing arrow presses on the same frame must cancel instead of nudging
+/// upward, flipping the wind field to `Min`, or ending an active drag stroke.
+#[test]
+fn opposing_directions_cancel_in_editor_edit() {
+    let (mut g, mut node) = blank();
+    let col = g.editor.ed.as_ref().unwrap().cursor as usize;
+    let base = layout(&g).heights[col];
+    let one = height_steps(1.0);
+
+    // Sculpt: equal Up + Down cancels completely.
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::key(Key::Up), Event::key(Key::Down)],
+            keys_held: vec![Key::Up, Key::Down],
+            ..node.idle()
+        },
+    );
+    node.frames(&mut g, 1);
+    assert_eq!(
+        layout(&g).heights[col],
+        base,
+        "equal up and down must cancel"
+    );
+
+    // Sculpt: Up (1) + Down (2 via key + D-pad) nudges down once.
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::key(Key::Up), Event::key(Key::Down)],
+            keys_held: vec![Key::Up, Key::Down],
+            pads: vec![Pad::DpadDown],
+            pads_held: vec![Pad::DpadDown],
+            ..node.idle()
+        },
+    );
+    node.frames(&mut g, 1);
+    assert_eq!(
+        layout(&g).heights[col],
+        base - one,
+        "net down press of 1 must lower ground by one step"
+    );
+
+    // Left + Right cancelling while dragging must not end the active stroke.
+    node.frames(&mut g, 20);
+    node.draw(&mut g);
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::FingerDown {
+                index: 0,
+                x: 150.0,
+                y: above_ground(0.0),
+            }],
+            ..node.idle()
+        },
+    );
+    assert!(g.editor.ed.as_ref().unwrap().stroking());
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::key(Key::Left), Event::key(Key::Right)],
+            keys_held: vec![Key::Left, Key::Right],
+            ..node.idle()
+        },
+    );
+    assert!(
+        g.editor.ed.as_ref().unwrap().stroking(),
+        "canceling left and right must not end an active stroke"
+    );
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::FingerUp { index: 0 }],
+            ..node.idle()
+        },
+    );
+
+    // Wind: equal Up + Down must not switch WindField::Max to WindField::Min.
+    node.ed(&mut g, Ed::Tool(Tool::Wind));
+    g.editor.ed.as_mut().unwrap().wind_field = crate::editor::WindField::Max;
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![Event::key(Key::Up), Event::key(Key::Down)],
+            keys_held: vec![Key::Up, Key::Down],
+            ..node.idle()
+        },
+    );
+    assert_eq!(
+        g.editor.ed.as_ref().unwrap().wind_field,
+        crate::editor::WindField::Max,
+        "equal up and down on Wind must not flip to Min"
+    );
+}
