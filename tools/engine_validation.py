@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +25,9 @@ from pathlib import Path
 def validate_report(report: dict) -> None:
     if report.get("format") != 1 or report.get("audio_count") != 13:
         raise ValueError("incomplete asset validation report")
+    audio_hash = report.get("audio_hash")
+    if not isinstance(audio_hash, str) or not re.fullmatch(r"[0-9a-f]{16}", audio_hash):
+        raise ValueError("missing or invalid audio_hash")
     rows = report.get("fixtures", [])
     if [row.get("name") for row in rows] != ["run", "duel", "map"]:
         raise ValueError("missing replay fixtures")

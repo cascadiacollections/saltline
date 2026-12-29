@@ -135,6 +135,12 @@ class EngineTools(unittest.TestCase):
                 (out / "engine.log").read_bytes(), b"Godot started\nERROR: fixture stalled\n"
             )
 
+    def test_missing_audio_hash_fails_validation(self):
+        data = report()
+        del data["audio_hash"]
+        with self.assertRaises(ValueError):
+            engine_validation.validate_report(data)
+
     def test_incomplete_run_cannot_pass_by_matching_itself(self):
         for bad in ({}, dict(report(), fixtures=[]), dict(report(), audio_count=0)):
             with self.assertRaises(ValueError):
