@@ -57,8 +57,9 @@ def capture(engine: Path, pack: Path, out: Path, timeout: int) -> dict:
             process = subprocess.run(command, cwd=stage, env=env, capture_output=True, text=True,
                                      errors="replace", timeout=timeout, check=False)
         except subprocess.TimeoutExpired as exc:
-            output = exc.stdout or b""
-            (out / "engine.log").write_bytes(output if isinstance(output, bytes) else output.encode())
+            # TimeoutExpired carries bytes even when subprocess.run uses text mode.
+            output = (exc.stdout or b"") + (exc.stderr or b"")
+            (out / "engine.log").write_bytes(output)
             raise RuntimeError(f"{engine.name} timed out after {timeout}s") from exc
         log = process.stdout + process.stderr
         (out / "engine.log").write_text(log, encoding="utf-8")

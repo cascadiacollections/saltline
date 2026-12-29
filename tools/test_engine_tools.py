@@ -119,6 +119,22 @@ class EngineTools(unittest.TestCase):
                 engine_validation.capture(engine, pack, out, 1)
             self.assertFalse((out / "report.json").exists())
 
+    def test_engine_timeout_preserves_stdout_and_stderr_in_the_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine, pack, out = root / "engine", root / "pack.pck", root / "out"
+            engine.write_bytes(b"engine")
+            pack.write_bytes(b"pack")
+            timeout = subprocess.TimeoutExpired(
+                [str(engine)], 1, output=b"Godot started\n", stderr=b"ERROR: fixture stalled\n"
+            )
+            with patch.object(engine_validation.subprocess, "run", side_effect=timeout), \
+                 self.assertRaisesRegex(RuntimeError, "timed out after 1s"):
+                engine_validation.capture(engine, pack, out, 1)
+            self.assertEqual(
+                (out / "engine.log").read_bytes(), b"Godot started\nERROR: fixture stalled\n"
+            )
+
     def test_incomplete_run_cannot_pass_by_matching_itself(self):
         for bad in ({}, dict(report(), fixtures=[]), dict(report(), audio_count=0)):
             with self.assertRaises(ValueError):
