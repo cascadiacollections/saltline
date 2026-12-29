@@ -45,7 +45,10 @@ def validate_report(report: dict) -> None:
 def capture(engine: Path, pack: Path, out: Path, timeout: int) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     report = out / "report.json"
-    report.unlink(missing_ok=True)
+    frames = [out / f"{name}.png" for name in ("run", "duel", "map")]
+    # A retry must produce both a fresh report and fresh frames.
+    for artifact in (report, *frames):
+        artifact.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="salt-engine-user-") as user:
         env = dict(os.environ, XDG_DATA_HOME=user, APPDATA=user)
         # Production templates disable --path/--main-pack. Stage an ordinary
@@ -74,9 +77,9 @@ def capture(engine: Path, pack: Path, out: Path, timeout: int) -> dict:
             raise RuntimeError(f"{engine.name} failed; see {out / 'engine.log'}")
     data = json.loads(report.read_text(encoding="utf-8"))
     validate_report(data)
-    for name in ("run", "duel", "map"):
-        if not (out / f"{name}.png").is_file():
-            raise ValueError(f"missing {name}.png from {engine.name}")
+    for frame in frames:
+        if not frame.is_file():
+            raise ValueError(f"missing {frame.name} from {engine.name}")
     return data
 
 

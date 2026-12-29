@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import json
 import subprocess
 import tempfile
 import unittest
@@ -118,6 +119,25 @@ class EngineTools(unittest.TestCase):
                  self.assertRaisesRegex(RuntimeError, "failed"):
                 engine_validation.capture(engine, pack, out, 1)
             self.assertFalse((out / "report.json").exists())
+
+    def test_successful_report_cannot_reuse_an_old_fixture_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            engine, pack, out = root / "engine", root / "pack.pck", root / "out"
+            engine.write_bytes(b"engine")
+            pack.write_bytes(b"pack")
+            out.mkdir()
+            (out / "map.png").write_bytes(b"stale map frame")
+
+            def run(*args, **kwargs):
+                (out / "report.json").write_text(json.dumps(report()), encoding="utf-8")
+                for name in ("run", "duel"):
+                    (out / f"{name}.png").write_bytes(b"new frame")
+                return subprocess.CompletedProcess([], 0, "salt-engine-validation: PASS", "")
+
+            with patch.object(engine_validation.subprocess, "run", side_effect=run), \
+                 self.assertRaisesRegex(ValueError, r"missing map\.png"):
+                engine_validation.capture(engine, pack, out, 1)
 
     def test_engine_timeout_preserves_stdout_and_stderr_in_the_log(self):
         with tempfile.TemporaryDirectory() as tmp:
