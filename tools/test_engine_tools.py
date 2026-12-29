@@ -146,6 +146,15 @@ class EngineTools(unittest.TestCase):
             with self.assertRaises(ValueError):
                 engine_validation.validate_report(bad)
 
+    def test_malformed_fixture_hashes_fail_validation(self):
+        for key in ("state_hash", "frame_hash", "sound_hash"):
+            for bad in ("g" * 16, "A" * 16, "0" * 15, [0] * 16, None):
+                with self.subTest(key=key, bad=bad):
+                    data = report()
+                    data["fixtures"][1][key] = bad
+                    with self.assertRaisesRegex(ValueError, key):
+                        engine_validation.validate_report(data)
+
     def test_state_or_frame_differences_fail_comparison(self):
         for key in ("state_hash", "frame_hash", "sound_hash"):
             changed = copy.deepcopy(report())

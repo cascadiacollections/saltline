@@ -22,11 +22,14 @@ import tempfile
 from pathlib import Path
 
 
+def _valid_hash(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{16}", value) is not None
+
+
 def validate_report(report: dict) -> None:
     if report.get("format") != 1 or report.get("audio_count") != 13:
         raise ValueError("incomplete asset validation report")
-    audio_hash = report.get("audio_hash")
-    if not isinstance(audio_hash, str) or not re.fullmatch(r"[0-9a-f]{16}", audio_hash):
+    if not _valid_hash(report.get("audio_hash")):
         raise ValueError("missing or invalid audio_hash")
     rows = report.get("fixtures", [])
     if [row.get("name") for row in rows] != ["run", "duel", "map"]:
@@ -35,8 +38,8 @@ def validate_report(report: dict) -> None:
         if row.get("frames", 0) <= 0 or row.get("samples", 0) <= 1:
             raise ValueError(f"fixture did not run: {row}")
         for key in ("state_hash", "frame_hash", "sound_hash"):
-            if len(row.get(key, "")) != 16:
-                raise ValueError(f"missing {key}")
+            if not _valid_hash(row.get(key)):
+                raise ValueError(f"missing or invalid {key} in {row['name']} fixture")
 
 
 def capture(engine: Path, pack: Path, out: Path, timeout: int) -> dict:
