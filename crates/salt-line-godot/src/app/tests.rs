@@ -2070,6 +2070,47 @@ fn a_drag_pulled_back_into_the_dead_zone_cancels() {
 }
 
 #[test]
+fn fire_and_drag_release_on_same_frame_fires_once() {
+    let mut g = drag_game();
+    let shells_before = g.play.run.as_ref().unwrap().shells;
+    let log_before = g.play.run.as_ref().unwrap().log.len();
+    // Pull slightly back and down for a high, weak lob that lands short and
+    // leaves the screen in Phase::Firing.
+    g.events(&[
+        Event::FingerDown {
+            index: 0,
+            x: 200.0,
+            y: 100.0,
+        },
+        Event::FingerMoved {
+            index: 0,
+            x: 196.0,
+            y: 118.0,
+        },
+    ]);
+    tick(&mut g, idle());
+    let expected_aim = (g.play.angle_ticks, g.play.power_ticks);
+    assert_ne!(expected_aim, (900, 600));
+
+    // Press Enter and lift the drag on the same frame.
+    g.events(&[Event::key(Key::Enter), Event::FingerUp { index: 0 }]);
+    tick(&mut g, idle());
+
+    let run = g.play.run.as_ref().unwrap();
+    assert_eq!(run.shells, shells_before - 1, "must spend only one shell");
+    assert_eq!(run.log.len(), log_before + 1, "must log only one shot");
+    assert_eq!(
+        (
+            run.log.last().unwrap().angle_ticks,
+            run.log.last().unwrap().power_ticks
+        ),
+        expected_aim,
+        "must fire the released drag aim"
+    );
+    assert_eq!(g.input.drag_from, None);
+}
+
+#[test]
 fn a_platform_canceled_drag_restores_aim_without_firing() {
     let mut g = drag_game();
     let before = (g.play.angle_ticks, g.play.power_ticks);

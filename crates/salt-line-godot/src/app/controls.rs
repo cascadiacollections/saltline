@@ -630,11 +630,11 @@ impl Game {
             }
         }
 
-        if self.action_pressed(Action::Fire) || self.pressed(Key::Enter) {
-            self.fire();
+        let mut fire = self.action_pressed(Action::Fire) || self.pressed(Key::Enter);
+        if self.drag_aiming() {
+            fire |= self.drag_aim(quantum, false, true);
         }
-
-        if self.drag_aiming() && self.drag_aim(quantum, false, true) {
+        if fire {
             self.fire();
         }
     }
