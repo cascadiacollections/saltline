@@ -166,6 +166,16 @@ class EngineTools(unittest.TestCase):
             with self.assertRaises(ValueError):
                 engine_validation.validate_report(bad)
 
+    def test_invalid_fixture_counts_fail_validation(self):
+        for frames, samples in ((True, 2), (120.5, 3), (120, 2.5),
+                                (float("nan"), 3), (120, float("inf")),
+                                (120, None), ("120", 3), (2, 3), (120, 1)):
+            with self.subTest(frames=frames, samples=samples):
+                data = report()
+                data["fixtures"][1].update(frames=frames, samples=samples)
+                with self.assertRaisesRegex(ValueError, "duel"):
+                    engine_validation.validate_report(data)
+
     def test_malformed_fixture_hashes_fail_validation(self):
         for key in ("state_hash", "frame_hash", "sound_hash"):
             for bad in ("g" * 16, "A" * 16, "0" * 15, [0] * 16, None):
