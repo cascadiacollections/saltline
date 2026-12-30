@@ -83,6 +83,24 @@ fn sculpt_raises_in_whole_units_and_is_reversible_within_the_stroke() {
     assert!(e.layout().heights.iter().all(|&v| v == flat));
 }
 
+/// A drag that spoils the gun's seat and comes back to where it began is no
+/// edit, but the frames on the way were only checked quickly: the fairness
+/// sign it lost has to come back when the finger lifts.
+#[test]
+fn a_stroke_dragged_back_to_its_start_keeps_the_full_verdict() {
+    let mut e = blank();
+    let (draft, verdict) = (e.draft.clone(), e.verdict.clone());
+    let gun = e.layout().guns[0] as f32;
+    e.begin_stroke(gun + 12.0, row(0.0));
+    e.drag_stroke(gun + 12.0, row(60.0));
+    assert!(!e.verdict.playable(), "a cliff at the gun blocks");
+    e.drag_stroke(gun + 12.0, row(0.0));
+    assert_eq!(e.draft, draft, "back where it began");
+    e.end_stroke();
+    assert!(!e.can_undo(), "nothing to undo");
+    assert_eq!(e.verdict, verdict);
+}
+
 #[test]
 fn the_ground_never_leaves_the_world() {
     let mut e = blank();
