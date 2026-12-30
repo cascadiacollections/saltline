@@ -1195,8 +1195,11 @@ impl Editor {
                 whole: false,
             });
             self.group = None;
-            self.verdict = verdict(&self.draft.layout);
         }
+        // In full even for a drag that came back to where it began: its
+        // frames were checked quickly, and one that blocked on the way lost
+        // the fairness sign.
+        self.verdict = verdict(&self.draft.layout);
     }
 
     /// The stroke is abandoned (the screen changed under it, focus lost):
