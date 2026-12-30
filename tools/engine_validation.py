@@ -35,8 +35,10 @@ def validate_report(report: dict) -> None:
     if [row.get("name") for row in rows] != ["run", "duel", "map"]:
         raise ValueError("missing replay fixtures")
     for row in rows:
-        if row.get("frames", 0) <= 0 or row.get("samples", 0) <= 1:
-            raise ValueError(f"fixture did not run: {row}")
+        frames, samples = row.get("frames"), row.get("samples")
+        # The runner emits integer counts and captures at most once per frame.
+        if type(frames) is not int or type(samples) is not int or not 2 <= samples <= frames:
+            raise ValueError(f"invalid frame/sample counts in {row['name']} fixture")
         for key in ("state_hash", "frame_hash", "sound_hash"):
             if not _valid_hash(row.get(key)):
                 raise ValueError(f"missing or invalid {key} in {row['name']} fixture")
