@@ -1364,6 +1364,39 @@ fn a_miss_is_named_on_the_frame_the_crater_appears_and_clears_when_the_next_shel
     assert_eq!(g.play.miss, None, "gone the frame the next shell leaves");
 }
 
+/// The miss word and the supply plate belong to the run they were earned in.
+/// CONTINUE puts another run on screen, or the same one rebuilt, so neither
+/// may carry over: only the next shot would have cleared a stale SHORT.
+#[test]
+fn continue_does_not_show_the_plates_of_the_run_left_before_it() {
+    let mut g = game();
+    g.run_file.resumable = Some(crate::resume::Saved::of(
+        &salt_line_sim::run::RunState::new(7, 320),
+        false,
+    ));
+    // A cup leaves the saved run where it was. Miss in it, then quit.
+    g.start_cup(0xC0FFEE);
+    g.play.angle_ticks = 20;
+    g.play.power_ticks = 40;
+    tick(&mut g, keys(&[Key::Space]));
+    run_until(&mut g, 4000, |g| g.play.anim.is_none());
+    assert_eq!(g.play.miss, Some(crate::presentation::MissRead::Short));
+    g.play.supply_cheer = 0.4;
+    g.play.supply_shells = 6;
+    tick(&mut g, keys(&[Key::Escape]));
+    assert_eq!(g.mode, Mode::Paused);
+    tick(&mut g, keys(&[Key::R]));
+    assert_eq!(g.mode, Mode::Title);
+
+    tick(&mut g, keys(&[Key::Enter]));
+    assert_eq!(g.mode, Mode::Playing);
+    assert_eq!(g.play.last_seed, 7, "CONTINUE is the saved run");
+    assert!(g.play.run.as_ref().unwrap().log.is_empty(), "no shot yet");
+    assert_eq!(g.play.miss, None, "the cup's miss is not this run's");
+    assert_eq!(g.play.supply_cheer, 0.0);
+    assert_eq!(g.play.supply_shells, 0);
+}
+
 #[test]
 fn a_cup_ends_after_four_screens_and_leaves_the_board_and_the_saved_run() {
     let mut g = game();

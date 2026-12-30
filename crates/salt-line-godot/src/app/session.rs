@@ -487,6 +487,11 @@ impl Game {
         self.play.anim = None;
         self.play.last_arc.clear();
         self.play.clear_hold = 0.0;
+        // What the run left before this one was told (a cup or a course
+        // played since, or this one's own last shot): not on this screen.
+        self.play.supply_cheer = 0.0;
+        self.play.supply_shells = 0;
+        self.play.miss = None;
         self.play.cam_x = 0;
         self.play.cam_target = 0.0;
         self.play.daily = saved.daily;
