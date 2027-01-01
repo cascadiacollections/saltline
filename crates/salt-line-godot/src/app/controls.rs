@@ -401,6 +401,7 @@ impl Game {
                 } else if self.action_pressed(Action::Replay) {
                     // Quit to title keeps the run for CONTINUE.
                     self.play(Sound::Ui);
+                    self.input.drag_from = None;
                     self.mode = Mode::Title;
                     self.suspend_run();
                 }
@@ -547,6 +548,7 @@ impl Game {
         // the air forgets it, so it can never drop into a later shot.
         if phase != Phase::Firing || self.play.anim.is_some() || self.play.clear_hold > 0.0 {
             self.input.touch.cancel_drag();
+            self.input.drag_from = None;
         }
 
         if phase == Phase::Drafting {

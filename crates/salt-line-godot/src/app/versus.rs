@@ -668,6 +668,7 @@ impl Game {
     pub(crate) fn leave_versus(&mut self) {
         self.drop_live_match();
         self.input.touch.cancel_drag();
+        self.input.drag_from = None;
         self.mode = Mode::Title;
         self.apply_buffer_size();
     }

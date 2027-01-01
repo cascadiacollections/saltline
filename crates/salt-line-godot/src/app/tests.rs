@@ -2111,6 +2111,93 @@ fn fire_and_drag_release_on_same_frame_fires_once() {
 }
 
 #[test]
+fn firing_or_quitting_mid_drag_clears_drag_from() {
+    // Case 1: Firing with Enter while holding a drag must clear drag_from
+    // on the flight frame so landing does not restore the pre-drag aim.
+    let mut g = drag_game();
+    let initial = (g.play.angle_ticks, g.play.power_ticks);
+    g.events(&[
+        Event::FingerDown {
+            index: 0,
+            x: 200.0,
+            y: 100.0,
+        },
+        Event::FingerMoved {
+            index: 0,
+            x: 196.0,
+            y: 118.0,
+        },
+    ]);
+    tick(&mut g, idle());
+    let fired_aim = (g.play.angle_ticks, g.play.power_ticks);
+    assert_ne!(fired_aim, initial);
+    assert_eq!(g.input.drag_from, Some(initial));
+
+    g.events(&[Event::key(Key::Enter)]);
+    tick(&mut g, idle());
+    assert!(g.play.anim.is_some());
+
+    // Next frame enters the anim.is_some() guard in handle_play_input.
+    tick(&mut g, idle());
+    assert_eq!(
+        g.input.drag_from, None,
+        "flight frame after firing mid-drag must clear drag_from"
+    );
+    // Once the shot lands and handle_play_input runs drag_aim again, the
+    // fired aim must not be overwritten with the pre-drag aim.
+    g.play.anim = None;
+    g.play.clear_hold = 0.0;
+    tick(&mut g, idle());
+    assert_eq!(
+        (g.play.angle_ticks, g.play.power_ticks),
+        fired_aim,
+        "landing after firing mid-drag must keep the fired aim"
+    );
+
+    // Case 2: Pausing mid-drag and quitting to title must clear drag_from so
+    // a new run does not inherit it.
+    let mut g = drag_game();
+    g.play.angle_ticks = 420;
+    g.play.power_ticks = 310;
+    g.events(&[
+        Event::FingerDown {
+            index: 0,
+            x: 200.0,
+            y: 100.0,
+        },
+        Event::FingerMoved {
+            index: 0,
+            x: 150.0,
+            y: 140.0,
+        },
+    ]);
+    tick(&mut g, idle());
+    assert_eq!(g.input.drag_from, Some((420, 310)));
+    g.events(&[Event::Back]);
+    tick(&mut g, idle());
+    assert_eq!(g.mode, Mode::Paused);
+    g.events(&[Event::key(Key::R)]);
+    tick(&mut g, idle());
+    assert_eq!(g.mode, Mode::Title);
+    assert_eq!(
+        g.input.drag_from, None,
+        "quitting paused run mid-drag must clear drag_from"
+    );
+
+    // Case 3: Leaving versus clears drag_from so a subsequent run cannot
+    // inherit a stale drag aim from the match.
+    let mut g = drag_game();
+    g.start_versus();
+    g.input.drag_from = Some((500, 400));
+    g.leave_versus();
+    assert_eq!(g.mode, Mode::Title);
+    assert_eq!(
+        g.input.drag_from, None,
+        "leaving versus must clear drag_from"
+    );
+}
+
+#[test]
 fn a_platform_canceled_drag_restores_aim_without_firing() {
     let mut g = drag_game();
     let before = (g.play.angle_ticks, g.play.power_ticks);
