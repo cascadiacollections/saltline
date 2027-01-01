@@ -619,7 +619,7 @@ impl Game {
         // Enfilade reposition.
         let l = self.action_pressed(Action::RepositionLeft);
         let rr = self.action_pressed(Action::RepositionRight);
-        if l || rr {
+        if l != rr {
             let step = if l { -5.0 } else { 5.0 };
             let ok = self.play.run.as_mut().map(|r| {
                 let target = r.emplacement_offset + step;
