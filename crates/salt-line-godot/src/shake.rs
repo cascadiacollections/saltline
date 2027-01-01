@@ -81,8 +81,7 @@ impl Detector {
 
         let mut next_gravity = self.gravity;
         for i in 0..3 {
-            next_gravity[i] =
-                next_gravity[i] * (1.0 - GRAVITY_ALPHA) + sample[i] * GRAVITY_ALPHA;
+            next_gravity[i] = next_gravity[i] * (1.0 - GRAVITY_ALPHA) + sample[i] * GRAVITY_ALPHA;
         }
         let linear = [
             sample[0] - next_gravity[0],
