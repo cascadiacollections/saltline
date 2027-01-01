@@ -1991,3 +1991,108 @@ fn side_switch_during_drag_cancels_drag_and_restores_aim() {
     assert_eq!((g.play.angle_ticks, g.play.power_ticks), left_aim);
     assert_eq!(g.input.touch.dropped(), None);
 }
+
+/// Leaving TEST FIRE with Back while dragging must clear `drag_from` so a
+/// subsequent run or challenge does not revert to TEST FIRE's pre-drag aim,
+/// and firing via key/button mid-drag must clear `drag_from` so the aim does
+/// not revert after the shot lands.
+#[test]
+fn leaving_or_firing_test_fire_mid_drag_clears_drag_from() {
+    // Case 1: Leaving TEST FIRE via Back mid-drag must not leak drag_from.
+    let (mut g, mut node) = blank();
+    g.save.touch_aim = Some(crate::save_format::TouchAim::Drag);
+    node.ed(&mut g, Ed::Test);
+    assert_eq!(g.editor.page, Page::Test);
+
+    let test_aim = (600, 500);
+    g.editor.test.as_mut().unwrap().aims[0] = test_aim;
+    (g.play.angle_ticks, g.play.power_ticks) = test_aim;
+
+    node.frames(&mut g, 20);
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![
+                Event::FingerDown {
+                    index: 0,
+                    x: 160.0,
+                    y: 100.0,
+                },
+                Event::FingerMoved {
+                    index: 0,
+                    x: 120.0,
+                    y: 130.0,
+                },
+            ],
+            ..node.idle()
+        },
+    );
+    assert_eq!(g.input.drag_from, Some(test_aim));
+
+    node.key(&mut g, Key::Escape);
+    assert_eq!(g.editor.page, Page::Edit);
+    assert_eq!(g.input.touch.drag(), None);
+    assert_eq!(
+        g.input.drag_from, None,
+        "leaving TEST FIRE mid-drag must clear drag_from"
+    );
+
+    // Starting a new run must keep its default aim rather than reverting to test_aim.
+    g.start_run(1, false);
+    let default_aim = (g.play.angle_ticks, g.play.power_ticks);
+    node.tick(&mut g, node.idle());
+    assert_eq!(
+        (g.play.angle_ticks, g.play.power_ticks),
+        default_aim,
+        "new run must not inherit stale TEST FIRE drag_from aim"
+    );
+
+    // Case 2: Firing with Enter mid-drag must clear drag_from so landing does
+    // not revert the gun back to its pre-drag aim.
+    let (mut g, mut node) = blank();
+    g.save.touch_aim = Some(crate::save_format::TouchAim::Drag);
+    node.ed(&mut g, Ed::Test);
+    g.editor.test.as_mut().unwrap().aims[0] = test_aim;
+    (g.play.angle_ticks, g.play.power_ticks) = test_aim;
+
+    node.frames(&mut g, 20);
+    node.tick(
+        &mut g,
+        Intents {
+            events: vec![
+                Event::FingerDown {
+                    index: 0,
+                    x: 160.0,
+                    y: 100.0,
+                },
+                Event::FingerMoved {
+                    index: 0,
+                    x: 120.0,
+                    y: 130.0,
+                },
+            ],
+            ..node.idle()
+        },
+    );
+    let dragged_aim = (g.play.angle_ticks, g.play.power_ticks);
+    assert_ne!(dragged_aim, test_aim);
+
+    node.key(&mut g, Key::Enter);
+    assert_eq!(g.editor.test.as_ref().unwrap().shots, 1);
+    node.tick(&mut g, node.idle());
+    assert_eq!(
+        g.input.drag_from, None,
+        "flight frame after firing mid-drag must clear drag_from"
+    );
+    for _ in 0..400 {
+        node.tick(&mut g, node.idle());
+        if g.editor.test.as_ref().unwrap().anim.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        (g.play.angle_ticks, g.play.power_ticks),
+        dragged_aim,
+        "aim must stay at the fired shot instead of reverting to pre-drag aim"
+    );
+}

@@ -1682,6 +1682,7 @@ impl Game {
             self.play(Sound::Ui);
             self.editor.test = None;
             self.input.touch.cancel_drag();
+            self.input.drag_from = None;
             self.goto(Page::Edit);
             return;
         }
@@ -1691,6 +1692,7 @@ impl Game {
         };
         if t.anim.is_some() {
             self.input.touch.cancel_drag();
+            self.input.drag_from = None;
             return;
         }
         let side_switch = self.ed_pressed(Ed::TestSide)
